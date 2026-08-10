@@ -1,0 +1,22 @@
+# Secrets — .env holds ANTHROPIC_API_KEY and tool secrets
+.env
+.env.*
+!.env.example
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Node
+node_modules/
+.next/
+next-env.d.ts
+
+# OS
+.DS_Store
+Thumbs.db
