@@ -39,7 +39,10 @@ packages = ["src/enxame"]
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
 testpaths = ["tests"]
-pythonpath = ["src"]
+# The project root joins "src" so that `tests.fakes` — doubles shared across test
+# modules — imports as a package. Configured here rather than by inserting into
+# `sys.path` from `conftest.py`, which would only take effect once conftest is imported.
+pythonpath = ["src", "."]
 
 [tool.ruff]
 line-length = 100
