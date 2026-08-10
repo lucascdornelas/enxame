@@ -14,7 +14,9 @@
 
 > **Idioma no código — prevalece sobre os blocos abaixo.** Comentários, docstrings, mensagens de erro e de log são escritos em **inglês**, junto com os identificadores (`CLAUDE.md` § Language). Vários blocos de código deste plano foram redigidos com comentários em português; ao implementar, **traduza-os para inglês**. A lógica e os nomes permanecem exatamente como especificados — apenas a prosa dentro do código muda de idioma.
 
-> **Isolamento de testes.** Testes que instanciam `Settings` devem passar `_env_file=None`, para que leiam apenas variáveis de ambiente e não um `.env` presente no disco. Sem isso, `monkeypatch.delenv` é silenciosamente ignorado quando existe um `.env` no diretório de trabalho, e o teste passa ou falha conforme a máquina.
+> **Isolamento de testes.** Testes que instanciam `Settings` devem passar `_env_file=None`, para que leiam apenas variáveis de ambiente e não um `.env` presente no disco. Sem isso, `monkeypatch.delenv` é silenciosamente ignorado quando existe um `.env` no diretório de trabalho, e o teste passa ou falha conforme a máquina. **`get_settings()` tem `@lru_cache`**, então `conftest.py` precisa de uma fixture `autouse` que chame `get_settings.cache_clear()` — do contrário o primeiro teste que tocar um adapter congela a configuração para toda a sessão.
+
+> **A chave da API é `SecretStr`.** `anthropic_api_key` é `pydantic.SecretStr`, não `str`, para que `repr()` e serialização não vazem a credencial em logs ou tracebacks. Em quem consome, use `.get_secret_value()`.
 
 ---
 
@@ -253,7 +255,7 @@ TOOL_SECRET_PREFIX = "TOOL_SECRET_"
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
-    anthropic_api_key: str
+    anthropic_api_key: SecretStr
     database_url: str
     redis_url: str
 
@@ -1921,7 +1923,7 @@ def build_chat_model(agent: Agent) -> BaseChatModel:
         return ChatAnthropic(
             model=agent.model,
             max_tokens=16000,
-            api_key=settings.anthropic_api_key,
+            api_key=settings.anthropic_api_key.get_secret_value(),
             **agent.provider_params,
         )
 
