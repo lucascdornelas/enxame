@@ -1900,6 +1900,33 @@ git commit -m "feat: ferramentas dinâmicas a partir de JSON Schema"
 
 ## Task 10: Estado, fábrica de chat model e construção do grafo
 
+> **Correções encontradas durante a implementação** (o código abaixo está desatualizado
+> nestes pontos; o que está no repositório é a versão correta):
+>
+> 1. **`provider_params` precisa de uma allow-list, não de uma deny-list.** Passar
+>    `max_tokens=16000` *ao lado* de `**agent.provider_params` é `TypeError` quando o
+>    usuário informa `max_tokens`. Mas bloquear por nome (`model`, `api_key`) não basta:
+>    o `ChatAnthropic` aceita cada campo por **dois nomes** — `api_key` é alias de
+>    `anthropic_api_key`, e `populate_by_name=True` honra os dois — e `base_url` não
+>    estava na lista. Redirecionar `base_url` não sobrescreve a chave: **entrega a chave
+>    real do deployment para o dono do host**. Quatro bypasses confirmados
+>    empiricamente. A correção é `ALLOWED_PROVIDER_PARAMS` (só os botões de tuning), com
+>    recusa nomeando as chaves rejeitadas.
+> 2. **O default de `recursion_limit` do langgraph não é 25.** Na versão instalada
+>    (1.2.10) é `10007`, vindo de `LANGGRAPH_DEFAULT_RECURSION_LIMIT`. O risco real é o
+>    inverso do imaginado: um contador que não avança faz ~5000 chamadas pagas antes de
+>    parar. O grafo fixa `recursion_limit = 2 * max_iterations + 2` no `compile()`, que é
+>    o único ponto que alcança produção — a Task 12 chama `astream` sem `config`.
+> 3. **O `FakeChatModel` precisa devolver uma cópia da `AIMessage`.** O `add_messages`
+>    carimba um id no objeto recebido e trata id repetido como *substituição*; devolver o
+>    mesmo objeto duas vezes sobrescreve a mensagem anterior em vez de acrescentar, e o
+>    loop de ferramenta termina cedo. Use `model_copy(deep=True, update={"id": None})`.
+> 4. **Não sobrescrever o `tests/conftest.py`.** O Passo 4 da Task 11 propõe um arquivo
+>    que apaga a fixture autouse `clear_settings_cache` — sem ela o `lru_cache` do
+>    `get_settings` congela um `Settings` lido com o `.env` real e derruba
+>    `monkeypatch.setenv` em todos os testes seguintes. Para o `tests.fakes` resolver,
+>    use `pythonpath = ["src", "."]` no `pyproject.toml`, não `sys.path.insert`.
+
 **Arquivos:**
 - Criar: `apps/api/src/enxame/graph/state.py`
 - Criar: `apps/api/src/enxame/adapters/chat_models.py`
