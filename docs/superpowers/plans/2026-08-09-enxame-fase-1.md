@@ -1270,6 +1270,13 @@ git commit -m "feat: resolução de templates com encoding e preservação de es
 - Testar: `apps/api/tests/unit/test_pinned_transport.py`
 - Testar: `apps/api/tests/unit/test_http_tool.py`
 
+> **Quatro correções descobertas durante a implementação** (além da janela de rebinding, abaixo):
+>
+> 1. **`params=` substitui a query string, não mescla.** `client.request(..., params=...)` descarta a query do template — uma ferramenta com `url_template=".../o/{id}?verbose=1"` e auth por query perderia o `verbose=1`. Use `httpx.URL(url).copy_merge_params(params)`.
+> 2. **A truncagem deve preceder a extração.** Truncar `raw` e depois extrair de `response.json()` (corpo completo) não limita o que chega ao modelo. O teto se aplica ao conteúdo final.
+> 3. **O teto de tamanho vale na ingestão.** `response.text` carrega tudo em memória antes de truncar; como a URL é cadastrada pelo usuário, um endpoint de dump derruba o worker. Leia com `client.stream()` e aborte ao cruzar o limite.
+> 4. **`settings.tool_timeout` é teto, não decoração.** Sem `min(config.timeout_seconds, settings.tool_timeout)`, uma ferramenta cadastrada com `timeout_seconds: 3600` prende um worker por uma hora.
+>
 > **Correção ao plano original — fechamento da janela de DNS rebinding.**
 >
 > A primeira versão desta task validava o hostname com `resolve_and_validate` e em seguida entregava a **URL** ao `httpx`, que resolvia o nome outra vez. Entre as duas resoluções o DNS pode responder diferente: um domínio que alterna entre um IP público e `169.254.169.254` passa pela validação e a conexão vai para o metadata service. Isso anula a razão de existir da Task 5, e contradiz o que o spec promete em §7.3.1 passo 3.
