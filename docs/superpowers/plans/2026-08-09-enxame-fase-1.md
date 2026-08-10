@@ -1265,8 +1265,16 @@ git commit -m "feat: resolução de templates com encoding e preservação de es
 ## Task 7: Executor de ferramenta HTTP
 
 **Arquivos:**
+- Criar: `apps/api/src/enxame/adapters/pinned_transport.py`
 - Criar: `apps/api/src/enxame/adapters/http_tool.py`
+- Testar: `apps/api/tests/unit/test_pinned_transport.py`
 - Testar: `apps/api/tests/unit/test_http_tool.py`
+
+> **Correção ao plano original — fechamento da janela de DNS rebinding.**
+>
+> A primeira versão desta task validava o hostname com `resolve_and_validate` e em seguida entregava a **URL** ao `httpx`, que resolvia o nome outra vez. Entre as duas resoluções o DNS pode responder diferente: um domínio que alterna entre um IP público e `169.254.169.254` passa pela validação e a conexão vai para o metadata service. Isso anula a razão de existir da Task 5, e contradiz o que o spec promete em §7.3.1 passo 3.
+>
+> A correção é um `PinnedTransport`: uma subclasse de `httpx.AsyncHTTPTransport` que conecta ao **IP já validado**, mantendo o hostname na URL para que SNI e validação de certificado TLS continuem corretos. Conectar por IP com `Host` manual fecharia a janela, mas quebraria a verificação do certificado — trocaria uma vulnerabilidade por outra.
 
 - [ ] **Passo 1: Escrever os testes que falham**
 
@@ -1463,13 +1471,20 @@ class HttpToolExecutor:
 
         host = urlparse(url).hostname or ""
         try:
-            resolve_and_validate(host, resolver=self._resolver, allow_private=self._allow_private)
+            validated_ip = resolve_and_validate(
+                host, resolver=self._resolver, allow_private=self._allow_private
+            )
         except BlockedAddressError as exc:
-            return ExecutionResult(content=f"Acesso bloqueado: {exc}", is_error=True)
+            return ExecutionResult(content=f"Blocked address: {exc}", is_error=True)
 
+        # PinnedTransport connects to the address we validated, instead of letting
+        # httpx resolve the hostname a second time (§7.3.1 step 3). The URL keeps the
+        # hostname so SNI and certificate validation stay intact.
         try:
             async with httpx.AsyncClient(
-                follow_redirects=False, timeout=config.timeout_seconds
+                transport=PinnedTransport(validated_ip),
+                follow_redirects=False,
+                timeout=config.timeout_seconds,
             ) as client:
                 response = await client.request(
                     config.method, url, headers=headers, params=params or None, json=body
