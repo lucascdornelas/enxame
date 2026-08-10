@@ -1,6 +1,13 @@
 import pytest
 
-from enxame.adapters.templating import MissingPlaceholderError, render_json, render_text, render_url
+from enxame.adapters.templating import (
+    InvalidHeaderValueError,
+    MissingPlaceholderError,
+    render_header_value,
+    render_json,
+    render_text,
+    render_url,
+)
 
 
 def test_renders_path_parameter():
@@ -37,11 +44,11 @@ def test_json_rendering_does_not_change_structure():
 # --- Additional coverage: this module processes input coming from an LLM ---
 
 
-def test_render_text_does_not_encode_and_documents_header_injection_behavior():
-    """`render_text` performs no encoding, which is correct for header values in
-    general — headers are not URL-encoded. But that also means a value carrying
-    CRLF is inserted verbatim: this test documents the observed behavior rather
-    than fixing it. Whether to sanitize (and where) is a decision for Task 7.
+def test_render_text_does_not_encode_and_still_permits_line_breaks_in_body_values():
+    """`render_text` performs no encoding and applies no CRLF restriction: that
+    restriction belongs to the header context, not here, because a multi-line
+    string is a legitimate JSON body value. This test guards against someone
+    "hardening" `render_text` (and therefore the body) by mistake later.
     """
     result = render_text("Bearer {token}", {"token": "x\r\nX-Admin: true"})
     assert result == "Bearer x\r\nX-Admin: true"
@@ -55,13 +62,14 @@ def test_render_url_accepts_non_string_value():
     assert render_url("https://x.com/{n}", {"n": 42}) == "https://x.com/42"
 
 
-def test_render_url_with_none_value_documents_observed_behavior():
-    """`_lookup` calls `str()` on the value, so `None` becomes the literal string
-    "None" in the URL. This is a potential silent bug — an agent omitting an
-    optional field would produce a request against `/None` — documented here,
-    not fixed, per the module's scope.
+def test_render_url_with_none_value_raises_missing_placeholder():
+    """A placeholder present in the template is structurally required. A `None`
+    value means the input did not satisfy the template, so from the template's
+    point of view "absent" and "null" are the same failure — this previously
+    stringified to the literal `/None` segment, a silent bug fixed here.
     """
-    assert render_url("https://x.com/{n}", {"n": None}) == "https://x.com/None"
+    with pytest.raises(MissingPlaceholderError, match="n"):
+        render_url("https://x.com/{n}", {"n": None})
 
 
 def test_render_url_ignores_extra_input_keys():
@@ -96,3 +104,43 @@ def test_render_json_does_not_resolve_placeholders_in_keys():
     """
     body = render_json({"{k}": "v"}, {"k": "x"})
     assert body == {"{k}": "v"}
+
+
+# --- render_header_value: CRLF is illegal in headers, unlike in body text ---
+
+
+def test_render_header_value_rejects_crlf():
+    with pytest.raises(InvalidHeaderValueError):
+        render_header_value("Bearer {token}", {"token": "x\r\nX-Admin: true"})
+
+
+def test_render_header_value_rejects_bare_cr():
+    with pytest.raises(InvalidHeaderValueError):
+        render_header_value("{v}", {"v": "a\rb"})
+
+
+def test_render_header_value_rejects_bare_lf():
+    with pytest.raises(InvalidHeaderValueError):
+        render_header_value("{v}", {"v": "a\nb"})
+
+
+def test_render_header_value_accepts_normal_value():
+    assert render_header_value("Bearer {token}", {"token": "abc123"}) == "Bearer abc123"
+
+
+# --- None is rejected as a structurally missing placeholder ---
+
+
+def test_render_json_with_none_value_raises_missing_placeholder():
+    with pytest.raises(MissingPlaceholderError, match="v"):
+        render_json({"a": "{v}"}, {"v": None})
+
+
+def test_render_url_accepts_falsy_but_present_values():
+    """`0`, `False`, and `""` are legitimate values, not absence. A naive
+    `if not values[name]` check (instead of `is None`) would wrongly reject
+    them — this test is the regression guard for that simplification.
+    """
+    assert render_url("https://x.com/{n}", {"n": 0}) == "https://x.com/0"
+    assert render_url("https://x.com/{n}", {"n": False}) == "https://x.com/False"
+    assert render_url("https://x.com/{n}", {"n": ""}) == "https://x.com/"

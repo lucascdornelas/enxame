@@ -11,8 +11,12 @@ class MissingPlaceholderError(Exception):
     """Template placeholder missing from the tool input."""
 
 
+class InvalidHeaderValueError(Exception):
+    """Rendered header value contains a carriage return or line feed."""
+
+
 def _lookup(name: str, values: dict[str, Any]) -> str:
-    if name not in values:
+    if name not in values or values[name] is None:
         raise MissingPlaceholderError(f"missing placeholder in input: {name}")
     return str(values[name])
 
@@ -29,6 +33,19 @@ def render_url(template: str, values: dict[str, Any]) -> str:
 def render_text(template: str, values: dict[str, Any]) -> str:
     """Resolve placeholders without encoding — for headers and body values."""
     return PLACEHOLDER.sub(lambda m: _lookup(m.group(1), values), template)
+
+
+def render_header_value(template: str, values: dict[str, Any]) -> str:
+    """Render a header value, rejecting CR/LF.
+
+    A carriage return or line feed in a header value lets a caller forge extra
+    headers. httpx accepts such a value at build_request time, so this is the
+    only place the request is guaranteed to be checked.
+    """
+    rendered = render_text(template, values)
+    if "\r" in rendered or "\n" in rendered:
+        raise InvalidHeaderValueError("header value must not contain carriage return or line feed")
+    return rendered
 
 
 def render_json(template: Any, values: dict[str, Any]) -> Any:
