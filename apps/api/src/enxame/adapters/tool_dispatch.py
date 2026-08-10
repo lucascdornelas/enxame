@@ -1,0 +1,49 @@
+"""Routing from a tool's declared kind to the executor that can run it."""
+
+from __future__ import annotations
+
+from typing import Any, Protocol
+
+from enxame.adapters.http_tool import ExecutionResult
+from enxame.domain.models import Tool, ToolKind
+
+
+class KindExecutor(Protocol):
+    """What every executor owes the dispatcher.
+
+    The contract includes not raising: an executor reports failure by returning an
+    error-marked result, so the dispatcher never has to decide what an exception from
+    one kind means for the run as a whole.
+    """
+
+    async def execute(self, tool: Tool, payload: dict[str, Any]) -> ExecutionResult: ...
+
+
+class ToolDispatcher:
+    """Picks the executor for a tool by its ``kind``.
+
+    Adding a kind — ``transform`` in Phase 3, say — means registering one more entry
+    in the map. Nothing else in the system learns about it, which is the reason the
+    kind is data on the tool rather than a branch in the caller.
+    """
+
+    def __init__(self, executors: dict[ToolKind, KindExecutor]) -> None:
+        self._executors = executors
+
+    async def execute(self, tool: Tool, payload: dict[str, Any]) -> ExecutionResult:
+        # Checked first, and deliberately: a disabled tool of an unsupported kind is
+        # still a tool someone switched off, and that is the fact worth reporting.
+        if not tool.enabled:
+            return ExecutionResult(content=f"The tool '{tool.name}' is disabled.", is_error=True)
+
+        executor = self._executors.get(tool.kind)
+        if executor is None:
+            # A configuration gap, not a bug in the call. The agent cannot fix it
+            # mid-run, so it gets a result it can reason about instead of an
+            # exception that would end the run.
+            return ExecutionResult(
+                content=f"Tool kind not supported in this version: {tool.kind}",
+                is_error=True,
+            )
+
+        return await executor.execute(tool, payload)
