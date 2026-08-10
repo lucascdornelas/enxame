@@ -56,6 +56,12 @@ class HttpToolExecutor:
     deciding what to do next. The last-resort ``except Exception`` below exists to
     keep that promise for failure modes nobody enumerated; ``BaseException``
     (cancellation, in particular) is deliberately left to propagate.
+
+    Both limits below are enforced against the tool, not merely advertised to it. The
+    URL is registered by a user rather than chosen and audited by the team, so a
+    careless entry pointing at a dump endpoint is an ordinary mistake — and it must
+    cost this worker a bounded amount of memory and a bounded amount of time, not an
+    unbounded amount of either.
     """
 
     def __init__(
@@ -63,11 +69,13 @@ class HttpToolExecutor:
         *,
         resolver: Callable[[str], list[str]] | None = None,
         max_response_bytes: int | None = None,
+        max_timeout: float | None = None,
         allow_private: bool | None = None,
     ) -> None:
         settings = get_settings()
         self._resolver = resolver
         self._max_bytes = max_response_bytes or settings.tool_max_response_bytes
+        self._max_timeout = max_timeout or settings.tool_timeout
         self._allow_private = (
             settings.tool_allow_private_ips if allow_private is None else allow_private
         )
@@ -119,19 +127,59 @@ class HttpToolExecutor:
         if params:
             target = target.copy_merge_params(params)
 
+        # The global setting is a ceiling, not a default: a tool registered with
+        # `timeout_seconds: 3600` would otherwise hold a worker for an hour. A tool
+        # asking for less than the ceiling still gets less — tightening is always allowed.
+        timeout = min(config.timeout_seconds, self._max_timeout)
+
         try:
-            async with httpx.AsyncClient(
-                transport=PinnedTransport(validated_ip),
-                follow_redirects=False,
-                timeout=config.timeout_seconds,
-            ) as client:
-                response = await client.request(config.method, target, headers=headers, json=body)
+            # Streamed rather than read whole: the size limit has to apply while the body
+            # is arriving. Buffering first and trimming afterwards would protect the
+            # model's context window but not this process, and the body's size is chosen
+            # by whatever the registered URL happens to point at.
+            async with (
+                httpx.AsyncClient(
+                    transport=PinnedTransport(validated_ip),
+                    follow_redirects=False,
+                    timeout=timeout,
+                ) as client,
+                client.stream(config.method, target, headers=headers, json=body) as response,
+            ):
+                if 300 <= response.status_code < 400:
+                    # Headers arrive before the body, so the redirect is refused without
+                    # reading a single byte of it. The policy approved this address; the
+                    # Location target has been through no such check.
+                    return ExecutionResult(
+                        content=(
+                            "Redirect not followed by security policy "
+                            f"(status {response.status_code})."
+                        ),
+                        is_error=True,
+                        status_code=response.status_code,
+                    )
+                raw_bytes, truncated = await self._read_capped(response)
         except httpx.TimeoutException as exc:
             return ExecutionResult(content=f"Tool call timed out: {exc}", is_error=True)
         except httpx.HTTPError as exc:
             return ExecutionResult(content=f"Network failure: {exc}", is_error=True)
 
-        return self._build_result(response, config)
+        return self._build_result(response, config, raw_bytes, truncated)
+
+    async def _read_capped(self, response: httpx.Response) -> tuple[bytes, bool]:
+        """Read the body until the limit is crossed, then stop pulling from the socket.
+
+        Returning from inside the loop abandons the iterator, and the enclosing stream
+        context closes the response — so a body far larger than the limit costs one
+        chunk more than the limit, not its full size.
+        """
+        chunks: list[bytes] = []
+        total = 0
+        async for chunk in response.aiter_bytes():
+            chunks.append(chunk)
+            total += len(chunk)
+            if total > self._max_bytes:
+                return b"".join(chunks)[: self._max_bytes], True
+        return b"".join(chunks), False
 
     def _apply_auth(
         self, config: HttpToolConfig, headers: dict[str, str], params: dict[str, str]
@@ -159,56 +207,65 @@ class HttpToolExecutor:
         elif auth.type is AuthType.QUERY:
             params[auth.param or ""] = secret
 
-    def _build_result(self, response: httpx.Response, config: HttpToolConfig) -> ExecutionResult:
-        if 300 <= response.status_code < 400:
-            # The client does not follow redirects, because the address the policy
-            # approved was the one in the original URL. Reporting the refusal is more
-            # useful to the agent than an opaque empty body.
-            return ExecutionResult(
-                content=(
-                    f"Redirect not followed by security policy (status {response.status_code})."
-                ),
-                is_error=True,
-                status_code=response.status_code,
-            )
+    def _build_result(
+        self,
+        response: httpx.Response,
+        config: HttpToolConfig,
+        raw_bytes: bytes,
+        truncated: bool,
+    ) -> ExecutionResult:
+        # The cut lands wherever the limit fell, which may be mid-character, so the
+        # decode has to tolerate a broken tail.
+        raw = raw_bytes.decode(response.encoding or "utf-8", errors="ignore")
 
-        raw = response.text
         if response.status_code >= 400:
+            content, cut = self._cap_text(f"The tool responded {response.status_code}: {raw}")
             return ExecutionResult(
-                content=self._truncate(f"The tool responded {response.status_code}: {raw}"),
+                content=self._note_truncation(content, truncated or cut),
                 is_error=True,
                 status_code=response.status_code,
             )
 
+        content, cut = self._cap_text(self._extract(raw, config))
         return ExecutionResult(
-            content=self._truncate(self._extract(raw, response, config)),
+            content=self._note_truncation(content, truncated or cut),
             is_error=False,
             status_code=response.status_code,
         )
 
-    def _truncate(self, content: str) -> str:
-        """Cap what reaches the agent, measured after extraction.
+    def _cap_text(self, content: str) -> tuple[str, bool]:
+        """Second cap, on the text the agent will actually read.
 
-        The limit protects the model's context window, so it applies to the text the
-        agent will actually read — not to the body it was derived from.
+        Ingestion already bounded the body, so this rarely fires; it is here because
+        extraction is not guaranteed to shrink what it was given — ``json.dumps``
+        escaping can make the rendered fragment longer than the bytes it came from.
         """
         encoded = content.encode()
         if len(encoded) <= self._max_bytes:
-            return content
-        return encoded[: self._max_bytes].decode(errors="ignore") + TRUNCATION_NOTICE
+            return content, False
+        return encoded[: self._max_bytes].decode(errors="ignore"), True
 
-    def _extract(self, raw: str, response: httpx.Response, config: HttpToolConfig) -> str:
+    @staticmethod
+    def _note_truncation(content: str, truncated: bool) -> str:
+        """Say so when something was dropped, once, whichever cap did the dropping.
+
+        Silence would leave the agent treating a fragment as the whole answer.
+        """
+        return content + TRUNCATION_NOTICE if truncated else content
+
+    def _extract(self, raw: str, config: HttpToolConfig) -> str:
         """Narrow the body down to ``response_path``, falling back to the whole body.
 
         A response that is not JSON, or an expression that does not parse, is a
         configuration problem the agent cannot fix mid-run; handing it the raw body is
         more useful than handing it an error, since the answer it needs is often in
-        there anyway.
+        there anyway. A truncated body lands here too: its JSON no longer parses, so the
+        agent gets the fragment rather than nothing.
         """
         if not config.response_path:
             return raw
         try:
-            extracted = jmespath.search(config.response_path, response.json())
+            extracted = jmespath.search(config.response_path, json.loads(raw))
         except ValueError:
             # Covers both a body that is not JSON (`json.JSONDecodeError`) and an
             # unparseable expression (`jmespath.exceptions.JMESPathError`).

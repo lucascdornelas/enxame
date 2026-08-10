@@ -18,6 +18,7 @@ a private one; ``api.x.com`` never has to exist.
 from __future__ import annotations
 
 import json
+from collections.abc import AsyncIterator
 from typing import Any
 
 import httpx
@@ -148,6 +149,122 @@ async def test_oversized_response_is_truncated() -> None:
     assert result.content.startswith("x" * 100)
     assert "x" * 101 not in result.content
     assert "truncated" in result.content
+
+
+# --- The size limit binds at ingestion, not at the end ----------------------------
+
+
+class CountingBody:
+    """An async byte stream that records how many chunks were pulled out of it.
+
+    The count is the whole point: it distinguishes "the executor read everything and
+    then trimmed" from "the executor stopped reading", which is the difference between
+    a limit that protects the model's context window and one that also protects this
+    process.
+    """
+
+    def __init__(self, chunk: bytes, count: int) -> None:
+        self._chunk = chunk
+        self._count = count
+        self.emitted = 0
+
+    async def __aiter__(self) -> AsyncIterator[bytes]:
+        for _ in range(self._count):
+            self.emitted += 1
+            yield self._chunk
+
+
+async def test_reading_stops_once_the_limit_is_crossed() -> None:
+    """A body far larger than the limit is never fully pulled off the socket.
+
+    One megabyte is offered in one-kilobyte chunks against a 2.5 KB limit. A reader
+    that buffered first would drain all 1000 chunks and only then trim; this one is
+    expected to stop at 3 — the first chunk that crosses the limit, and no more.
+    """
+    body = CountingBody(b"x" * 1000, 1000)
+
+    with respx.mock(assert_all_called=False) as router:
+        router.route().mock(return_value=httpx.Response(200, content=body))
+
+        result = await executor(max_response_bytes=2500).execute(make_tool(), {"id": "42"})
+
+    assert body.emitted == 3
+    assert result.is_error is False
+    assert result.content.startswith("x" * 2500)
+    assert "truncated" in result.content
+
+
+async def test_a_redirect_is_refused_without_reading_its_body() -> None:
+    """The status is read from the headers, so the body never starts arriving."""
+    body = CountingBody(b"x" * 1000, 1000)
+
+    with respx.mock(assert_all_called=False) as router:
+        router.route().mock(
+            return_value=httpx.Response(
+                302, headers={"Location": "http://169.254.169.254/"}, content=body
+            )
+        )
+
+        result = await executor().execute(make_tool(), {"id": "42"})
+
+    assert result.is_error is True
+    assert result.status_code == 302
+    assert body.emitted == 0
+
+
+# --- The global timeout is a ceiling ----------------------------------------------
+
+
+def effective_timeout(route: respx.Route) -> float:
+    """The timeout httpx recorded on the request it actually sent.
+
+    ``httpx`` stores the resolved timeout in the request extensions, which makes the
+    clamp observable at the point where it matters rather than by reading the
+    executor's own attributes back.
+    """
+    values = set(route.calls.last.request.extensions["timeout"].values())
+    assert len(values) == 1, f"expected one timeout across all phases, got {values}"
+    return values.pop()
+
+
+async def test_a_tool_cannot_ask_for_more_time_than_the_ceiling() -> None:
+    """Registering `timeout_seconds: 3600` must not hold a worker for an hour."""
+    tool = make_tool(timeout_seconds=3600)
+
+    with respx.mock(assert_all_called=False) as router:
+        route = router.route().mock(return_value=httpx.Response(200, text="ok"))
+
+        result = await executor(max_timeout=30).execute(tool, {"id": "42"})
+
+    assert result.is_error is False
+    assert effective_timeout(route) == 30
+
+
+async def test_a_tool_may_ask_for_less_than_the_ceiling() -> None:
+    """The ceiling caps; it does not overwrite. Tightening stays the tool's choice."""
+    tool = make_tool(timeout_seconds=5)
+
+    with respx.mock(assert_all_called=False) as router:
+        route = router.route().mock(return_value=httpx.Response(200, text="ok"))
+
+        result = await executor(max_timeout=30).execute(tool, {"id": "42"})
+
+    assert result.is_error is False
+    assert effective_timeout(route) == 5
+
+
+async def test_the_ceiling_comes_from_the_settings(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Without an explicit override the ceiling is TOOL_TIMEOUT, not a hardcoded value."""
+    monkeypatch.setenv("TOOL_TIMEOUT", "7")
+    tool = make_tool(timeout_seconds=3600)
+
+    with respx.mock(assert_all_called=False) as router:
+        route = router.route().mock(return_value=httpx.Response(200, text="ok"))
+
+        result = await executor().execute(tool, {"id": "42"})
+
+    assert result.is_error is False
+    assert effective_timeout(route) == 7
 
 
 async def test_private_address_is_blocked_before_any_request() -> None:
