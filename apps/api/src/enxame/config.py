@@ -1,6 +1,7 @@
 import os
 from functools import lru_cache
 
+from pydantic import SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 TOOL_SECRET_PREFIX = "TOOL_SECRET_"
@@ -9,7 +10,7 @@ TOOL_SECRET_PREFIX = "TOOL_SECRET_"
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
-    anthropic_api_key: str
+    anthropic_api_key: SecretStr
     database_url: str
     redis_url: str
 
@@ -31,12 +32,10 @@ class Settings(BaseSettings):
         tool could reference ANTHROPIC_API_KEY and exfiltrate it.
         """
         if not env_name.startswith(TOOL_SECRET_PREFIX):
-            raise ValueError(
-                f"tool secret must use the {TOOL_SECRET_PREFIX} prefix: {env_name}"
-            )
+            raise ValueError(f"tool secret must use the {TOOL_SECRET_PREFIX} prefix: {env_name}")
         value = os.environ.get(env_name)
-        if value is None:
-            raise ValueError(f"missing environment variable: {env_name}")
+        if not value:
+            raise ValueError(f"missing or empty environment variable: {env_name}")
         return value
 
 
