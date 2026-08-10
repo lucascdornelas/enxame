@@ -12,6 +12,10 @@
 
 **Escopo desta fase — o que NÃO entra:** gatilhos cron/webhook/encadeamento (Fase 2), bases de conhecimento e memória (Fase 3), custo e governança (Fase 4), subagentes (Fase 5), ferramenta `transform` (Fase 3). As tabelas e colunas dessas fases também não entram, com uma exceção deliberada: `tools.kind` e `tools.config` entram agora (D17).
 
+> **Idioma no código — prevalece sobre os blocos abaixo.** Comentários, docstrings, mensagens de erro e de log são escritos em **inglês**, junto com os identificadores (`CLAUDE.md` § Language). Vários blocos de código deste plano foram redigidos com comentários em português; ao implementar, **traduza-os para inglês**. A lógica e os nomes permanecem exatamente como especificados — apenas a prosa dentro do código muda de idioma.
+
+> **Isolamento de testes.** Testes que instanciam `Settings` devem passar `_env_file=None`, para que leiam apenas variáveis de ambiente e não um `.env` presente no disco. Sem isso, `monkeypatch.delenv` é silenciosamente ignorado quando existe um `.env` no diretório de trabalho, e o teste passa ou falha conforme a máquina.
+
 ---
 
 ## Estrutura de arquivos

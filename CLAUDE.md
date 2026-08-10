@@ -9,10 +9,14 @@ when triggers fire.
 
 ## Language
 
+- **Code: English.** Identifiers, comments, docstrings, error messages, and log messages.
+  Everything a future reader finds inside a source file.
 - **Commit messages: English.** Always.
-- **Everything else: Portuguese** — specs, plans, code comments, documentation, and
-  conversation. Code identifiers stay in English, following the spec's domain vocabulary
-  (`tools`, `agents`, `triggers`, `runs`).
+- **Specs, plans, and conversation: Portuguese.** These are working documents for the
+  author, not part of the shipped artifact.
+
+The split is deliberate: source code reads as a single coherent artifact in one language,
+while planning stays in the author's working language.
 
 ## Commits
 
