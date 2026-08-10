@@ -131,6 +131,42 @@ def test_blocks_ipv6_link_local_address():
         resolve_and_validate("linklocal.local", resolver=resolver, allow_private=False)
 
 
+def test_blocks_cgnat_shared_address_space():
+    """`100.64.0.0/10` (RFC 6598) is neither private nor global for CPython."""
+    resolver = FakeResolver({"cgnat.local": ["100.64.0.1"]})
+    with pytest.raises(BlockedAddressError, match="non-global"):
+        resolve_and_validate("cgnat.local", resolver=resolver, allow_private=False)
+
+
+def test_blocks_top_of_cgnat_shared_address_space():
+    resolver = FakeResolver({"cgnat-top.local": ["100.127.255.254"]})
+    with pytest.raises(BlockedAddressError, match="non-global"):
+        resolve_and_validate("cgnat-top.local", resolver=resolver, allow_private=False)
+
+
+def test_blocks_benchmarking_range():
+    """`198.18.0.0/15` (RFC 2544) is a special-purpose range, not a routable target."""
+    resolver = FakeResolver({"benchmark.local": ["198.18.0.1"]})
+    with pytest.raises(BlockedAddressError):
+        resolve_and_validate("benchmark.local", resolver=resolver, allow_private=False)
+
+
+def test_policy_still_allows_ordinary_public_addresses():
+    """Guards the allow-list from over-hardening: real public traffic must pass.
+
+    A deny-list of special ranges is incomplete by construction, so the classifier
+    ends with a `is_global` catch-all. This test is the counterweight: it fails loudly
+    if someone tightens the policy until legitimate destinations stop working.
+    """
+    public_addresses = ["93.184.216.34", "8.8.8.8", "2606:4700::1111"]
+    for address in public_addresses:
+        resolver = FakeResolver({"public.example.com": [address]})
+        assert (
+            resolve_and_validate("public.example.com", resolver=resolver, allow_private=False)
+            == address
+        )
+
+
 def test_blocks_empty_resolution():
     resolver = FakeResolver({"empty.local": []})
     with pytest.raises(BlockedAddressError, match="no address resolved"):

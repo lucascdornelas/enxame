@@ -17,6 +17,14 @@ def _default_resolver(host: str) -> list[str]:
 def _classify(address: str) -> str | None:
     """Return the reason the address is blocked, or None when it is acceptable.
 
+    The policy is an allow-list of globally routable addresses, not a deny-list of
+    special ranges: a deny-list is incomplete by construction — it missed
+    ``100.64.0.0/10`` (RFC 6598 carrier-grade NAT), and it would miss whatever range
+    IANA reserves next, since nobody will remember to edit this file. The specific
+    checks come first only to produce a useful reason in the error message; the
+    ``is_global`` catch-all at the end is what makes the decision complete. Removing
+    the catch-all reopens the hole, so it stays even when it looks redundant.
+
     Raises:
         ValueError: when the address is not a valid IPv4 or IPv6 literal.
     """
@@ -39,6 +47,8 @@ def _classify(address: str) -> str | None:
         return "reserved"
     if ip.is_private:
         return "private"
+    if not ip.is_global:
+        return "non-global"
     return None
 
 
