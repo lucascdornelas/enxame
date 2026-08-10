@@ -1423,7 +1423,12 @@ import httpx
 import jmespath
 
 from enxame.adapters.net_guard import BlockedAddressError, resolve_and_validate
-from enxame.adapters.templating import MissingPlaceholderError, render_json, render_text, render_url
+from enxame.adapters.templating import (
+    MissingPlaceholderError,
+    render_header_value,
+    render_json,
+    render_url,
+)
 from enxame.config import get_settings
 from enxame.domain.models import AuthType, HttpToolConfig, Tool
 
@@ -1460,7 +1465,9 @@ class HttpToolExecutor:
         try:
             config = HttpToolConfig.model_validate(tool.config)
             url = render_url(config.url_template, payload)
-            headers = {k: render_text(v, payload) for k, v in config.headers.items()}
+            # render_header_value rejects CR/LF: httpx accepts a forged header at
+            # build_request time, so the guard has to live on our side.
+            headers = {k: render_header_value(v, payload) for k, v in config.headers.items()}
             body = render_json(config.body_template, payload) if config.body_template else None
             params: dict[str, str] = {}
             self._apply_auth(config, headers, params)
