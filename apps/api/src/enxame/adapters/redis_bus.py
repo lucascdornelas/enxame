@@ -140,6 +140,17 @@ class RedisEventBus:
     async def publish(self, run_id: str, event: AgentEvent) -> None:
         await self._client.publish(channel_for(run_id), encode_event(event))
 
+    async def ping(self) -> bool:
+        """Whether the server answered — for ``/health``, which has no run to publish.
+
+        Here rather than in the health endpoint reaching for ``_client`` directly: the
+        client is this class's own connection, and a caller that unwraps it is a caller
+        that keeps working only for as long as the attribute keeps its name. Failures are
+        left to propagate, because a health check that wants ``false`` and a stream that
+        wants the error cannot both be served by a swallowed exception.
+        """
+        return bool(await self._client.ping())
+
     @asynccontextmanager
     async def subscription(self, run_id: str) -> AsyncIterator[RunEventStream]:
         """A subscription that is live before the block runs and closed after it.

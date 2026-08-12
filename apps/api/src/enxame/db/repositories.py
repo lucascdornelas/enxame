@@ -6,7 +6,7 @@ to land as one transaction, and a repository that committed per call could not o
 ``flush`` appears only where the caller needs a value the database assigns — a primary
 key, a generated ordinal — before the transaction ends.
 
-``_to_tool`` and ``_to_agent`` are the other half of the module: the single place that
+``to_tool`` and ``to_agent`` are the other half of the module: the single place that
 decides what a stored row *means*. Above them everything speaks ``Agent`` and ``Tool``;
 below them, ``AgentRow`` and ``ToolRow``. Keeping the translation here rather than in the
 routes is what lets the run executor load an agent without going through HTTP.
@@ -28,7 +28,7 @@ from enxame.domain.models import Agent, Tool, ToolKind
 RUN_LIST_LIMIT = 50
 
 
-def _to_tool(row: ToolRow) -> Tool:
+def to_tool(row: ToolRow) -> Tool:
     return Tool(
         id=str(row.id),
         kind=ToolKind(row.kind),
@@ -40,7 +40,7 @@ def _to_tool(row: ToolRow) -> Tool:
     )
 
 
-def _to_agent(row: AgentRow) -> Agent:
+def to_agent(row: AgentRow) -> Agent:
     return Agent(
         id=str(row.id),
         name=row.name,
@@ -62,7 +62,7 @@ def _to_agent(row: AgentRow) -> Agent:
         # having to edit the tool list of every agent that holds it. Filtering in the
         # route instead would leave the executor's own path — which loads the agent
         # directly — binding a tool the operator had already withdrawn.
-        tools=[_to_tool(t) for t in row.tools if t.enabled],
+        tools=[to_tool(t) for t in row.tools if t.enabled],
     )
 
 
@@ -124,7 +124,7 @@ class AgentRepository:
 
     async def get_domain(self, agent_id: uuid.UUID) -> Agent | None:
         row = await self.get_row(agent_id)
-        return _to_agent(row) if row else None
+        return to_agent(row) if row else None
 
     async def create(self, tool_ids: list[uuid.UUID], **fields: Any) -> AgentRow:
         """Insert an agent and its tool links. See ``ToolRepository.create`` on ``fields``."""

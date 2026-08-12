@@ -56,6 +56,50 @@ CONFIG_BY_KIND: dict[ToolKind, type[BaseModel]] = {
 }
 
 
+def validate_input_schema(value: dict[str, Any]) -> dict[str, Any]:
+    """Reject an input schema ``graph.tools._build_model`` could not turn into a model.
+
+    Written against what the consumer actually does rather than against JSON Schema:
+    ``_build_model`` iterates ``properties`` as a mapping, reads ``type`` off each
+    definition as a mapping, and looks names up in ``required``. A payload that satisfies
+    only "type is object and properties is present" — ``properties`` as a list, say —
+    passes that shallower check and then raises ``AttributeError`` deep inside a run,
+    minutes after the registration that caused it and with no route back to the operator.
+
+    Unknown property *types* are deliberately not rejected: ``_build_model`` falls back to
+    ``str`` for them, which lets the call reach an executor that can say what really went
+    wrong. What is rejected is structure the fallback cannot rescue.
+    """
+    if value.get("type") != "object":
+        raise ValueError("input_schema must be type: object")
+    if "properties" not in value:
+        raise ValueError("input_schema must declare properties")
+
+    properties = value["properties"]
+    # ``ValueError`` throughout, including for the type checks, and not the ``TypeError``
+    # the linter suggests: the caller is Pydantic, which converts a ``ValueError`` from a
+    # validator into a 422 naming the field and lets a ``TypeError`` out as a 500. The
+    # shape of the value is the client's mistake, not the program's.
+    if not isinstance(properties, dict):
+        raise ValueError("input_schema.properties must be an object")  # noqa: TRY004
+    for name, definition in properties.items():
+        if not isinstance(definition, dict):
+            raise ValueError(f"input_schema.properties.{name} must be an object")  # noqa: TRY004
+
+    required = value.get("required", [])
+    if not isinstance(required, list) or not all(isinstance(name, str) for name in required):
+        raise ValueError("input_schema.required must be a list of property names")
+    # A required name with no definition is not a validation the generated model can
+    # enforce — ``_build_model`` only ever consults ``required`` for properties it is
+    # already building — so it would leave the tool's author believing an argument is
+    # mandatory while the model is free to omit it.
+    for name in required:
+        if name not in properties:
+            raise ValueError(f"input_schema.required names an undeclared property: {name}")
+
+    return value
+
+
 class Tool(BaseModel):
     id: str
     kind: ToolKind
@@ -68,11 +112,7 @@ class Tool(BaseModel):
     @field_validator("input_schema")
     @classmethod
     def schema_must_be_object(cls, value: dict[str, Any]) -> dict[str, Any]:
-        if value.get("type") != "object":
-            raise ValueError("input_schema must be type: object")
-        if "properties" not in value:
-            raise ValueError("input_schema must declare properties")
-        return value
+        return validate_input_schema(value)
 
     @model_validator(mode="after")
     def config_must_match_kind(self) -> Tool:

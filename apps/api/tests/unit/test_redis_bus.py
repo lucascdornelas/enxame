@@ -13,7 +13,7 @@ from __future__ import annotations
 import pytest
 from structlog.testing import capture_logs
 
-from enxame.adapters.redis_bus import channel_for, decode_event, encode_event
+from enxame.adapters.redis_bus import RedisEventBus, channel_for, decode_event, encode_event
 from enxame.domain.events import AgentEvent, StepType, Usage
 
 
@@ -81,6 +81,38 @@ def test_an_unreadable_frame_is_reported() -> None:
 
     assert [entry["event"] for entry in logs] == ["bus.undecodable_message"]
     assert logs[0]["channel"] == "run:r1:events"
+
+
+class FakeClient:
+    def __init__(self, error: Exception | None = None) -> None:
+        self.error = error
+
+    async def ping(self) -> bool:
+        if self.error is not None:
+            raise self.error
+        return True
+
+
+def bus_with(client: FakeClient) -> RedisEventBus:
+    """A bus over a scripted client, built without resolving ``REDIS_URL``."""
+    bus = RedisEventBus.__new__(RedisEventBus)
+    bus._client = client
+    return bus
+
+
+async def test_ping_reports_that_the_server_answered() -> None:
+    """``/health`` needs an answer from the bus, not from its connection attribute.
+
+    The endpoint used to call ``bus._client.ping()``, which kept working only for as long
+    as that attribute kept its name.
+    """
+    assert await bus_with(FakeClient()).ping() is True
+
+
+async def test_ping_lets_a_failure_out() -> None:
+    """Swallowed here, the health check could not tell an outage from a healthy server."""
+    with pytest.raises(OSError, match="connection refused"):
+        await bus_with(FakeClient(OSError("connection refused"))).ping()
 
 
 def test_control_frames_are_dropped_in_silence() -> None:

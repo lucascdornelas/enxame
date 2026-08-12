@@ -27,8 +27,8 @@ from enxame.db.repositories import (
     _agent_tool_links,
     _claim_update,
     _step_insert,
-    _to_agent,
-    _to_tool,
+    to_agent,
+    to_tool,
 )
 from enxame.domain.events import AgentEvent, StepType
 from enxame.domain.models import ToolKind
@@ -77,7 +77,7 @@ def test_to_tool_maps_every_column() -> None:
     """The row's uuid reaches the domain as a string, and the kind as the enum."""
     row = make_tool_row()
 
-    tool = _to_tool(row)
+    tool = to_tool(row)
 
     assert tool.id == str(row.id)
     assert tool.kind is ToolKind.HTTP
@@ -90,13 +90,13 @@ def test_to_tool_maps_every_column() -> None:
 
 def test_to_tool_preserves_a_disabled_tool() -> None:
     """Translating a disabled tool is allowed; the tool-test route runs one on purpose."""
-    assert _to_tool(make_tool_row(enabled=False)).enabled is False
+    assert to_tool(make_tool_row(enabled=False)).enabled is False
 
 
 def test_to_agent_maps_every_column() -> None:
     row = make_agent_row()
 
-    agent = _to_agent(row)
+    agent = to_agent(row)
 
     assert agent.id == str(row.id)
     assert agent.name == "support"
@@ -120,7 +120,7 @@ def test_to_agent_drops_disabled_tools() -> None:
         tools=[make_tool_row("live_one"), make_tool_row("switched_off", enabled=False)]
     )
 
-    agent = _to_agent(row)
+    agent = to_agent(row)
 
     assert [tool.name for tool in agent.tools] == ["live_one"]
 
@@ -130,7 +130,7 @@ def test_to_agent_keeps_the_order_of_the_remaining_tools() -> None:
         tools=[make_tool_row("first"), make_tool_row("gone", enabled=False), make_tool_row("last")]
     )
 
-    assert [tool.name for tool in _to_agent(row).tools] == ["first", "last"]
+    assert [tool.name for tool in to_agent(row).tools] == ["first", "last"]
 
 
 def test_to_agent_survives_a_row_whose_defaults_have_not_been_applied() -> None:
@@ -142,7 +142,7 @@ def test_to_agent_survives_a_row_whose_defaults_have_not_been_applied() -> None:
     """
     row = make_agent_row(provider_params=None)
 
-    assert _to_agent(row).provider_params == {}
+    assert to_agent(row).provider_params == {}
 
 
 def test_agent_tool_links_drops_a_repeated_tool() -> None:

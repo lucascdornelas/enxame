@@ -37,7 +37,7 @@ import structlog
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from enxame.db.models import RunRow
-from enxame.db.repositories import AgentRepository, RunRepository, _to_agent
+from enxame.db.repositories import AgentRepository, RunRepository, to_agent
 from enxame.domain.events import AgentEvent
 from enxame.domain.models import Agent, RunStatus
 
@@ -69,7 +69,7 @@ class DbRunStore:
         agent_row = await self._agents.get_row(run.agent_id)
         if agent_row is None:
             raise LookupError(f"agent not found: {run.agent_id}")
-        return _to_agent(agent_row), run.input
+        return to_agent(agent_row), run.input
 
     async def claim(self, run_id: str) -> bool:
         claimed = await self._runs.claim(uuid.UUID(run_id))
