@@ -39,6 +39,13 @@ packages = ["src/enxame"]
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
 testpaths = ["tests"]
+markers = ["integration: needs a live Postgres and Redis"]
+# Deselected by default so that `pytest` is a command anyone can run on a laptop with
+# nothing installed. The alternative — leaving them selected and letting them error on a
+# refused connection — makes a red suite the normal state, which is the state in which a
+# real failure goes unread. CI and anyone with the containers up runs `pytest -m
+# integration`; a command-line `-m` overrides what is prepended here.
+addopts = "-m 'not integration'"
 # The project root joins "src" so that `tests.fakes` — doubles shared across test
 # modules — imports as a package. Configured here rather than by inserting into
 # `sys.path` from `conftest.py`, which would only take effect once conftest is imported.
