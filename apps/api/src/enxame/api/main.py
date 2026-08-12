@@ -24,7 +24,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy import text
 
 from enxame.adapters.redis_bus import RedisEventBus
-from enxame.api.routes import tools
+from enxame.api.routes import agents, tools
 from enxame.config import get_settings
 from enxame.db.base import get_engine
 
@@ -95,7 +95,8 @@ def create_app() -> FastAPI:
     )
 
     app.include_router(tools.router, prefix=API_PREFIX)
-    # Task 18 adds ``agents.router`` here; Task 19 adds ``runs.router``.
+    app.include_router(agents.router, prefix=API_PREFIX)
+    # Task 19 adds ``runs.router``.
 
     @app.get("/health")
     async def health() -> dict[str, bool]:

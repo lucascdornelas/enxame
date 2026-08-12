@@ -14,11 +14,13 @@ internal cost figure — does not publish it by default.
 
 from __future__ import annotations
 
+import uuid
 from datetime import datetime
 from typing import Any
 
 from pydantic import BaseModel, Field, ValidationError, ValidationInfo, field_validator
 
+from enxame.adapters.chat_models import ALLOWED_PROVIDER_PARAMS, SUPPORTED_PROVIDERS
 from enxame.domain.models import CONFIG_BY_KIND, ToolKind, validate_input_schema
 
 
@@ -111,7 +113,52 @@ class AgentCreate(BaseModel):
     model: str = "claude-opus-5"
     provider_params: dict[str, Any] = Field(default_factory=dict)
     max_iterations: int = Field(default=15, ge=1, le=50)
-    tool_ids: list[str] = Field(default_factory=list)
+    # ``uuid.UUID`` rather than ``str``: the handler has to hand the repository real UUIDs
+    # for the link rows, and converting them there puts the conversion inside a ``try``
+    # that only knows about database errors — so ``tool_ids: ["nonsense"]`` arrives as a
+    # 500 instead of a 422 naming the element that is wrong.
+    tool_ids: list[uuid.UUID] = Field(default_factory=list)
+
+    @field_validator("provider")
+    @classmethod
+    def provider_must_be_one_this_version_can_build(cls, value: str) -> str:
+        """Refuse a provider at the form rather than at the run.
+
+        ``build_chat_model`` raises ``UnsupportedProviderError`` for anything it has no
+        branch for — but it runs in the worker, so without this the agent is saved, the
+        201 says it was accepted, and the refusal surfaces as a failed run whenever
+        somebody next triggers it.
+        """
+        if value not in SUPPORTED_PROVIDERS:
+            raise ValueError(f"provider not supported in this version: {value}")
+        return value
+
+    @field_validator("provider_params")
+    @classmethod
+    def provider_params_must_be_tuning_knobs(cls, value: dict[str, Any]) -> dict[str, Any]:
+        """The adapter's allow-list, applied where the operator can still read the answer.
+
+        The names are imported rather than restated. A second copy would be a second thing
+        to keep current, and the list is a security boundary — it is what stops
+        ``base_url`` pointing the deployment's own key at another host — so a copy that
+        fell behind would either refuse a legitimate parameter or advertise a rejection
+        the adapter no longer makes. ``api`` importing ``adapters`` is the direction the
+        routes already take (``routes.tools`` builds an ``HttpToolExecutor``), and it is
+        the cheaper of the two: the alternative is lifting the list into ``domain``, where
+        nothing else needs it until the Phase 4 capability registry gives it neighbours —
+        and where a comment about ``ChatAnthropic``'s field aliases, which is what the list
+        is really about, would have no business being. It costs nothing at import: the
+        adapter keeps its own client import behind ``TYPE_CHECKING``.
+
+        Applied without regard to ``provider`` because there is exactly one provider to
+        regard. When there is a second, this reads the list for ``info.data["provider"]``
+        and ``build_chat_model`` keeps its own check either way — the executor loads
+        agents straight from the database, so this validator is never the last line.
+        """
+        rejected = sorted(set(value) - ALLOWED_PROVIDER_PARAMS)
+        if rejected:
+            raise ValueError("provider_params not accepted: " + ", ".join(rejected))
+        return value
 
 
 class AgentOut(BaseModel):

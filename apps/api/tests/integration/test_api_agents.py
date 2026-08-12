@@ -1,0 +1,190 @@
+"""Agent registration and manual runs against a real Postgres and a real Redis.
+
+Everything decidable without a server is in ``tests/unit/test_api_agent_routes.py`` — which
+status each refusal becomes, the order of the writes, the validation rules. What is left
+here is what only the real thing can answer:
+
+* that ``AgentRepository.create`` really produces an agent whose tools come back attached,
+  which depends on a refresh the async session cannot perform lazily;
+* that a duplicate name really is an ``IntegrityError`` and not something else;
+* that the foreign key on ``agent_tools`` is what the route's pre-check stands in front of;
+* that ``delay`` against a live broker returns rather than raising — the unit suite can only
+  say what happens when it raises;
+* and that the conditional UPDATE recovering a run that could not be queued really matches
+  the row the route just committed.
+
+No worker is running, so a queued run stays ``pending``. That is deliberate: this file is
+about the API's half of the handoff.
+"""
+
+from __future__ import annotations
+
+import uuid
+from typing import Any
+
+import pytest
+from httpx import ASGITransport, AsyncClient
+from sqlalchemy import func, select
+
+from enxame.api.main import create_app
+from enxame.api.routes import agents as routes
+from enxame.db.base import get_session_factory
+from enxame.db.models import AgentRow, RunRow
+
+pytestmark = pytest.mark.integration
+
+TOOL: dict[str, Any] = {
+    "kind": "http",
+    "name": "get_order",
+    "description": "Look up an order. Use it when the user quotes an order number.",
+    "input_schema": {"type": "object", "properties": {"order_id": {"type": "string"}}},
+    "config": {"method": "GET", "url_template": "https://api.example.com/orders/{order_id}"},
+}
+
+
+def unique(prefix: str) -> str:
+    """A name no earlier run of this suite has taken; both tables enforce uniqueness."""
+    return f"{prefix}_{uuid.uuid4().hex[:10]}"
+
+
+def agent_body(name: str, **overrides: Any) -> dict[str, Any]:
+    return {"name": name, "objective": "Answer questions about orders."} | overrides
+
+
+async def client() -> AsyncClient:
+    return AsyncClient(transport=ASGITransport(app=create_app()), base_url="http://test")
+
+
+async def runs_of(agent_id: str) -> list[RunRow]:
+    async with get_session_factory()() as session:
+        result = await session.execute(select(RunRow).where(RunRow.agent_id == uuid.UUID(agent_id)))
+        return list(result.scalars())
+
+
+def refuse_to_queue(run_id: str) -> None:
+    raise OSError("connection refused")
+
+
+async def test_create_then_read_an_agent_with_a_tool_attached() -> None:
+    async with await client() as http:
+        tool = await http.post("/api/v1/tools", json={**TOOL, "name": unique("t")})
+        tool_id = tool.json()["id"]
+
+        created = await http.post(
+            "/api/v1/agents", json=agent_body(unique("agent"), tool_ids=[tool_id])
+        )
+        assert created.status_code == 201
+        # The link rows are written as rows rather than through the relationship, so this
+        # comes back populated only because ``create`` refreshes the instance. Without it
+        # the response reports an agent with no tools immediately after creating one with
+        # tools.
+        assert created.json()["tool_ids"] == [tool_id]
+        # A server default, readable after the commit only if it was fetched with the
+        # INSERT; a lazy refresh here would raise ``MissingGreenlet`` under asyncio.
+        assert created.json()["created_at"]
+
+        fetched = await http.get(f"/api/v1/agents/{created.json()['id']}")
+
+    assert fetched.json()["tool_ids"] == [tool_id]
+    assert fetched.json()["status"] == "active"
+
+
+async def test_a_repeated_name_is_a_conflict() -> None:
+    """The unique constraint is the database's, and the 409 is this route reading it."""
+    body = agent_body(unique("agent"))
+
+    async with await client() as http:
+        first = await http.post("/api/v1/agents", json=body)
+        second = await http.post("/api/v1/agents", json=body)
+
+    assert first.status_code == 201
+    assert second.status_code == 409
+
+
+async def test_naming_a_tool_that_does_not_exist_writes_nothing() -> None:
+    """The pre-check is what keeps the foreign key's refusal from reading as a name clash.
+
+    Against the real schema, because the claim it rests on is about the real schema:
+    ``agent_tools.tool_id`` references ``tools.id``, so without the check this body reaches
+    the flush and comes back as a 409 about a name nobody had taken. Registering the same
+    name afterwards is how "wrote nothing" is observed at all.
+    """
+    name = unique("agent")
+
+    async with await client() as http:
+        refused = await http.post(
+            "/api/v1/agents", json=agent_body(name, tool_ids=[str(uuid.uuid4())])
+        )
+        retried = await http.post("/api/v1/agents", json=agent_body(name))
+
+    assert refused.status_code == 422
+    assert retried.status_code == 201
+
+
+async def test_running_an_agent_queues_it_against_a_live_broker() -> None:
+    """``delay`` publishes for real here. Nothing consumes it, so the run stays pending."""
+    async with await client() as http:
+        agent = await http.post("/api/v1/agents", json=agent_body(unique("agent")))
+        response = await http.post(
+            f"/api/v1/agents/{agent.json()['id']}/run", json={"input": "where is order 42"}
+        )
+
+    assert response.status_code == 202
+    assert response.json()["status"] == "pending"
+
+    rows = await runs_of(agent.json()["id"])
+    assert [row.status for row in rows] == ["pending"]
+    assert rows[0].input == "where is order 42"
+
+
+async def test_a_run_that_could_not_be_queued_is_failed_in_the_database(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The recovery is a conditional UPDATE, and this is where it meets a real row.
+
+    The unit suite asserts that the route issues it and respects its answer; what a session
+    double cannot show is that ``WHERE status = 'pending'`` matches the row the route
+    committed a moment earlier. If it did not, the run would sit in ``pending`` for ever
+    with no worker that will ever claim it — indistinguishable from one merely waiting.
+    """
+    monkeypatch.setattr(routes, "enqueue_run", refuse_to_queue)
+
+    async with await client() as http:
+        agent = await http.post("/api/v1/agents", json=agent_body(unique("agent")))
+        response = await http.post(f"/api/v1/agents/{agent.json()['id']}/run", json={"input": "go"})
+
+    assert response.status_code == 503
+
+    # The 503 carries no run id, so the row is found through the agent it belongs to.
+    rows = await runs_of(agent.json()["id"])
+    assert [row.status for row in rows] == ["failed"]
+    assert rows[0].error == routes.RUN_NOT_QUEUED
+    assert rows[0].finished_at is not None
+    # It never started, so nothing pretends it did.
+    assert rows[0].started_at is None
+
+
+async def test_a_paused_agent_is_refused_before_a_run_row_exists() -> None:
+    """Phase 1 has no route that pauses an agent, so the column is written directly."""
+    async with await client() as http:
+        created = await http.post("/api/v1/agents", json=agent_body(unique("agent")))
+    agent_id = created.json()["id"]
+
+    async with get_session_factory()() as session:
+        row = await session.get(AgentRow, uuid.UUID(agent_id))
+        assert row is not None
+        row.status = "paused"
+        await session.commit()
+
+    async with await client() as http:
+        response = await http.post(f"/api/v1/agents/{agent_id}/run", json={"input": "go"})
+
+    assert response.status_code == 409
+    assert response.json()["detail"] == "agent_paused"
+
+    async with get_session_factory()() as session:
+        queued = await session.scalar(
+            select(func.count()).select_from(RunRow).where(RunRow.agent_id == uuid.UUID(agent_id))
+        )
+
+    assert queued == 0

@@ -2,17 +2,31 @@
 
 from __future__ import annotations
 
-from typing import Any
-
-from langchain_core.language_models import BaseChatModel
+from typing import TYPE_CHECKING, Any
 
 from enxame.config import get_settings
 from enxame.domain.models import Agent
+
+if TYPE_CHECKING:
+    # Only ever a return annotation, and annotations are strings in this module. Behind the
+    # guard because ``api.schemas`` imports the two constants below to validate an agent at
+    # creation, and a plain import would load the whole of ``langchain_core`` into the web
+    # process to do it — a process that never builds a chat model.
+    from langchain_core.language_models import BaseChatModel
 
 # Providers cap their own output at a few thousand tokens, which truncates an answer
 # that summarises several tool results. Set here as a default rather than a constant so
 # an agent that needs another value can say so.
 DEFAULT_MAX_TOKENS = 16_000
+
+ANTHROPIC = "anthropic"
+
+# The providers ``build_chat_model`` has a branch for, named so that a caller can ask
+# *before* a run starts — ``AgentCreate`` refuses anything outside this set, which is the
+# difference between an operator being told at the form and a run failing minutes later.
+# Spelled from the same constant the branch below is written against so the two cannot
+# disagree, and a test builds every name in it to prove the branch exists.
+SUPPORTED_PROVIDERS = frozenset({ANTHROPIC})
 
 # An allow-list, and deliberately not a list of names to reject. The first version of
 # this guard named the two parameters that looked dangerous — ``model`` and ``api_key``
@@ -59,13 +73,18 @@ def build_chat_model(agent: Agent) -> BaseChatModel:
     quietly ignores its own settings.
 
     Within that set the user's value wins over the default, because a default that could
-    not be overridden would not be a default. The per-provider capability registry and
-    the validation at the interface arrive in Phase 4; until then this is the only place
-    the field is checked.
+    not be overridden would not be a default.
+
+    ``AgentCreate`` now applies the same two rules at creation, reading these very names,
+    so an operator hears about a rejected parameter at the form rather than from a run
+    that failed. This check stays regardless: the executor loads an agent straight from
+    the database, so every row written before that validator existed — and every row a
+    future writer creates without going through the API — still arrives here. The
+    per-provider capability registry that turns this into a lookup arrives in Phase 4.
     """
     settings = get_settings()
 
-    if agent.provider == "anthropic":
+    if agent.provider == ANTHROPIC:
         from langchain_anthropic import ChatAnthropic
 
         rejected = sorted(set(agent.provider_params) - ALLOWED_PROVIDER_PARAMS)

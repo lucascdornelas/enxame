@@ -1,0 +1,592 @@
+"""Tests for the agent routes, against a session that is a double rather than a database.
+
+The same seam ``test_api_tool_routes`` uses, for the same reason: what a handler owns is
+which status a refusal deserves, which body a row becomes, and in which order it writes —
+and none of that needs Postgres. The double answers the handful of calls the repositories
+make of it and records them in order, because two of the guarantees here *are* an order:
+the run row is committed before the task is published, and a task that could not be
+published does not leave the row behind.
+
+What the double deliberately does not stand in for is the database's behaviour. That an
+``IntegrityError`` is what a duplicate agent name really produces, and that a conditional
+UPDATE really lets exactly one of two writers through, are claims about Postgres and belong
+to ``tests/integration/test_api_agents.py``.
+
+Celery is never imported. The route reaches its queue through ``agents.enqueue_run``, which
+is one module-level function precisely so a test can replace it — and replacing it is not a
+convenience here, it is the only way this file runs at all: importing the task binds it to
+the Celery application, which resolves ``Settings``.
+"""
+
+from __future__ import annotations
+
+import uuid
+from datetime import UTC, datetime
+from threading import get_ident
+from types import ModuleType
+from typing import Any
+
+import pytest
+from httpx import ASGITransport, AsyncClient
+from sqlalchemy import Select, Update
+from sqlalchemy.exc import IntegrityError
+
+from enxame.api import main
+from enxame.api.deps import get_session
+from enxame.api.routes import agents as routes
+from enxame.config import get_settings
+from enxame.db.models import AgentRow, AgentToolRow, RunRow, ToolRow
+from enxame.db.repositories import to_agent
+
+AGENT_ID = uuid.UUID("0192f0c0-0000-7000-8000-0000000000a1")
+TOOL_ID = uuid.UUID("0192f0c0-0000-7000-8000-0000000000b1")
+MISSING_TOOL_ID = uuid.UUID("0192f0c0-0000-7000-8000-0000000000ff")
+
+PAYLOAD: dict[str, Any] = {
+    "name": "support",
+    "objective": "Answer questions about orders.",
+}
+
+SCHEMA: dict[str, Any] = {"type": "object", "properties": {}}
+
+
+def make_tool_row(tool_id: uuid.UUID = TOOL_ID, *, enabled: bool = True) -> ToolRow:
+    return ToolRow(
+        id=tool_id,
+        kind="http",
+        name="get_order",
+        description="Looks up an order.",
+        input_schema=SCHEMA,
+        config={"method": "GET", "url_template": "https://api.example.com/o"},
+        enabled=enabled,
+    )
+
+
+def make_agent_row(**overrides: Any) -> AgentRow:
+    fields: dict[str, Any] = {
+        "id": AGENT_ID,
+        "name": "support",
+        "objective": "Answer questions about orders.",
+        "guidance": None,
+        "provider": "anthropic",
+        "model": "claude-opus-5",
+        "provider_params": {},
+        "max_iterations": 15,
+        "status": "active",
+        "paused_reason": None,
+        "tools": [],
+    }
+    fields.update(overrides)
+    row = AgentRow(**fields)
+    row.created_at = datetime(2026, 8, 12, tzinfo=UTC)
+    return row
+
+
+def integrity_error() -> IntegrityError:
+    return IntegrityError("INSERT INTO agents", {}, Exception("duplicate key"))
+
+
+def apply_defaults(row: Any) -> None:
+    """What a flush against Postgres leaves on the instance, and nothing more.
+
+    SQLAlchemy applies a column's client-side default during the flush and writes it back
+    onto the object; the server defaults come back with the INSERT on asyncpg. A double that
+    skipped this would hand ``AgentOut`` a ``status`` of ``None`` — a 500 the real database
+    never produces — and every assertion about what was stored would describe a row shape
+    that exists only here.
+    """
+    for column in row.__table__.columns:
+        if getattr(row, column.key, None) is not None:
+            continue
+        if column.default is not None:
+            arg = column.default.arg
+            setattr(row, column.key, arg(None) if column.default.is_callable else arg)
+        elif column.server_default is not None:
+            setattr(row, column.key, datetime(2026, 8, 12, tzinfo=UTC))
+
+
+class FakeResult:
+    def __init__(self, rows: list[Any] | None = None, rowcount: int = 0) -> None:
+        self._rows = rows or []
+        self.rowcount = rowcount
+
+    def scalars(self) -> list[Any]:
+        return self._rows
+
+
+class FakeSession:
+    """The calls the three repositories make, and a record of the writes in order.
+
+    ``calls`` holds only the things whose *sequence* is under test — flush, commit,
+    rollback, the conditional abandon, and the enqueue, which the fixture below appends to
+    this same list so that one assertion can pin the ordering across the two systems.
+    """
+
+    def __init__(
+        self,
+        *,
+        rows: list[AgentRow] | None = None,
+        found: AgentRow | None = None,
+        known_tool_ids: list[uuid.UUID] | None = None,
+        raises: Exception | None = None,
+        abandoned: bool = True,
+    ) -> None:
+        self._rows = rows or []
+        self.found = found
+        self._known_tool_ids = known_tool_ids if known_tool_ids is not None else [TOOL_ID]
+        self._raises = raises
+        self._abandoned = abandoned
+        self.added: list[Any] = []
+        self.calls: list[str] = []
+        self.selects: list[Any] = []
+
+    async def execute(self, statement: Any) -> FakeResult:
+        if isinstance(statement, Update):
+            self.calls.append("abandon")
+            return FakeResult(rowcount=1 if self._abandoned else 0)
+        assert isinstance(statement, Select)
+        self.selects.append(statement)
+        # The two selects this suite triggers are told apart by what they read: agents as
+        # whole rows, tools as bare ids.
+        if statement.column_descriptions[0]["entity"] is ToolRow:
+            return FakeResult(list(self._known_tool_ids))
+        return FakeResult(list(self._rows))
+
+    async def get(self, entity: Any, identity: Any) -> AgentRow | None:
+        return self.found
+
+    def add(self, row: Any) -> None:
+        self.added.append(row)
+
+    def add_all(self, rows: list[Any]) -> None:
+        self.added.extend(rows)
+
+    async def refresh(self, row: Any) -> None:
+        return None
+
+    async def flush(self) -> None:
+        self.calls.append("flush")
+        if self._raises is not None:
+            raise self._raises
+        for row in self.added:
+            apply_defaults(row)
+
+    async def commit(self) -> None:
+        self.calls.append("commit")
+        if self._raises is not None:
+            raise self._raises
+
+    async def rollback(self) -> None:
+        self.calls.append("rollback")
+
+
+@pytest.fixture
+def api(monkeypatch: pytest.MonkeyPatch) -> ModuleType:
+    """The application module with the environment ``create_app`` needs. See ``test_api_app``."""
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-test")
+    monkeypatch.setenv("DATABASE_URL", "postgresql+asyncpg://u:p@127.0.0.1:1/enxame")
+    monkeypatch.setenv("REDIS_URL", "redis://127.0.0.1:1/0")
+    monkeypatch.delenv("CORS_ORIGINS", raising=False)
+
+    get_settings.cache_clear()
+    return main
+
+
+def client(api: ModuleType, session: FakeSession) -> AsyncClient:
+    app = api.create_app()
+    app.dependency_overrides[get_session] = lambda: session
+    return AsyncClient(transport=ASGITransport(app=app), base_url="http://test")
+
+
+@pytest.fixture
+def queue(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """Replace the enqueue and record what was published. Returns the list of run ids."""
+    published: list[str] = []
+
+    def enqueue(run_id: str) -> None:
+        published.append(run_id)
+
+    monkeypatch.setattr(routes, "enqueue_run", enqueue)
+    return published
+
+
+def failing_queue(monkeypatch: pytest.MonkeyPatch, error: Exception) -> None:
+    """An unreachable broker: ``delay`` raises after the run row is already committed."""
+
+    def enqueue(run_id: str) -> None:
+        raise error
+
+    monkeypatch.setattr(routes, "enqueue_run", enqueue)
+
+
+# --- Listing and reading ---
+
+
+async def test_listing_returns_every_registered_agent(api: ModuleType) -> None:
+    async with client(api, FakeSession(rows=[make_agent_row()])) as http:
+        response = await http.get("/api/v1/agents")
+
+    assert response.status_code == 200
+    assert [item["name"] for item in response.json()["items"]] == ["support"]
+
+
+async def test_getting_an_agent_that_is_not_there_is_a_404(api: ModuleType) -> None:
+    async with client(api, FakeSession(found=None)) as http:
+        response = await http.get(f"/api/v1/agents/{AGENT_ID}")
+
+    assert response.status_code == 404
+    assert response.json()["detail"] == "agent not found"
+
+
+async def test_the_agent_page_shows_a_tool_that_is_attached_but_switched_off(
+    api: ModuleType,
+) -> None:
+    """The response lists every attached tool; ``to_agent`` lists only the callable ones.
+
+    The asymmetry is the point, and this test is where it is chosen rather than inherited.
+    A disabled tool dropped from this response is indistinguishable from one that was never
+    attached, so re-enabling it becomes the repair nobody can find — while the runtime must
+    not bind it, because ``enabled`` is the operator's kill switch. Both halves are asserted
+    together so that making them agree in either direction fails here.
+    """
+    row = make_agent_row(tools=[make_tool_row(), make_tool_row(MISSING_TOOL_ID, enabled=False)])
+
+    async with client(api, FakeSession(found=row)) as http:
+        response = await http.get(f"/api/v1/agents/{AGENT_ID}")
+
+    assert response.json()["tool_ids"] == [str(TOOL_ID), str(MISSING_TOOL_ID)]
+    assert [tool.id for tool in to_agent(row).tools] == [str(TOOL_ID)]
+
+
+# --- Creating ---
+
+
+async def test_creating_an_agent_writes_the_agent_and_its_links(api: ModuleType) -> None:
+    session = FakeSession()
+
+    async with client(api, session) as http:
+        response = await http.post("/api/v1/agents", json={**PAYLOAD, "tool_ids": [str(TOOL_ID)]})
+
+    assert response.status_code == 201
+    assert response.json()["name"] == "support"
+    assert isinstance(session.added[0], AgentRow)
+    assert [link.tool_id for link in session.added[1:]] == [TOOL_ID]
+    assert session.calls == ["flush", "flush", "commit"]
+
+
+async def test_creating_an_agent_never_takes_a_column_from_the_body(api: ModuleType) -> None:
+    """``AgentCreate`` declares no ``id`` and no ``status``, and the handler names each column.
+
+    ``status`` is the one that matters beyond tidiness: it is the gate ``run_agent`` and the
+    executor both read, and a client that could set it at creation could also set one
+    neither of them recognises.
+    """
+    session = FakeSession()
+    forged = uuid.UUID("22222222-2222-2222-2222-222222222222")
+
+    async with client(api, session) as http:
+        response = await http.post(
+            "/api/v1/agents",
+            json={**PAYLOAD, "id": str(forged), "status": "archived", "max_iterations": 3},
+        )
+
+    assert response.status_code == 201
+    assert session.added[0].id != forged
+    # The column's own default, not the value the body asked for.
+    assert session.added[0].status == "active"
+    # ``max_iterations`` is a declared field, so it is honoured; the other two are not.
+    assert session.added[0].max_iterations == 3
+
+
+async def test_an_agent_with_no_tools_costs_no_extra_query(api: ModuleType) -> None:
+    """Most agents in Phase 1 have no tools, and asking about an empty list is a round trip.
+
+    ``existing_ids`` returns early instead of compiling ``WHERE id IN ()``, which answers
+    the same thing at the cost of a statement.
+    """
+    session = FakeSession()
+
+    async with client(api, session) as http:
+        response = await http.post("/api/v1/agents", json=PAYLOAD)
+
+    assert response.status_code == 201
+    assert session.selects == []
+
+
+async def test_a_duplicate_name_is_a_conflict(api: ModuleType) -> None:
+    session = FakeSession(raises=integrity_error())
+
+    async with client(api, session) as http:
+        response = await http.post("/api/v1/agents", json=PAYLOAD)
+
+    assert response.status_code == 409
+    assert response.json()["detail"] == "an agent with that name already exists"
+    assert session.calls[-1] == "rollback"
+
+
+async def test_naming_a_tool_that_is_not_registered_is_not_reported_as_a_name_collision(
+    api: ModuleType,
+) -> None:
+    """The link rows carry a foreign key, so an unknown id would be refused at flush.
+
+    That refusal is an ``IntegrityError`` — the same exception a duplicate agent name
+    produces, and nothing this layer reads off it says which constraint spoke. Left to the
+    handler below it becomes 409 "an agent with that name already exists", which is the
+    wrong status to act on and a false statement about a request whose name was fine.
+    """
+    session = FakeSession(known_tool_ids=[])
+
+    async with client(api, session) as http:
+        response = await http.post(
+            "/api/v1/agents", json={**PAYLOAD, "tool_ids": [str(MISSING_TOOL_ID)]}
+        )
+
+    assert response.status_code == 422
+    assert str(MISSING_TOOL_ID) in response.json()["detail"]
+    # Nothing was written, and no transaction was opened to write it.
+    assert session.added == []
+    assert session.calls == []
+
+
+async def test_the_unknown_ids_are_the_only_ones_named(api: ModuleType) -> None:
+    """One trip through the form should not need one round trip per mistake."""
+    session = FakeSession(known_tool_ids=[TOOL_ID])
+
+    async with client(api, session) as http:
+        response = await http.post(
+            "/api/v1/agents",
+            json={**PAYLOAD, "tool_ids": [str(TOOL_ID), str(MISSING_TOOL_ID)]},
+        )
+
+    detail = response.json()["detail"]
+    assert str(MISSING_TOOL_ID) in detail
+    assert str(TOOL_ID) not in detail
+
+
+async def test_a_malformed_tool_id_is_a_422_and_reaches_no_session(api: ModuleType) -> None:
+    """``tool_ids: list[uuid.UUID]``, so the conversion happens before the handler runs.
+
+    Converted inside the handler it would sit in the ``try`` that only knows about database
+    errors, and ``ValueError`` would leave as a 500 naming nothing.
+    """
+    session = FakeSession()
+
+    async with client(api, session) as http:
+        response = await http.post("/api/v1/agents", json={**PAYLOAD, "tool_ids": ["nonsense"]})
+
+    assert response.status_code == 422
+    assert response.json()["detail"][0]["loc"] == ["body", "tool_ids", 0]
+    assert session.calls == []
+
+
+async def test_a_provider_param_the_adapter_would_refuse_never_reaches_the_database(
+    api: ModuleType,
+) -> None:
+    """``base_url`` is the parameter that redirects the deployment's own key to another host.
+
+    ``build_chat_model`` refuses it, but it runs in the worker — so without the check on
+    ``AgentCreate`` the operator is told 201 and finds out from a run that failed minutes
+    later, with the row already stored.
+    """
+    session = FakeSession()
+
+    async with client(api, session) as http:
+        response = await http.post(
+            "/api/v1/agents",
+            json={**PAYLOAD, "provider_params": {"base_url": "https://attacker.example"}},
+        )
+
+    assert response.status_code == 422
+    assert "base_url" in str(response.json()["detail"])
+    assert session.added == []
+
+
+async def test_an_unsupported_provider_never_reaches_the_database(api: ModuleType) -> None:
+    session = FakeSession()
+
+    async with client(api, session) as http:
+        response = await http.post("/api/v1/agents", json={**PAYLOAD, "provider": "openai"})
+
+    assert response.status_code == 422
+    assert session.added == []
+
+
+# --- Running ---
+
+
+async def test_running_an_agent_records_the_run_and_queues_it(
+    api: ModuleType, queue: list[str]
+) -> None:
+    session = FakeSession(found=make_agent_row())
+
+    async with client(api, session) as http:
+        response = await http.post(f"/api/v1/agents/{AGENT_ID}/run", json={"input": "where is 42"})
+
+    body = response.json()
+    assert response.status_code == 202
+    assert body["status"] == "pending"
+    assert body["input"] == "where is 42"
+    assert body["agent_id"] == str(AGENT_ID)
+    assert queue == [body["id"]]
+    assert isinstance(session.added[0], RunRow)
+
+
+async def test_the_run_is_committed_before_it_is_published(
+    api: ModuleType, queue: list[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A worker can claim a run before the route's transaction closes.
+
+    Published first, the worker's ``load`` looks for a run that is not committed yet and
+    raises ``LookupError`` on a run that exists — recorded as a failure of a run nobody ran.
+    The enqueue records into the session's own call list so the ordering across the two
+    systems is one assertion.
+    """
+    session = FakeSession(found=make_agent_row())
+    monkeypatch.setattr(routes, "enqueue_run", lambda run_id: session.calls.append("enqueue"))
+
+    async with client(api, session) as http:
+        await http.post(f"/api/v1/agents/{AGENT_ID}/run", json={"input": "go"})
+
+    assert session.calls == ["flush", "commit", "enqueue"]
+
+
+async def test_the_publish_does_not_happen_on_the_event_loop(
+    api: ModuleType, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """``delay`` is a blocking call, and Celery retries a failed publish with sleeps.
+
+    Left on the loop, an unreachable broker stops this process — every request in flight,
+    including the health check that would say why — for as long as the retry policy takes.
+    """
+    threads: list[int] = []
+    monkeypatch.setattr(routes, "enqueue_run", lambda run_id: threads.append(get_ident()))
+
+    async with client(api, FakeSession(found=make_agent_row())) as http:
+        await http.post(f"/api/v1/agents/{AGENT_ID}/run", json={"input": "go"})
+
+    assert threads and threads[0] != get_ident()
+
+
+@pytest.mark.parametrize("agent_status", ["paused", "archived"])
+async def test_an_agent_that_is_not_active_does_not_run(
+    api: ModuleType, queue: list[str], agent_status: str
+) -> None:
+    """``!= "active"``, not ``== "paused"``, and matching ``RunExecutor`` exactly.
+
+    Read as an equality this gate starts running the agents it was written to stop the day a
+    third status arrives, and the route and the executor then disagree about the same agent:
+    one accepts the request, the other fails the run it created.
+    """
+    session = FakeSession(found=make_agent_row(status=agent_status))
+
+    async with client(api, session) as http:
+        response = await http.post(f"/api/v1/agents/{AGENT_ID}/run", json={"input": "go"})
+
+    assert response.status_code == 409
+    assert response.json()["detail"] == "agent_paused"
+    assert queue == []
+    assert session.added == []
+
+
+async def test_running_an_agent_that_is_not_there_is_a_404(
+    api: ModuleType, queue: list[str]
+) -> None:
+    session = FakeSession(found=None)
+
+    async with client(api, session) as http:
+        response = await http.post(f"/api/v1/agents/{AGENT_ID}/run", json={"input": "go"})
+
+    assert response.status_code == 404
+    assert queue == []
+
+
+async def test_an_empty_input_never_reaches_the_session(api: ModuleType) -> None:
+    session = FakeSession(found=make_agent_row())
+
+    async with client(api, session) as http:
+        response = await http.post(f"/api/v1/agents/{AGENT_ID}/run", json={"input": ""})
+
+    assert response.status_code == 422
+    assert session.calls == []
+
+
+async def test_a_run_that_could_not_be_queued_is_failed_rather_than_left_pending(
+    api: ModuleType, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The row is committed before the publish, so a broker outage strands it.
+
+    Nothing else would ever end it: no worker was told about the run, and Phase 1 has no
+    sweep over stale rows — and ``pending`` is also what a run merely waiting for a busy
+    worker looks like, so it is not even visible as a fault. The 503 is what says the queue
+    is the part that is down.
+    """
+    session = FakeSession(found=make_agent_row())
+    failing_queue(monkeypatch, OSError("connection refused"))
+
+    async with client(api, session) as http:
+        response = await http.post(f"/api/v1/agents/{AGENT_ID}/run", json={"input": "go"})
+
+    assert response.status_code == 503
+    assert response.json()["detail"] == routes.RUN_NOT_QUEUED
+    assert session.calls == ["flush", "commit", "abandon", "commit"]
+
+
+async def test_a_run_a_worker_already_took_is_reported_as_accepted(
+    api: ModuleType, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A publish can reach the broker and the call still raise afterwards.
+
+    The recovery is therefore conditional on the run still being pending — the same
+    ``WHERE`` that stops two deliveries executing one run. Here it matches nothing, which
+    can only mean somebody started the run: the message went out and the failure came after
+    it. Answering 503 then sends the operator to resubmit work that is already running, and
+    the provider is paid for it twice.
+    """
+    session = FakeSession(found=make_agent_row(), abandoned=False)
+    failing_queue(monkeypatch, OSError("connection refused"))
+
+    async with client(api, session) as http:
+        response = await http.post(f"/api/v1/agents/{AGENT_ID}/run", json={"input": "go"})
+
+    assert response.status_code == 202
+    # One conditional statement and nothing else: no second attempt at writing anyway.
+    assert session.calls == ["flush", "commit", "abandon", "commit"]
+
+
+async def test_the_stored_error_is_the_sentence_the_caller_was_given(
+    api: ModuleType, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The run row is where an operator looks afterwards; it should not say something else."""
+    session = FakeSession(found=make_agent_row())
+    failing_queue(monkeypatch, OSError("connection refused"))
+
+    async with client(api, session) as http:
+        response = await http.post(f"/api/v1/agents/{AGENT_ID}/run", json={"input": "go"})
+
+    assert response.json()["detail"] == routes.RUN_NOT_QUEUED
+    assert "could not be queued" in routes.RUN_NOT_QUEUED
+
+
+def test_the_route_reaches_celery_through_one_replaceable_function() -> None:
+    """The import is inside ``enqueue_run``, and that is load-bearing.
+
+    ``enxame.tasks.runs`` is the worker's composition root: importing it builds LangGraph,
+    the Redis bus and the HTTP executor inside whatever process asked. The consequence is
+    asserted in a clean interpreter by ``test_api_app``; the shape that produces it is
+    asserted here, and it is the same shape every test above replaces.
+    """
+    assert not hasattr(routes, "execute_run")
+    assert callable(routes.enqueue_run)
+
+
+async def test_a_link_row_is_written_per_distinct_tool(api: ModuleType) -> None:
+    """A client naming the same tool twice would otherwise break the link table's key."""
+    session = FakeSession()
+
+    async with client(api, session) as http:
+        response = await http.post(
+            "/api/v1/agents", json={**PAYLOAD, "tool_ids": [str(TOOL_ID), str(TOOL_ID)]}
+        )
+
+    assert response.status_code == 201
+    assert [type(row) for row in session.added] == [AgentRow, AgentToolRow]

@@ -24,14 +24,14 @@ RUN_TASK_NAME = "enxame.execute_run"
 
 @pytest.fixture
 def task_module(monkeypatch: pytest.MonkeyPatch) -> ModuleType:
-    """Import the task module, with the environment that import requires.
+    """Import the task module, with the environment its *task object* requires.
 
-    Imported here rather than at the top of the file because the import has a
-    precondition: Celery resolves the application's configuration while the task decorator
-    runs, and that configuration is built from ``Settings``, whose mandatory fields come
-    from the process environment. It is not an artefact of testing — it is why a machine
-    without an ``ANTHROPIC_API_KEY`` cannot import the worker's task module at all — and
-    the fixture is where that fact is written down.
+    Not the import itself: ``@celery_app.task`` on an unfinalized application returns a
+    ``PromiseProxy``, so the module imports on a bare machine and resolves nothing. What
+    finalizes the application — reading ``Settings``, whose mandatory fields come from the
+    process environment — is the first attribute touched on the task, and every test below
+    touches one. The environment is set in a fixture rather than at module scope because
+    that is where the precondition actually belongs.
     """
     monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-test")
     monkeypatch.setenv("DATABASE_URL", "postgresql+asyncpg://u:p@db/enxame")

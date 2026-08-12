@@ -14,6 +14,10 @@ an actual browser applies it.
 
 from __future__ import annotations
 
+import os
+import subprocess
+import sys
+import tempfile
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from types import ModuleType
@@ -117,11 +121,13 @@ def test_the_application_builds_with_nothing_running(api: ModuleType) -> None:
     assert api.create_app().title == "enxame"
 
 
-def test_the_tool_routes_are_published_under_the_versioned_prefix(api: ModuleType) -> None:
+def test_the_routes_are_published_under_the_versioned_prefix(api: ModuleType) -> None:
     """The prefix is a contract with the frontend, and it is applied at wiring time.
 
     Asserted through the OpenAPI document rather than by reading ``app.routes``, because
-    the document is what the frontend and any generated client are built from.
+    the document is what the frontend and any generated client are built from. The set is
+    exhaustive so that a router nobody wired — the failure mode this file was written
+    around — is a failure here rather than a 404 the frontend discovers.
     """
     paths = api.create_app().openapi()["paths"]
 
@@ -129,10 +135,59 @@ def test_the_tool_routes_are_published_under_the_versioned_prefix(api: ModuleTyp
         "/api/v1/tools",
         "/api/v1/tools/{tool_id}",
         "/api/v1/tools/{tool_id}/test",
+        "/api/v1/agents",
+        "/api/v1/agents/{agent_id}",
+        "/api/v1/agents/{agent_id}/run",
         "/health",
     }
     assert set(paths["/api/v1/tools"]) == {"get", "post"}
     assert set(paths["/api/v1/tools/{tool_id}"]) == {"delete"}
+    assert set(paths["/api/v1/agents"]) == {"get", "post"}
+    assert set(paths["/api/v1/agents/{agent_id}"]) == {"get"}
+    assert set(paths["/api/v1/agents/{agent_id}/run"]) == {"post"}
+
+
+def test_importing_the_application_costs_neither_settings_nor_the_worker_stack() -> None:
+    """In a clean interpreter, because this file's own imports have already happened.
+
+    ``main`` is imported at the top of every API test module, so by the time anything here
+    runs the import has succeeded once and nothing in process can ask again — and both
+    halves are properties of that first import.
+
+    *No settings.* Building the application reads ``Settings``; importing the module must
+    not, which is the whole reason there is a factory instead of a module-level ``app``.
+
+    *No worker stack.* ``enxame.tasks.runs`` is the worker's composition root and pulls in
+    LangGraph, the Redis bus and the HTTP executor. A route that imported the Celery task at
+    module scope would build all of it inside the web process, which never executes a graph
+    — and a broken install of any of them would then take ``/health`` down with it, the one
+    endpoint that exists to report what is broken. ``langchain_core`` is deliberately absent
+    too: ``api.schemas`` reads the provider allow-list off ``adapters.chat_models``, which
+    keeps its own client import behind ``TYPE_CHECKING`` so that costs nothing either.
+    """
+    environment = {
+        name: value
+        for name, value in os.environ.items()
+        if name not in {"ANTHROPIC_API_KEY", "DATABASE_URL", "REDIS_URL"}
+    }
+    heavy = ("langgraph", "celery", "langchain_core", "langchain_anthropic")
+    program = (
+        f"import sys, enxame.api.main;print([name for name in {heavy!r} if name in sys.modules])"
+    )
+    # An empty working directory: ``Settings`` reads a ``.env`` relative to it, which would
+    # otherwise supply the very variables this test is removing.
+    with tempfile.TemporaryDirectory() as empty:
+        result = subprocess.run(
+            [sys.executable, "-c", program],
+            env=environment,
+            cwd=empty,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == "[]"
 
 
 async def test_the_frontends_origin_may_call_the_api(api: ModuleType) -> None:

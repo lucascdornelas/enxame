@@ -15,6 +15,7 @@ import pytest
 from enxame.adapters.chat_models import (
     ALLOWED_PROVIDER_PARAMS,
     DEFAULT_MAX_TOKENS,
+    SUPPORTED_PROVIDERS,
     UnsupportedProviderError,
     UnsupportedProviderParamError,
     build_chat_model,
@@ -59,6 +60,17 @@ def test_an_unsupported_provider_is_refused_by_name() -> None:
     """
     with pytest.raises(UnsupportedProviderError, match="openai"):
         build_chat_model(make_agent(provider="openai"))
+
+
+@pytest.mark.parametrize("provider", sorted(SUPPORTED_PROVIDERS))
+def test_every_provider_the_interface_accepts_has_a_branch_that_builds_it(provider: str) -> None:
+    """``SUPPORTED_PROVIDERS`` is what ``AgentCreate`` validates against, and it is a list.
+
+    A list can name a provider this module has no branch for, and then the interface accepts
+    an agent that fails at its first run — the exact failure the validation was added to
+    prevent, with the check in place and pointing at nothing.
+    """
+    assert build_chat_model(make_agent(provider=provider)) is not None
 
 
 def test_provider_params_reach_the_client() -> None:

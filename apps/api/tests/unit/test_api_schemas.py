@@ -9,12 +9,16 @@ remembers to run.
 
 from __future__ import annotations
 
+import uuid
 from typing import Any
 
 import pytest
 from pydantic import ValidationError
 
+from enxame.adapters.chat_models import ALLOWED_PROVIDER_PARAMS, SUPPORTED_PROVIDERS
 from enxame.api.schemas import AgentCreate, RunCreate, ToolCreate
+
+AGENT_BODY: dict[str, Any] = {"name": "support", "objective": "Answer questions about orders."}
 
 VALID_SCHEMA: dict[str, Any] = {
     "type": "object",
@@ -226,6 +230,77 @@ def test_an_agents_iteration_budget_is_bounded() -> None:
         AgentCreate(name="a", objective="b", max_iterations=0)
 
     assert AgentCreate(name="a", objective="b").max_iterations == 15
+
+
+def test_an_agents_tool_ids_are_parsed_as_uuids() -> None:
+    """So that a malformed one is a 422 naming the element, not a 500 from the handler.
+
+    The handler needs real UUIDs for the link rows. Converting them there puts the
+    conversion inside the ``try`` that only knows about database errors, and the
+    ``ValueError`` leaves as an unhandled exception.
+    """
+    agent = AgentCreate(name="a", objective="b", tool_ids=["0192f0c0-0000-7000-8000-00000000000a"])
+
+    assert agent.tool_ids == [uuid.UUID("0192f0c0-0000-7000-8000-00000000000a")]
+    with pytest.raises(ValidationError) as caught:
+        AgentCreate(name="a", objective="b", tool_ids=["nonsense"])
+    assert locations(caught.value) == [("tool_ids", 0)]
+
+
+@pytest.mark.parametrize(
+    "param",
+    ["api_key", "anthropic_api_key", "base_url", "model", "default_headers"],
+)
+def test_a_provider_param_the_adapter_would_refuse_is_refused_at_creation(param: str) -> None:
+    """Refused where the operator is standing, rather than by a run minutes later.
+
+    ``build_chat_model`` has always rejected these — it is the guard that closed four
+    credential-exfiltration routes, ``base_url`` among them — but it runs inside the
+    worker. Without this the agent is saved, the 201 says so, and the refusal reaches the
+    operator as a failed run whenever somebody next triggers it.
+    """
+    with pytest.raises(ValidationError) as caught:
+        AgentCreate(name="a", objective="b", provider_params={param: "anything"})
+
+    assert locations(caught.value) == [("provider_params",)]
+    assert param in str(caught.value)
+
+
+def test_the_tuning_parameters_the_adapter_accepts_are_accepted_here() -> None:
+    """The two checks read one list, so this cannot become a rule the adapter disagrees with."""
+    for param in ALLOWED_PROVIDER_PARAMS:
+        agent = AgentCreate(name="a", objective="b", provider_params={param: 1})
+        assert agent.provider_params == {param: 1}
+
+
+def test_a_provider_with_no_branch_to_build_it_is_refused_at_creation() -> None:
+    """``UnsupportedProviderError`` is otherwise raised in the worker, on every run."""
+    with pytest.raises(ValidationError) as caught:
+        AgentCreate(name="a", objective="b", provider="openai")
+
+    assert locations(caught.value) == [("provider",)]
+    assert AgentCreate(name="a", objective="b").provider in SUPPORTED_PROVIDERS
+
+
+def test_an_agent_body_cannot_smuggle_in_a_column_the_model_does_not_declare() -> None:
+    """Unknown keys are dropped, exactly as for ``ToolCreate`` and for the same reason.
+
+    ``AgentRepository.create`` splats what it is given onto the ORM constructor. ``status``
+    is the field that makes this more than tidiness: it is the gate ``run_agent`` and
+    ``RunExecutor`` both read, and it is not a client's to set.
+    """
+    agent = AgentCreate(**{**AGENT_BODY, "id": "forged", "status": "active", "paused_reason": "x"})
+
+    assert set(agent.model_dump()) == {
+        "name",
+        "objective",
+        "guidance",
+        "provider",
+        "model",
+        "provider_params",
+        "max_iterations",
+        "tool_ids",
+    }
 
 
 def test_an_empty_run_input_is_refused() -> None:

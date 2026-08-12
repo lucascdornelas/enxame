@@ -77,6 +77,23 @@ class ToolRepository:
     async def get(self, tool_id: uuid.UUID) -> ToolRow | None:
         return await self._session.get(ToolRow, tool_id)
 
+    async def existing_ids(self, tool_ids: list[uuid.UUID]) -> set[uuid.UUID]:
+        """Which of these tools are registered, in one round trip.
+
+        Exists so that ``create_agent`` can say which ids it did not recognise. Without it
+        the only signal is the foreign key rejecting the link rows at flush, and an
+        ``IntegrityError`` does not carry which constraint refused in any form this layer
+        reads — so the one handler that catches it answers with the only violation it can
+        name, a duplicate agent name, which is both the wrong status and untrue.
+
+        Returns ids rather than rows because the caller only asks a membership question,
+        and a set because it is about to be subtracted from one.
+        """
+        if not tool_ids:
+            return set()
+        result = await self._session.execute(select(ToolRow.id).where(ToolRow.id.in_(tool_ids)))
+        return set(result.scalars())
+
     async def create(self, **fields: Any) -> ToolRow:
         """Insert a tool from named columns.
 
@@ -211,6 +228,25 @@ def _claim_update(run_id: uuid.UUID) -> Update:
     )
 
 
+def _abandon_update(run_id: uuid.UUID, error: str) -> Update:
+    """The statement that ends a run nobody was told to execute — conditional, like the claim.
+
+    Its caller is the route recovering from a publish that raised. A publish can raise
+    *after* the broker took the message, so a worker may already own the run; ``WHERE
+    status = 'pending'`` makes "end it unless somebody started it" one statement instead of
+    a read whose answer can stop being true before the write lands.
+
+    Straight to ``failed`` rather than through ``claim`` and ``finish``: the run never
+    started, and a ``started_at`` written to keep the bookkeeping symmetrical would be a
+    time at which nothing happened.
+    """
+    return (
+        update(RunRow)
+        .where(RunRow.id == run_id, RunRow.status == "pending")
+        .values(status="failed", error=error, finished_at=datetime.now(UTC))
+    )
+
+
 class RunRepository:
     def __init__(self, session: AsyncSession) -> None:
         self._session = session
@@ -240,6 +276,15 @@ class RunRepository:
         finished, or gone. The caller's only correct response is to stop.
         """
         result = await self._session.execute(_claim_update(run_id))
+        return result.rowcount == 1
+
+    async def abandon(self, run_id: uuid.UUID, error: str) -> bool:
+        """Fail a run that never reached a worker, reporting whether this caller did it.
+
+        ``False`` means the run is no longer pending — a worker took it after all — and the
+        caller's only correct response is to leave it alone.
+        """
+        result = await self._session.execute(_abandon_update(run_id, error))
         return result.rowcount == 1
 
     async def finish(

@@ -24,6 +24,7 @@ from sqlalchemy.dialects import postgresql
 
 from enxame.db.models import AgentRow, ToolRow
 from enxame.db.repositories import (
+    _abandon_update,
     _agent_tool_links,
     _claim_update,
     _step_insert,
@@ -268,6 +269,39 @@ def test_claim_is_scoped_to_one_run() -> None:
     run_id = uuid.uuid4()
 
     assert run_id in compiled_claim_update(run_id).params.values()
+
+
+def compiled_abandon_update(run_id: uuid.UUID, error: str = "not queued") -> Any:
+    return _abandon_update(run_id, error).compile(dialect=postgresql.dialect())
+
+
+def test_abandon_only_matches_a_run_that_is_still_pending() -> None:
+    """Its caller is a route whose publish raised — which can happen after the broker took it.
+
+    Unconditional, the statement would overwrite a run a worker is already executing, and
+    the operator would read ``failed`` about a run that is about to succeed. The predicate
+    is the same one ``claim`` uses, for the same reason: the question and the write have to
+    be one statement.
+    """
+    compiled = compiled_abandon_update(uuid.uuid4())
+
+    where = str(compiled).lower().split("where", 1)[1]
+    assert "runs.status" in where
+    assert "pending" in compiled.params.values()
+
+
+def test_abandon_ends_the_run_rather_than_starting_it() -> None:
+    """Straight to ``failed``, with the reason stored where an operator will look for it.
+
+    Not via ``claim`` and ``finish``: the run never started, and the ``started_at`` that
+    route would write is a time at which nothing happened.
+    """
+    compiled = compiled_abandon_update(uuid.uuid4(), "the broker did not accept it")
+
+    assert compiled.params["status"] == "failed"
+    assert compiled.params["error"] == "the broker did not accept it"
+    assert compiled.params["finished_at"].tzinfo is not None
+    assert "started_at" not in compiled.params
 
 
 def test_step_insert_records_the_step_type_as_plain_text() -> None:
