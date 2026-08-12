@@ -1,0 +1,244 @@
+/**
+ * The HTTP client for the backend, and the seam between the two runtimes that call it.
+ *
+ * A server component and a client component import this same module, and they cannot reach
+ * the API by the same route. `API_URL` names a host on the compose network (`api:8000`) and
+ * is readable only in the Node process: Next inlines `NEXT_PUBLIC_`-prefixed variables into
+ * the browser bundle and nothing else, so `process.env.API_URL` in the browser is
+ * `undefined` — and a default of `http://localhost:8000` then aims the operator's own
+ * machine at itself, silently, with no error anywhere. Adding the prefix does not fix it: it
+ * would publish an internal hostname that does not resolve in a browser at all.
+ *
+ * So the base is chosen per call rather than read once at import:
+ *
+ * - On the server, an absolute `${API_URL}/api/v1`.
+ * - In the browser, the relative `/api` — the BFF proxy route handler, which is the same
+ *   origin as the page and forwards to `${API_URL}/api/v1` from inside the container.
+ *
+ * Both then append the same path, which is what lets one `api` object serve both sides.
+ * `serverApiBase` is exported for the route handlers that need the absolute form (the proxy
+ * itself, and the SSE stream), and it throws in the browser instead of returning a wrong
+ * answer — the failure that this module exists to prevent is a silent one, so the one
+ * function that can still produce it says so out loud.
+ */
+
+/** Where the API lives when the process can read the environment. */
+const SERVER_FALLBACK = "http://localhost:8000";
+
+/** The path prefix the API mounts its routers under (`api.main.API_PREFIX`). */
+const API_PREFIX = "/api/v1";
+
+/**
+ * The same-origin path the browser uses: the `app/api/[...proxy]` route handler.
+ *
+ * Same-origin on purpose, and not only for the environment variable. Phase 1 has no
+ * authentication, so a browser talking straight to `:8000` would need the API's CORS list to
+ * name the UI's origin; going through the proxy means no cross-origin request is ever made.
+ */
+const BROWSER_BASE = "/api";
+
+const RUNS_ARE_TERMINAL_IN = ["succeeded", "failed", "exhausted", "cancelled"];
+
+/** A response the API refused, carrying the status so a caller can tell 409 from 500. */
+export class ApiError extends Error {
+  readonly status: number;
+
+  constructor(status: number, message: string) {
+    super(message);
+    this.name = "ApiError";
+    this.status = status;
+  }
+}
+
+/**
+ * The absolute base. Server-only, and it refuses rather than guesses anywhere else.
+ *
+ * The throw is the guard: a client component that imports this to build a URL by hand gets
+ * an exception on the first call, where the mistake is, instead of a request to
+ * `localhost:8000` on whatever machine has the page open.
+ */
+export function serverApiBase(): string {
+  if (typeof window !== "undefined") {
+    throw new Error(
+      "serverApiBase is server-only: API_URL is not readable in the browser. " +
+        "Use the api client, which routes browser calls through the /api proxy.",
+    );
+  }
+  return `${process.env.API_URL ?? SERVER_FALLBACK}${API_PREFIX}`;
+}
+
+/** Where this call goes from, decided now rather than at module load. */
+export function apiBase(): string {
+  // `typeof window` rather than a build-time constant: one module is bundled twice, and the
+  // check has to answer for the bundle it is running in. Turbopack folds it to a literal in
+  // the client bundle anyway, so the server branch does not travel to the browser.
+  return typeof window === "undefined" ? serverApiBase() : BROWSER_BASE;
+}
+
+/**
+ * Whether a run has stopped, from the client's side of the question.
+ *
+ * Deliberately the reverse of `routes.runs.LIVE_STATUSES`, which names the live pair and
+ * subtracts. The asymmetry is in the consequences: there, a terminal status missing from a
+ * list strands a stream for ever, so listing the live ones is safer. Here the answer decides
+ * whether to open an `EventSource`, and a live status wrongly read as terminal leaves a page
+ * that never updates — while a terminal one missing from this list opens a stream that
+ * receives the history and an immediate `done`, which costs one connection and nothing else.
+ */
+export function isRunFinished(status: string): boolean {
+  return RUNS_ARE_TERMINAL_IN.includes(status);
+}
+
+/** FastAPI's `{"detail": ...}`, in both shapes it takes, or the body when it is neither. */
+function describe(body: string): string {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(body);
+  } catch {
+    // Not JSON at all: a proxy's HTML error page, or an empty body. Whatever it is, it is
+    // closer to an answer than the word "error".
+    return body.trim();
+  }
+
+  const detail = (parsed as { detail?: unknown } | null)?.detail;
+  if (typeof detail === "string") return detail;
+  // A 422 from FastAPI's own validation: `detail` is one entry per offending field, and the
+  // useful part is which field and why. Stringifying the array gives `[object Object]`.
+  if (Array.isArray(detail)) return detail.map(fieldError).join("; ");
+  return body.trim();
+}
+
+function fieldError(error: unknown): string {
+  const { loc, msg } = (error ?? {}) as { loc?: unknown[]; msg?: unknown };
+  // `body` leads every location for a request body and says nothing an operator reading a
+  // form does not know; what is left is the field path.
+  const where = Array.isArray(loc) ? loc.filter((part) => part !== "body").join(".") : "";
+  const why = typeof msg === "string" ? msg : JSON.stringify(error);
+  return where ? `${where}: ${why}` : why;
+}
+
+async function failure(response: Response): Promise<ApiError> {
+  const message = describe(await response.text());
+  // A last resort rather than a normal path: an empty 500 from a crashed worker still has to
+  // read as something. The status is on the error either way.
+  return new ApiError(response.status, message || `HTTP ${response.status}`);
+}
+
+async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  const response = await fetch(`${apiBase()}${path}`, {
+    ...init,
+    headers: { "content-type": "application/json", ...(init?.headers ?? {}) },
+    // After the spread, so a caller cannot cache a view of a run that is still moving.
+    cache: "no-store",
+  });
+  if (!response.ok) throw await failure(response);
+  // `DELETE /tools/{id}` answers 204 with no body, and `response.json()` on an empty body
+  // rejects with a parse error that would be reported as a failed delete.
+  if (response.status === 204) return undefined as T;
+  return (await response.json()) as T;
+}
+
+export type Tool = {
+  id: string;
+  kind: string;
+  name: string;
+  description: string;
+  input_schema: Record<string, unknown>;
+  config: Record<string, unknown>;
+  enabled: boolean;
+  created_at: string;
+};
+
+export type ToolCreate = {
+  kind: string;
+  name: string;
+  description: string;
+  input_schema: Record<string, unknown>;
+  config: Record<string, unknown>;
+  enabled?: boolean;
+};
+
+export type ToolTestResult = {
+  content: string;
+  is_error: boolean;
+  status_code: number | null;
+};
+
+export type Agent = {
+  id: string;
+  name: string;
+  objective: string;
+  guidance: string | null;
+  provider: string;
+  model: string;
+  max_iterations: number;
+  status: string;
+  tool_ids: string[];
+  created_at: string;
+};
+
+export type AgentCreate = {
+  name: string;
+  objective: string;
+  guidance?: string | null;
+  provider?: string;
+  model?: string;
+  provider_params?: Record<string, unknown>;
+  max_iterations?: number;
+  tool_ids?: string[];
+};
+
+export type RunStep = {
+  ordinal: number;
+  iteration: number;
+  type: string;
+  payload: Record<string, unknown>;
+  duration_ms: number | null;
+};
+
+export type Run = {
+  id: string;
+  agent_id: string;
+  status: string;
+  input: string;
+  output: string | null;
+  error: string | null;
+  iterations: number;
+  input_tokens: number;
+  output_tokens: number;
+  created_at: string;
+  steps: RunStep[];
+};
+
+export const api = {
+  listTools: () => request<{ items: Tool[] }>("/tools").then((r) => r.items),
+  createTool: (body: ToolCreate) =>
+    request<Tool>("/tools", { method: "POST", body: JSON.stringify(body) }),
+  deleteTool: (id: string) => request<void>(`/tools/${id}`, { method: "DELETE" }),
+  testTool: (id: string, input: Record<string, unknown>) =>
+    request<ToolTestResult>(`/tools/${id}/test`, {
+      method: "POST",
+      body: JSON.stringify({ input }),
+    }),
+
+  listAgents: () => request<{ items: Agent[] }>("/agents").then((r) => r.items),
+  createAgent: (body: AgentCreate) =>
+    request<Agent>("/agents", { method: "POST", body: JSON.stringify(body) }),
+  getAgent: (id: string) => request<Agent>(`/agents/${id}`),
+  runAgent: (id: string, input: string) =>
+    request<Run>(`/agents/${id}/run`, { method: "POST", body: JSON.stringify({ input }) }),
+
+  /**
+   * The recent runs, optionally only one agent's.
+   *
+   * The filter is not a convenience. `GET /runs` returns the newest 50 across every agent,
+   * so filtering the unfiltered list in the page shows an agent nothing at all as soon as
+   * fifty newer runs exist elsewhere — and shows it as an empty history rather than as a
+   * truncation. `agent_id` moves the cap to where it is meant to apply.
+   */
+  listRuns: (agentId?: string) =>
+    request<{ items: Run[] }>(
+      agentId ? `/runs?agent_id=${encodeURIComponent(agentId)}` : "/runs",
+    ).then((r) => r.items),
+  getRun: (id: string) => request<Run>(`/runs/${id}`),
+};

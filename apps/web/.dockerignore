@@ -1,0 +1,13 @@
+# The build context is sent to the daemon in full before the first instruction runs, so this
+# is not tidiness: `node_modules` here is hundreds of megabytes of packages that `npm ci` is
+# about to install again inside the image — for a different platform than the host resolved
+# them for, which is also how a Linux image ends up with a Windows binary in it.
+node_modules
+.next
+npm-debug.log*
+coverage
+
+# Never in an image. Configuration is passed in as environment by docker-compose.yml; a copy
+# baked into a layer would outlive any later attempt to rotate what is in it.
+.env
+.env.*

@@ -1,0 +1,212 @@
+/**
+ * The client is the one piece of this app with behaviour rather than markup, and all of it
+ * is here: which base a call goes to, how a path is built, what a 204 means, and what an
+ * operator is shown when the API refuses. The pages are left to the browser.
+ */
+
+import { afterEach, describe, expect, test, vi } from "vitest";
+
+import { ApiError, api, apiBase, isRunFinished, serverApiBase } from "./api";
+
+const API_URL = process.env.API_URL;
+
+afterEach(() => {
+  // `window` is stubbed to stand in for the browser; `API_URL` is restored rather than
+  // deleted because the suite may itself be run with one set.
+  vi.unstubAllGlobals();
+  if (API_URL === undefined) delete process.env.API_URL;
+  else process.env.API_URL = API_URL;
+});
+
+/** Answer the next `fetch` with this response, and hand back the spy that recorded it. */
+function respondWith(response: Response) {
+  // Typed by signature rather than inferred from the implementation: an implementation that
+  // ignores its arguments infers an empty tuple, and every assertion about the recorded call
+  // then fails to compile rather than failing to hold.
+  const spy = vi.fn<(url: string, init?: RequestInit) => Promise<Response>>(async () => response);
+  vi.stubGlobal("fetch", spy);
+  return spy;
+}
+
+function json(body: unknown, status = 200) {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { "content-type": "application/json" },
+  });
+}
+
+/** Stand in for a browser: the client only asks whether `window` exists. */
+function inBrowser() {
+  vi.stubGlobal("window", {});
+}
+
+/**
+ * The `ApiError` a call rejected with, for assertions on the whole message.
+ *
+ * `rejects.toThrow("...")` matches a substring, which every one of these messages is of the
+ * JSON body it was extracted from — so a client that had stopped extracting anything and
+ * handed over the raw body would still pass. What is being tested is what an operator reads,
+ * and that is the message entire.
+ */
+async function refusal(call: Promise<unknown>): Promise<ApiError> {
+  const reason = await call.then(
+    () => null,
+    (thrown) => thrown,
+  );
+  expect(reason).toBeInstanceOf(ApiError);
+  return reason as ApiError;
+}
+
+describe("base selection", () => {
+  test("a server call is absolute, from API_URL", () => {
+    process.env.API_URL = "http://api:8000";
+    expect(apiBase()).toBe("http://api:8000/api/v1");
+  });
+
+  test("a server call falls back to localhost when API_URL is unset", () => {
+    delete process.env.API_URL;
+    expect(apiBase()).toBe("http://localhost:8000/api/v1");
+  });
+
+  test("a browser call is relative, to the same-origin proxy", () => {
+    process.env.API_URL = "http://api:8000";
+    inBrowser();
+    expect(apiBase()).toBe("/api");
+  });
+
+  test("serverApiBase refuses to answer in the browser", () => {
+    process.env.API_URL = "http://api:8000";
+    inBrowser();
+    expect(() => serverApiBase()).toThrow(/server-only/);
+  });
+
+  test("a request from the server goes to the API host", async () => {
+    process.env.API_URL = "http://api:8000";
+    const spy = respondWith(json({ items: [] }));
+
+    await api.listTools();
+
+    expect(spy.mock.calls[0][0]).toBe("http://api:8000/api/v1/tools");
+  });
+
+  test("a request from the browser goes to the proxy, never to API_URL", async () => {
+    process.env.API_URL = "http://api:8000";
+    inBrowser();
+    const spy = respondWith(json({ items: [] }));
+
+    await api.listTools();
+
+    expect(spy.mock.calls[0][0]).toBe("/api/tools");
+  });
+});
+
+describe("requests", () => {
+  test("a body is sent as JSON with the content type the API requires", async () => {
+    const spy = respondWith(json({ id: "1" }, 201));
+
+    await api.createAgent({ name: "a", objective: "o" });
+
+    const [url, init] = spy.mock.calls[0];
+    expect(url).toBe("http://localhost:8000/api/v1/agents");
+    expect(init?.method).toBe("POST");
+    expect(init?.body).toBe(JSON.stringify({ name: "a", objective: "o" }));
+    expect(init?.headers).toMatchObject({ "content-type": "application/json" });
+    expect(init?.cache).toBe("no-store");
+  });
+
+  test("the run list is unfiltered by default", async () => {
+    const spy = respondWith(json({ items: [] }));
+
+    await api.listRuns();
+
+    expect(spy.mock.calls[0][0]).toBe("http://localhost:8000/api/v1/runs");
+  });
+
+  test("the run list filters by agent, with the id escaped", async () => {
+    const spy = respondWith(json({ items: [] }));
+
+    await api.listRuns("a b&c");
+
+    expect(spy.mock.calls[0][0]).toBe("http://localhost:8000/api/v1/runs?agent_id=a%20b%26c");
+  });
+
+  test("a list response is unwrapped to its items", async () => {
+    respondWith(json({ items: [{ id: "t1" }] }));
+
+    await expect(api.listTools()).resolves.toEqual([{ id: "t1" }]);
+  });
+
+  test("a 204 resolves without trying to parse an empty body", async () => {
+    respondWith(new Response(null, { status: 204 }));
+
+    await expect(api.deleteTool("t1")).resolves.toBeUndefined();
+  });
+});
+
+describe("failures", () => {
+  test("the API's detail is what the operator is shown, without the JSON around it", async () => {
+    respondWith(json({ detail: "a tool with that name already exists" }, 409));
+
+    const error = await refusal(api.createTool({} as never));
+
+    expect(error.message).toBe("a tool with that name already exists");
+  });
+
+  test("the status survives on the error, so a 409 is not a 500", async () => {
+    respondWith(json({ detail: "the tool is in use by an agent" }, 409));
+
+    const error = await refusal(api.deleteTool("t1"));
+
+    expect(error.status).toBe(409);
+  });
+
+  test("a 422 names each field that was rejected", async () => {
+    respondWith(
+      json(
+        {
+          detail: [
+            { loc: ["body", "config", "url_template"], msg: "url must be absolute" },
+            { loc: ["body", "name"], msg: "string does not match pattern" },
+          ],
+        },
+        422,
+      ),
+    );
+
+    const error = await refusal(api.createTool({} as never));
+
+    expect(error.message).toBe(
+      "config.url_template: url must be absolute; name: string does not match pattern",
+    );
+  });
+
+  test("a body that is not JSON is reported as it arrived", async () => {
+    respondWith(new Response("<html>502 Bad Gateway</html>", { status: 502 }));
+
+    const error = await refusal(api.listTools());
+
+    expect(error.message).toBe("<html>502 Bad Gateway</html>");
+    expect(error.status).toBe(502);
+  });
+
+  test("an empty body still reads as something", async () => {
+    respondWith(new Response(null, { status: 500 }));
+
+    const error = await refusal(api.listTools());
+
+    expect(error.message).toBe("HTTP 500");
+  });
+});
+
+describe("run statuses", () => {
+  test("the terminal ones are finished", () => {
+    for (const status of ["succeeded", "failed", "exhausted", "cancelled"]) {
+      expect(isRunFinished(status)).toBe(true);
+    }
+  });
+
+  test("the live ones are not", () => {
+    expect(isRunFinished("pending")).toBe(false);
+    expect(isRunFinished("running")).toBe(false);
+  });
+});

@@ -76,10 +76,26 @@ services:
       redis: {condition: service_healthy}
       migrate: {condition: service_completed_successfully}
 
-# The `web` service is added by Task 21, together with `apps/web`. Declaring it here first
-# would make `docker compose up` fail on a missing build context — which is exactly the
-# verification this task exists to run. The `beat` service arrives in Phase 2 with the
-# `tick` task.
+  web:
+    build: ./apps/web
+    # No `env_file`, unlike every service above. This one needs exactly one variable, and
+    # `.env` carries ANTHROPIC_API_KEY and the tool secrets — handing the whole file to a
+    # process that never calls a provider puts the deployment's credentials in a second
+    # container's environment, and in the environment of whatever a page renders under.
+    environment:
+      # Read in the Node process, never in the browser: the pages reach the API through the
+      # same-origin `/api` proxy, so this hostname only ever has to resolve on this network.
+      API_URL: http://api:8000
+    ports: ["3000:3000"]
+    restart: unless-stopped
+    # `service_healthy`, not the default: the api container is "started" before uvicorn binds,
+    # and the first page an operator opens fetches on the server side — so a plain dependency
+    # buys a connection-refused error screen on exactly the request that says whether this
+    # works.
+    depends_on:
+      api: {condition: service_healthy}
+
+# The `beat` service arrives in Phase 2 with the `tick` task.
 
 volumes:
   pgdata:
