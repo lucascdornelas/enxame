@@ -3816,6 +3816,21 @@ git commit -m "feat: aplicação FastAPI e rotas de ferramenta"
 
 ## Task 18: API — rotas de agente
 
+> **Notas da Task 16:**
+>
+> 1. **`RunRepository.mark_running` não existe mais.** Virou `claim(run_id) -> bool`, um
+>    `UPDATE ... WHERE id = :id AND status = 'pending'` cujo número de linhas afetadas diz
+>    qual entrega é dona do run — a defesa contra a reentrega do Celery reexecutar um run
+>    pela metade. Quem começa um run é o worker, não a rota.
+> 2. **`execute_run.delay(...)` tem que vir depois do `commit`**, como no rascunho: o
+>    worker pode reivindicar o run antes de a transação da rota fechar, e aí `load`
+>    levanta `LookupError` num run que existe.
+> 3. **Importar `enxame.tasks.runs` exige ambiente completo.** O decorator de task do
+>    Celery resolve a configuração da aplicação, que vem de `Settings` — então um módulo
+>    de rota que importa `execute_run` no topo não é importável sem `ANTHROPIC_API_KEY`,
+>    `DATABASE_URL` e `REDIS_URL`. Os testes desta task precisam do ambiente já no
+>    `import`, não só dentro do teste (ver `tests/unit/test_runs_task.py`).
+
 **Arquivos:**
 - Criar: `apps/api/src/enxame/api/routes/agents.py`
 
@@ -4122,7 +4137,7 @@ git commit -m "feat: rotas de execução com stream SSE e histórico antes do fl
 
 ## Task 20: Docker Compose e verificação de ponta a ponta do backend
 
-> **Notas acumuladas** (Tasks 13 e 15):
+> **Notas acumuladas** (Tasks 13, 15 e 16):
 >
 > 1. **Esta task carrega a cobertura de integração adiada.** Os testes de integração são
 >    desselecionados por padrão (`addopts` com `-m "not integration"`), então
@@ -4134,12 +4149,25 @@ git commit -m "feat: rotas de execução com stream SSE e histórico antes do fl
 >    `IntegrityError`/RESTRICT do delete e o `refresh` repovoando o `selectin`.
 >    Da Task 15: as seis garantias do barramento, sobretudo que a assinatura está viva
 >    quando o `__aenter__` retorna e que pub/sub não faz replay para quem chega tarde.
+>    Da Task 16, tudo que precisa de um Postgres de verdade: que de duas `claim`
+>    concorrentes exatamente uma vence e a perdedora não escreve nada; que o `finish`
+>    grava o estado terminal **depois** de a transação ter abortado (o `rollback` que
+>    impede o `PendingRollbackError` — hoje só está provada a ordem das chamadas, não a
+>    reação do Postgres); que uma reentrega de uma task cujo worker morreu encontra o run
+>    em `running` e recusa; e o registro do worker de ponta a ponta — `celery -A
+>    enxame.tasks.celery_app worker` subindo com `enxame.execute_run` no registro e
+>    executando um run enfileirado pela rota.
 > 2. **O `/health` mexe em atributo privado e falha antes de poder reportar.** Ele chama
 >    `bus._client.ping()` e constrói o `RedisEventBus()` **fora** do `try`, então um
 >    `REDIS_URL` ausente faz o endpoint levantar em vez de responder `redis: false`. Expor
 >    um `ping()` no barramento resolve os dois.
 > 3. **`get_bus()` constrói um `RedisEventBus` — e um pool de conexões — por requisição**,
 >    inclusive nas rotas que não fazem streaming. Cabe um singleton de módulo.
+> 4. **Runs presos em `running` não têm varredura.** Um worker morto (limite rígido de
+>    tempo, `revoke`, SIGKILL) deixa o run em `running`, e como `claim` só aceita
+>    `pending`, toda reentrega recusa — de propósito, porque aceitar é reexecutar. Nada
+>    escreve `RunStatus.CANCELLED`. A varredura de linhas velhas continua fora da Fase 1;
+>    o que existe hoje é o log `run.not_claimed`.
 
 **Arquivos:**
 - Criar: `apps/api/Dockerfile`
