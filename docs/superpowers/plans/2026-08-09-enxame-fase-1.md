@@ -2342,6 +2342,39 @@ git commit -m "test: duplos de teste e cobertura do grafo do agente"
 
 ## Task 12: Adapter AgentRuntime — tradução de eventos
 
+> **Correções encontradas durante a implementação** (o código abaixo está desatualizado
+> nestes pontos; o que está no repositório é a versão correta):
+>
+> 1. **`message.status == "error"` não detecta a falha que importa.** O runner do
+>    `graph/tools.py` nunca levanta: devolve texto com `ERROR_PREFIX`, e o `ToolNode` só
+>    carimba `status="error"` quando algo levantou. Confirmado rodando o grafo com
+>    `StubDispatcher(is_error=True)`: chega `status=success` com
+>    `'[tool error] ...'`. Como estava no rascunho, **toda ferramenta que falhou virava um
+>    passo bem-sucedido** no histórico e na timeline. A condição correta é
+>    `status == "error" or content.startswith(ERROR_PREFIX)` — e as duas metades disparam
+>    em casos diferentes: o `status` é do `ToolNode` recusando a chamada sozinho (nome de
+>    ferramenta que o modelo inventou, argumentos que falham a validação), o prefixo é o
+>    formato de fio do executor. Um `Exception` genérico levantado dentro da ferramenta
+>    **não** vira `ToolMessage` no langgraph 1.2.10: o handler default
+>    (`_default_handle_tool_errors`) só converte `ToolInvocationError` e repropaga o resto,
+>    derrubando o run. O `content` fica com o prefixo intacto: o passo registra o que o
+>    modelo leu.
+> 2. **`callable(getattr(message, "text", None))` é `True` e escolhe uma API depreciada.**
+>    Em langchain-core 1.5.3 `AIMessage.text` é propriedade, mas devolve um `TextAccessor`
+>    que ainda atende a uma chamada — o guard do rascunho pega esse ramo e emite
+>    `LangChainDeprecationWarning` a cada mensagem. Use a propriedade. E converta com
+>    `str()`: `TextAccessor` é subclasse de `str` **do langchain**, então ir direto para o
+>    payload viola a invariante I2 sem quebrar `json.dumps`.
+> 3. **`self._final_output` precisa ser zerado no início do `stream()`.** Um runtime
+>    reutilizado cujo segundo run não produz texto reportaria a resposta do run anterior.
+> 4. **`dispatcher` é `KindExecutor`, não `Any`** — é o protocolo que o resto da camada
+>    de adapters já usa.
+> 5. **O teste de vazamento precisa olhar o `payload`.** `type(event).__module__` não vê o
+>    que está *dentro* do payload, que é o que vai para o Redis, para o SSE e para o banco.
+>    O teste no repositório exige `json.dumps` e tipos builtin em qualquer profundidade.
+> 6. **`return None` no `cancel()` quebra o lint.** Com docstring no corpo, o ruff 0.16
+>    acusa `RET501`; o corpo fica só com a docstring.
+
 **Arquivos:**
 - Criar: `apps/api/src/enxame/adapters/langgraph_runtime.py`
 - Testar: `apps/api/tests/unit/test_langgraph_runtime.py`
