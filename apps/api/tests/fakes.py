@@ -108,9 +108,13 @@ class FakeAgentRuntime:
 
 
 class RaisingAgentRuntime:
-    """A runtime that raises a given exception, for exercising failure paths."""
+    """A runtime that raises a given exception, for exercising failure paths.
 
-    def __init__(self, error: Exception) -> None:
+    ``BaseException`` rather than ``Exception``: the executor's default terminal state is
+    only observable through something no ``except Exception`` catches.
+    """
+
+    def __init__(self, error: BaseException) -> None:
         self._error = error
         self.final_output = ""
 
