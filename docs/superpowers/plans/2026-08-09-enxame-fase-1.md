@@ -2624,8 +2624,37 @@ git commit -m "feat: adapter AgentRuntime com tradução para eventos de domíni
 
 ## Task 13: Repositórios
 
+> **Correções encontradas durante a implementação** (o código abaixo está desatualizado
+> nestes pontos; o que está no repositório é a versão correta):
+>
+> 1. **`next_ordinal` desapareceu: o ordinal virou subconsulta do próprio INSERT.**
+>    `add_step(run_id, event)` é uma única instrução — `coalesce(max(ordinal), 0) + 1`
+>    correlacionado em `run_id`, com `RETURNING` da linha inteira. O rascunho gastava um
+>    `SELECT` + um `INSERT` por evento, e um run emite um evento por resposta do modelo e
+>    por resultado de ferramenta. **Isto não torna a numeração atômica:** dois escritores
+>    em READ COMMITTED leem o mesmo máximo; quem rejeita o segundo é a
+>    `uq_run_steps_ordinal`. Na Fase 1 uma única task Celery é dona do run, então não há
+>    segundo escritor — a constraint é o que mantém a garantia se isso deixar de valer.
+>    **O `DbRunStore` da Task 16 precisa acompanhar:** `add_step(rid, event)`, sem a
+>    chamada a `next_ordinal`.
+> 2. **`AgentRepository.create` quebrava com `tool_ids` repetidos.** `agent_tools` tem PK
+>    composta `(agent_id, tool_id)` e a lista vem do corpo da requisição: `[x, x]` viola a
+>    PK no flush, e a rota da Task 18 lê esse `IntegrityError` como colisão de nome e
+>    responde "já existe agente com esse nome" — status errado e afirmação falsa sobre o
+>    pedido. A de-duplicação preserva a ordem (`dict.fromkeys`, não `set`).
+> 3. **`if agent_id:` virou `if agent_id is not None`.** Equivalente hoje — `uuid.UUID`
+>    não define `__bool__` nem `__len__`, então até o UUID nulo é truthy — mas a
+>    equivalência é acidental e some quando o tipo do parâmetro muda.
+> 4. **A verificação por `import` não é verificação.** Foram escritos testes de unidade
+>    para tudo o que não precisa de banco: `_to_tool`, `_to_agent` (inclusive o descarte
+>    de ferramentas desabilitadas, que é o kill switch do operador) e a construção das
+>    instruções, compiladas contra o dialeto postgresql. Os métodos que precisam de
+>    `AsyncSession` ficam para a suíte de integração da Task 20, quando existir Postgres:
+>    um duplo de sessão reportaria as garantias como cumpridas sem testar nenhuma.
+
 **Arquivos:**
 - Criar: `apps/api/src/enxame/db/repositories.py`
+- Testar: `apps/api/tests/unit/test_repositories.py`
 
 - [ ] **Passo 1: Implementar**
 
