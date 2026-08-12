@@ -3932,6 +3932,48 @@ git commit -m "feat: rotas de agente com disparo manual de execução"
 
 ## Task 19: API — rotas de execução e stream SSE
 
+> **Defeitos encontrados antes de implementar** (achados durante a Task 15; o rascunho
+> abaixo ainda os contém, e dois deles penduram o cliente para sempre):
+>
+> 1. **A API do barramento mudou: `subscribe()` não existe mais.** Agora é
+>    `async with bus.subscription(run_id) as stream:`, e a assinatura só está viva quando
+>    o `__aenter__` retorna — o `await pubsub.subscribe()` do redis-py retorna quando o
+>    comando foi *escrito no socket*, não quando o servidor registrou o canal (o próprio
+>    fonte comenta: *"don't parse the response in this function — it could pull a
+>    legitimate message off the stack"*, `redis/asyncio/client.py:919`). O barramento agora
+>    segura o frame de confirmação `{"type": "subscribe"}` antes de liberar o stream.
+> 2. **A assinatura precisa abrir ANTES do `list_steps`.** Do jeito do rascunho —
+>    histórico, depois assinatura — todo evento publicado no intervalo se perde, porque
+>    pub/sub não tem buffer nem replay. E se o run terminar nesse intervalo, nenhum evento
+>    novo será publicado, o laço nunca acorda e o cliente **nunca recebe `done`**.
+> 3. **Inverter a ordem não basta: o estado terminal não é publicado no barramento.** O
+>    `RunExecutor` publica os eventos do runtime e depois escreve o estado final via
+>    `store.finish` — sem frame nenhum. Então mesmo com a assinatura viva antes do
+>    histórico, um run que termina em silêncio deixa o cliente bloqueado num evento que
+>    nunca virá. Por isso existe `stream.next_event(timeout=...)`: **a checagem de estado
+>    terminal tem que rodar no tick do timeout, não só depois de um evento.** A alternativa
+>    mais limpa — o executor publicar um frame terminal — mexe no executor e no
+>    `AgentEvent`, e ficou por decidir.
+> 4. **Assinar antes troca perda de evento por entrega duplicada.** Um passo gravado antes
+>    do `list_steps` e publicado depois da assinatura viva chega duas vezes. O publisher
+>    precisa de chave de deduplicação.
+> 5. **`ordinal = len(await repo.list_steps(run_id))` é um palpite do cliente.** O ordinal
+>    real é `max(ordinal) + 1` calculado dentro do INSERT (Task 13); uma contagem diverge
+>    permanentemente do máximo depois de qualquer buraco — um insert rejeitado pela
+>    `uq_run_steps_ordinal`, uma linha apagada. E agora que os fluxos vivo e armazenado se
+>    sobrepõem, esse número inventado é justamente a chave de dedup que falta.
+>    **Correção recomendada:** o executor publica o ordinal que o INSERT devolveu — o
+>    `RunRepository.add_step` já retorna a linha, quem descarta é o protocolo `RunStore`.
+> 6. **O stream segura uma conexão do Postgres e uma transação aberta pelo run inteiro.**
+>    `stream_run` recebe a `session` da requisição e continua consultando (`repo.get` +
+>    `session.refresh`) enquanto durar o run: um espectador de um run de 10 minutos prende
+>    uma conexão do pool e uma transação ociosa por 10 minutos, atrapalhando o VACUUM. Pior,
+>    a re-checagem depende de READ COMMITTED tirar snapshot novo por statement — sob
+>    REPEATABLE READ o status nunca pareceria mudar e o laço nunca sairia. Usar sessão
+>    curta por checagem, não a da requisição.
+> 7. **`detail="execução não encontrada"` está em português**, em `get_run` e em
+>    `stream_run`. Mensagens de erro em inglês, conforme o CLAUDE.md.
+
 **Arquivos:**
 - Criar: `apps/api/src/enxame/api/routes/runs.py`
 
@@ -4079,6 +4121,25 @@ git commit -m "feat: rotas de execução com stream SSE e histórico antes do fl
 ---
 
 ## Task 20: Docker Compose e verificação de ponta a ponta do backend
+
+> **Notas acumuladas** (Tasks 13 e 15):
+>
+> 1. **Esta task carrega a cobertura de integração adiada.** Os testes de integração são
+>    desselecionados por padrão (`addopts` com `-m "not integration"`), então
+>    `uv run pytest` fica verde sem Postgres nem Redis; aqui se roda `-m integration`.
+>    Da Task 13: todos os métodos de repositório que pedem `AsyncSession` — com destaque
+>    para o `add_step` (a subconsulta correlacionada rendendo 1,2,3 por run, o `RETURNING`
+>    devolvendo `RunStepRow` usável, o segundo run reiniciando em 1, e dois inserts
+>    concorrentes com o mesmo ordinal rejeitados pela `uq_run_steps_ordinal`), o
+>    `IntegrityError`/RESTRICT do delete e o `refresh` repovoando o `selectin`.
+>    Da Task 15: as seis garantias do barramento, sobretudo que a assinatura está viva
+>    quando o `__aenter__` retorna e que pub/sub não faz replay para quem chega tarde.
+> 2. **O `/health` mexe em atributo privado e falha antes de poder reportar.** Ele chama
+>    `bus._client.ping()` e constrói o `RedisEventBus()` **fora** do `try`, então um
+>    `REDIS_URL` ausente faz o endpoint levantar em vez de responder `redis: false`. Expor
+>    um `ping()` no barramento resolve os dois.
+> 3. **`get_bus()` constrói um `RedisEventBus` — e um pool de conexões — por requisição**,
+>    inclusive nas rotas que não fazem streaming. Cabe um singleton de módulo.
 
 **Arquivos:**
 - Criar: `apps/api/Dockerfile`
