@@ -3847,11 +3847,18 @@ git commit -m "feat: aplicação FastAPI e rotas de ferramenta"
 > 2. **`execute_run.delay(...)` tem que vir depois do `commit`**, como no rascunho: o
 >    worker pode reivindicar o run antes de a transação da rota fechar, e aí `load`
 >    levanta `LookupError` num run que existe.
-> 3. **Importar `enxame.tasks.runs` exige ambiente completo.** O decorator de task do
->    Celery resolve a configuração da aplicação, que vem de `Settings` — então um módulo
->    de rota que importa `execute_run` no topo não é importável sem `ANTHROPIC_API_KEY`,
->    `DATABASE_URL` e `REDIS_URL`. Os testes desta task precisam do ambiente já no
->    `import`, não só dentro do teste (ver `tests/unit/test_runs_task.py`).
+> 3. ~~Importar `enxame.tasks.runs` exige ambiente completo.~~ **Isto é falso** — foi
+>    verificado na Task 18 e não se sustenta. `@celery_app.task` sobre uma app não
+>    finalizada devolve um `PromiseProxy`, e o import não resolve nada: sem
+>    `ANTHROPIC_API_KEY`, `DATABASE_URL` nem `REDIS_URL`, `from enxame.tasks.runs import
+>    execute_run` funciona; quem levanta `ValidationError` é o primeiro atributo tocado
+>    (`.name`, `.delay`), já em processo que tem as variáveis.
+>
+>    A razão **verdadeira** para importar `execute_run` preguiçosamente numa rota é outra:
+>    `enxame.tasks.runs` é a raiz de composição do worker, então importá-lo no topo traz
+>    LangGraph, o barramento Redis e o executor HTTP para dentro do processo web — e uma
+>    instalação quebrada de qualquer um deles derrubaria o `/health`, justamente o endpoint
+>    que existe para dizer o que está quebrado.
 
 **Arquivos:**
 - Criar: `apps/api/src/enxame/api/routes/agents.py`
@@ -4019,6 +4026,19 @@ git commit -m "feat: rotas de agente com disparo manual de execução"
 > 9. **O cap de 50 do `RunRepository.list` não tem cursor.** Sem token `next` e sem total,
 >    a partir da 51ª execução a interface nunca alcança as mais antigas e não dá sinal de
 >    que existem. O problema é a paginação ausente, não o cap.
+>
+> **Acrescentado durante a Task 18:**
+>
+> 10. **Usar `HTTP_422_UNPROCESSABLE_CONTENT`** — o `HTTP_422_UNPROCESSABLE_ENTITY` está
+>     deprecado no Starlette 1.6 instalado e emite `StarletteDeprecationWarning`.
+> 11. **A asserção exaustiva de caminhos do OpenAPI precisa ganhar as rotas de `runs`.**
+>     `test_the_routes_are_published_under_the_versioned_prefix` lista todos os caminhos de
+>     propósito — é o que pega um router não ligado — então cada task que acrescenta rotas
+>     tem que editá-la. Ponto de edição conhecido, não defeito.
+> 12. **`delay` bloqueia o event loop.** É publicação síncrona, e o
+>     `task_publish_retry` do Celery dorme entre tentativas: um broker inalcançável trava
+>     toda requisição em voo, inclusive a do `/health` que explicaria o porquê. A Task 18
+>     resolveu com `await run_in_threadpool(...)`; a Task 19 não publica, mas vale saber.
 
 **Arquivos:**
 - Criar: `apps/api/src/enxame/api/routes/runs.py`
