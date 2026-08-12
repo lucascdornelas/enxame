@@ -4656,9 +4656,7 @@ git commit -m "feat: scaffold do frontend e cliente de API"
 > 3. **Toda string de interface nos rascunhos está em português.** O CLAUDE.md manda
 >    inglês em tudo que um leitor futuro encontra dentro de um arquivo de código, e isso
 >    inclui o que o operador lê na tela.
-> 4. **A página de agente usa `listAgents().find(...)`** existindo `GET /agents/{id}`. O
->    `api.getAgent(id)` foi acrescentado na Task 21.
-> 5. **Nada liga a home a `/tools` ou `/agents`.** O template do `create-next-app` continua
+> 4. **Nada liga a home a `/tools` ou `/agents`.** O template do `create-next-app` continua
 >    sendo a página inicial até a Task 24 se ninguém mexer. Alguma navegação precisa
 >    aparecer aqui.
 
@@ -4982,6 +4980,14 @@ git commit -m "feat: telas de ferramenta e agente"
 > 6. **`CORS_ORIGINS` só passa a importar se o `EventSource` apontar direto para :8000.**
 >    Pelo proxy, o browser não faz requisição cross-origin nenhuma — Next→API é
 >    servidor-a-servidor, sem `Origin` e sem preflight.
+> 7. **`agents.find((a) => a.id === id)` (linha ~5032) existindo `GET /agents/{id}`.** Usar
+>    `api.getAgent(id)`, acrescentado na Task 21. Este item estava por engano no bloco da
+>    Task 22, que não tem página de agente único — o alvo é esta task.
+> 8. **`/agents/{id}` só passa a existir aqui.** A lista de agentes da Task 22 já linka
+>    para lá, então esse link dá 404 até esta task entrar (`typedRoutes` está desligado,
+>    então não é erro de build).
+> 9. **O proxy exporta só GET, POST e DELETE.** `POST /agents/{id}/run` está coberto; um
+>    verbo novo sem export faz o Next responder 405.
 
 **Arquivos:**
 - Criar: `apps/web/src/app/agents/[id]/page.tsx`
