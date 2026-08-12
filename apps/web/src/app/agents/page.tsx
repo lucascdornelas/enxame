@@ -1,0 +1,91 @@
+import Link from "next/link";
+
+import { ApiFailure } from "@/components/api-failure";
+import { api, type Agent, type Tool } from "@/lib/api";
+
+import { AgentForm } from "./agent-form";
+
+// As on the tools screen: the list changes from the form beside it, and the build should not
+// need a running API to compile a page.
+export const dynamic = "force-dynamic";
+
+export default async function AgentsPage() {
+  let agents: Agent[];
+  let tools: Tool[];
+  try {
+    // In parallel: the form needs the catalogue to offer checkboxes, and the list needs it
+    // to turn each agent's `tool_ids` into names. One round trip either way.
+    [agents, tools] = await Promise.all([api.listAgents(), api.listTools()]);
+  } catch (thrown) {
+    return <ApiFailure title="Agents" error={thrown} />;
+  }
+  const byId = new Map(tools.map((tool) => [tool.id, tool]));
+
+  return (
+    <main className="mx-auto w-full max-w-4xl p-8">
+      <h1 className="text-2xl font-semibold">Agents</h1>
+      <p className="mt-2 mb-6 text-sm text-foreground/60">
+        An agent is an objective, a model, and the tools it may call. The objective becomes
+        the system prompt.
+      </p>
+
+      <AgentForm tools={tools.map((tool) => ({ id: tool.id, name: tool.name }))} />
+
+      <ul className="mt-8 space-y-3">
+        {agents.map((agent) => (
+          <li key={agent.id} className="rounded border border-foreground/15 p-4">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="font-medium">{agent.name}</span>
+              {agent.status !== "active" && (
+                // The run route refuses anything that is not active, so a paused agent
+                // rejects every trigger with `agent_paused`. Reading that on the run rather
+                // than here would send the operator looking for a fault in the worker.
+                <span className="rounded bg-amber-500/20 px-2 py-0.5 text-xs text-amber-700 dark:text-amber-300">
+                  {agent.status}
+                </span>
+              )}
+              <span className="ml-auto font-mono text-xs text-foreground/60">{agent.model}</span>
+            </div>
+
+            <p className="mt-2 text-sm whitespace-pre-wrap text-foreground/70">{agent.objective}</p>
+
+            <div className="mt-2 flex flex-wrap items-center gap-2 text-xs">
+              {agent.tool_ids.length === 0 && <span className="text-foreground/50">no tools</span>}
+              {agent.tool_ids.map((toolId) => {
+                const tool = byId.get(toolId);
+                // A tool that is switched off is still attached, and `AgentOut` keeps it in
+                // the list for exactly this: an agent silently missing a capability is
+                // indistinguishable from one that never had it, and re-enabling is then the
+                // repair nobody can find.
+                return (
+                  <span
+                    key={toolId}
+                    className={`rounded px-2 py-0.5 font-mono ${
+                      tool?.enabled === false
+                        ? "bg-amber-500/20 text-amber-700 dark:text-amber-300"
+                        : "bg-foreground/10"
+                    }`}
+                    title={tool?.enabled === false ? "disabled: no run can call this" : undefined}
+                  >
+                    {tool?.name ?? toolId}
+                  </span>
+                );
+              })}
+            </div>
+
+            <Link
+              href={`/agents/${agent.id}`}
+              className="mt-3 inline-block text-sm underline underline-offset-4"
+            >
+              Open
+            </Link>
+          </li>
+        ))}
+      </ul>
+
+      {agents.length === 0 && (
+        <p className="mt-8 text-sm text-foreground/60">No agents yet.</p>
+      )}
+    </main>
+  );
+}

@@ -1,0 +1,153 @@
+"use client";
+
+import { useRouter } from "next/navigation";
+import { useId, useState, type FormEvent } from "react";
+
+import { api, type ToolTestResult } from "@/lib/api";
+import { blankInputFor, describeFailure, failureFrom, parseJsonObject } from "@/lib/forms";
+
+/**
+ * The two things an operator does to a tool that already exists: try it, and remove it.
+ *
+ * Both are on the screen because the API has both and neither is reachable any other way.
+ * `POST /tools/{id}/test` is the path for debugging a registration — it runs the tool alone,
+ * so a wrong `url_template` is found here instead of inside a run, minutes later, as a
+ * sentence the model wrote about a tool that failed. `DELETE` answers 409 while an agent
+ * still holds the tool, which is the database refusing to strip a capability from an agent
+ * that lists it: information to show, not an error to swallow.
+ */
+export function ToolActions({
+  id,
+  name,
+  inputSchema,
+}: {
+  id: string;
+  name: string;
+  inputSchema: Record<string, unknown>;
+}) {
+  const router = useRouter();
+  const fieldId = useId();
+
+  const [testing, setTesting] = useState(false);
+  // From the schema, computed once: the operator wrote it, then submitted the form that
+  // showed it, and asking them to retype the property names to try the tool is asking them
+  // to guess at their own registration.
+  const [input, setInput] = useState(() => blankInputFor(inputSchema));
+  const [result, setResult] = useState<ToolTestResult | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [pending, setPending] = useState(false);
+
+  async function runTest(event: FormEvent) {
+    event.preventDefault();
+    if (pending) return;
+
+    const parsed = parseJsonObject("input", input);
+    if (!parsed.ok) {
+      setError(describeFailure(parsed.failure));
+      setResult(null);
+      return;
+    }
+
+    setPending(true);
+    setError(null);
+    setResult(null);
+    try {
+      // A failed call is a 200 carrying `is_error`, so it lands here rather than in the
+      // catch — and it is rendered as a result below. "The service answered 500" is the
+      // answer to what this tool does, not a failure to answer.
+      setResult(await api.testTool(id, parsed.value));
+    } catch (thrown) {
+      setError(describeFailure(failureFrom(thrown)));
+    } finally {
+      setPending(false);
+    }
+  }
+
+  async function remove() {
+    if (pending) return;
+    // A tool is deleted by one click on a row among rows, and nothing brings it back.
+    if (!window.confirm(`Delete the tool "${name}"? This cannot be undone.`)) return;
+
+    setPending(true);
+    setError(null);
+    try {
+      await api.deleteTool(id);
+      router.refresh();
+    } catch (thrown) {
+      // Where the 409 arrives: "the tool is in use by an agent", which tells the operator
+      // to detach it first rather than that the delete broke.
+      setError(describeFailure(failureFrom(thrown)));
+    } finally {
+      setPending(false);
+    }
+  }
+
+  return (
+    <div className="mt-3 border-t border-foreground/10 pt-3">
+      <div className="flex gap-2">
+        <button
+          type="button"
+          onClick={() => setTesting((open) => !open)}
+          className="rounded border border-foreground/20 px-3 py-1 text-sm"
+          aria-expanded={testing}
+          aria-controls={`${fieldId}-panel`}
+        >
+          {testing ? "Hide test" : "Test"}
+        </button>
+        <button
+          type="button"
+          onClick={remove}
+          disabled={pending}
+          className="rounded border border-red-600/40 px-3 py-1 text-sm text-red-600 disabled:opacity-50 dark:text-red-400"
+        >
+          Delete
+        </button>
+      </div>
+
+      {testing && (
+        <form id={`${fieldId}-panel`} onSubmit={runTest} className="mt-3 space-y-2">
+          <label htmlFor={`${fieldId}-input`} className="block text-sm font-medium">
+            input
+          </label>
+          <textarea
+            id={`${fieldId}-input`}
+            className="w-full rounded border border-foreground/20 bg-transparent p-2 font-mono text-xs"
+            value={input}
+            onChange={(event) => setInput(event.target.value)}
+            rows={5}
+            spellCheck={false}
+          />
+          <button
+            type="submit"
+            disabled={pending}
+            className="rounded bg-foreground px-3 py-1 text-sm text-background disabled:opacity-50"
+          >
+            {pending ? "Running…" : "Run tool"}
+          </button>
+        </form>
+      )}
+
+      {result && (
+        <div className="mt-3 rounded border border-foreground/15 p-3">
+          <p className="text-sm font-medium">
+            {result.is_error ? "The tool reported an error" : "The tool answered"}
+            {result.status_code !== null && (
+              <span className="ml-2 font-normal text-foreground/60">
+                HTTP {result.status_code}
+              </span>
+            )}
+          </p>
+          <pre className="mt-2 max-h-64 overflow-auto rounded bg-foreground/5 p-2 font-mono text-xs whitespace-pre-wrap">
+            {result.content}
+          </pre>
+        </div>
+      )}
+
+      {error && (
+        <p role="alert" className="mt-3 text-sm text-red-600 dark:text-red-400">
+          {error}
+        </p>
+      )}
+    </div>
+  );
+}
