@@ -1,0 +1,4 @@
+# One line ending for the whole repository. Without this, a file written by a tool that
+# round-trips it through Python's text I/O comes back entirely rewritten on Windows, and
+# a one-line change arrives as a diff touching every line of the file.
+* text=auto eol=lf
