@@ -1,0 +1,14 @@
+# The build context is sent to the daemon in full before the first instruction runs, so
+# what is excluded here is not a tidiness question — `.venv` alone is hundreds of megabytes
+# of platform-specific binaries that `uv sync` is about to rebuild for a different platform.
+.venv
+__pycache__
+*.pyc
+.pytest_cache
+.ruff_cache
+tests
+
+# Never in an image. The compose file passes configuration in as environment; a copy baked
+# into a layer would outlive any later attempt to rotate what is in it.
+.env
+.env.*

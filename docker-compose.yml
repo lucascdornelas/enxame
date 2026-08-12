@@ -1,0 +1,86 @@
+# The whole backend, plus the two servers it cannot run without.
+#
+# Configuration comes from `.env` — copy `.env.example` and fill in ANTHROPIC_API_KEY. The
+# hostnames in it (`postgres`, `redis`) are the service names below, which is why the same
+# file cannot be used unchanged to run the test suite from the host; the Makefile's
+# `test-integration` target overrides both to `localhost`.
+
+services:
+  postgres:
+    image: pgvector/pgvector:pg16
+    environment:
+      POSTGRES_USER: enxame
+      POSTGRES_PASSWORD: enxame
+      POSTGRES_DB: enxame
+    # Bound to the loopback interface on purpose. `5432:5432` publishes on every interface
+    # the host has, which on a laptop that ever joins an untrusted network means an
+    # unauthenticated database — and below it, a Redis with no password at all — reachable
+    # from that network. The port is published only so the integration suite can reach it
+    # from the host; nothing outside this machine needs it.
+    ports: ["127.0.0.1:5432:5432"]
+    volumes: [pgdata:/var/lib/postgresql/data]
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U enxame -d enxame"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  redis:
+    image: redis:7
+    ports: ["127.0.0.1:6379:6379"]
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  migrate:
+    build: ./apps/api
+    env_file: [.env]
+    command: ["alembic", "upgrade", "head"]
+    restart: "no"
+    depends_on:
+      postgres: {condition: service_healthy}
+
+  api:
+    build: ./apps/api
+    env_file: [.env]
+    ports: ["8000:8000"]
+    volumes: [kb_files:/data/files]
+    restart: unless-stopped
+    # `/health` reports each dependency separately and never raises, so it is a real
+    # readiness signal rather than a liveness one: it answers 200 with `postgres: false`
+    # when the database is gone, which is what an operator needs to see. The check here
+    # only asks whether the process is answering at all.
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:8000/health"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 10s
+    depends_on:
+      postgres: {condition: service_healthy}
+      redis: {condition: service_healthy}
+      migrate: {condition: service_completed_successfully}
+
+  worker:
+    build: ./apps/api
+    env_file: [.env]
+    command: ["celery", "-A", "enxame.tasks.celery_app", "worker", "--loglevel=INFO", "--concurrency=2"]
+    volumes: [kb_files:/data/files]
+    restart: unless-stopped
+    depends_on:
+      postgres: {condition: service_healthy}
+      redis: {condition: service_healthy}
+      migrate: {condition: service_completed_successfully}
+
+# The `web` service is added by Task 21, together with `apps/web`. Declaring it here first
+# would make `docker compose up` fail on a missing build context — which is exactly the
+# verification this task exists to run. The `beat` service arrives in Phase 2 with the
+# `tick` task.
+
+volumes:
+  pgdata:
+  kb_files:
