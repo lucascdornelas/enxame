@@ -24,6 +24,7 @@ from sqlalchemy.dialects import postgresql
 
 from enxame.db.models import AgentRow, ToolRow
 from enxame.db.repositories import (
+    RunRepository,
     _abandon_update,
     _agent_tool_links,
     _claim_update,
@@ -232,6 +233,59 @@ def test_step_insert_carries_the_event() -> None:
     assert compiled.params["type"] == "tool_call"
     assert compiled.params["payload"] == {"tool_name": "get_order"}
     assert compiled.params["duration_ms"] == 42
+
+
+class CapturingSession:
+    """A session that answers nothing and keeps the statement it was handed.
+
+    The exception to this module's rule about ``AsyncSession``: what is asserted below is
+    the statement ``list_steps`` builds, which is this repository's own decision, not
+    Postgres's behaviour.
+    """
+
+    def __init__(self) -> None:
+        self.statements: list[Any] = []
+
+    async def execute(self, statement: Any) -> Any:
+        self.statements.append(statement)
+
+        class Result:
+            def scalars(self) -> list[Any]:
+                return []
+
+        return Result()
+
+
+async def compiled_list_steps(after: int) -> Any:
+    session = CapturingSession()
+    await RunRepository(session).list_steps(uuid.uuid4(), after)  # type: ignore[arg-type]
+    return session.statements[0].compile(dialect=postgresql.dialect())
+
+
+async def test_list_steps_reads_a_whole_run_by_default() -> None:
+    """Every caller before the SSE stream wants all of it, and asks for it by asking."""
+    compiled = await compiled_list_steps(0)
+
+    assert list(compiled.params.values()).count(0) == 1
+    assert "order by run_steps.ordinal" in str(compiled).lower()
+
+
+async def test_list_steps_takes_a_cursor_rather_than_an_offset() -> None:
+    """The SSE stream reads the tail twice — to resume a client, and to flush at the end.
+
+    Filtered in the statement rather than by discarding rows afterwards: both reads are the
+    end of a history that may be long, and the point of them is to be cheap. An ordinal is
+    the right cursor because it is assigned by the INSERT and never reused, so a client
+    holding step 7 asks for what came after 7 and cannot be shifted by a row that was
+    rejected by ``uq_run_steps_ordinal`` or deleted — which is exactly what an OFFSET of 7
+    would be.
+    """
+    compiled = await compiled_list_steps(7)
+    sql = str(compiled).lower()
+
+    assert "run_steps.ordinal > " in sql
+    assert "offset" not in sql
+    assert 7 in compiled.params.values()
 
 
 def compiled_claim_update(run_id: uuid.UUID) -> Any:

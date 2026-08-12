@@ -309,8 +309,20 @@ class RunRepository:
         result = await self._session.scalars(_step_insert(run_id, event))
         return result.one()
 
-    async def list_steps(self, run_id: uuid.UUID) -> list[RunStepRow]:
+    async def list_steps(self, run_id: uuid.UUID, after: int = 0) -> list[RunStepRow]:
+        """The run's steps in order, optionally only those past a step already seen.
+
+        ``after`` is a cursor rather than an offset, and the ordinal is what makes it one:
+        it is assigned by the INSERT and never reused, so a reader that has been given step
+        7 asks for what came after 7 and cannot be shifted by a row that was rejected or
+        deleted. The SSE stream asks twice — once to resume a reconnected client, once at
+        the end to pick up whatever the live bus did not deliver — and both are the tail of
+        a history that may be long, which is the whole reason this is a ``WHERE`` and not a
+        list comprehension around the full read.
+        """
         result = await self._session.execute(
-            select(RunStepRow).where(RunStepRow.run_id == run_id).order_by(RunStepRow.ordinal)
+            select(RunStepRow)
+            .where(RunStepRow.run_id == run_id, RunStepRow.ordinal > after)
+            .order_by(RunStepRow.ordinal)
         )
         return list(result.scalars())

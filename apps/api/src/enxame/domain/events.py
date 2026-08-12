@@ -34,3 +34,11 @@ class AgentEvent(BaseModel):
     payload: dict[str, Any] = Field(default_factory=dict)
     usage: Usage = Field(default_factory=Usage)
     duration_ms: int | None = None
+    # Where this step sits in the run's history. ``None`` as the runtime emits it, because
+    # nothing has stored it yet and a number the runtime invented would be a second,
+    # disagreeing answer to the same question: the real one is computed inside the INSERT
+    # that appends the step. The executor stamps it on before publishing, so it is the one
+    # key a reader merging the stored history with the live bus can deduplicate on — see
+    # ``adapters.redis_bus``, whose subscribe-first ordering is what makes duplicates
+    # possible in the first place.
+    ordinal: int | None = None

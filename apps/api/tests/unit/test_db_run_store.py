@@ -32,6 +32,10 @@ from enxame.services.run_executor import RunStore
 RUN_ID = uuid.UUID("0192f0c0-0000-7000-8000-0000000000a1")
 AGENT_ID = uuid.UUID("0192f0c0-0000-7000-8000-0000000000b2")
 
+# The ordinal the fake INSERT reports back. Any number but 1, so that a store returning
+# something it worked out for itself cannot agree with it.
+STORED_ORDINAL = 7
+
 
 class FakeResult:
     def __init__(self, rowcount: int = 1, row: Any = None) -> None:
@@ -68,7 +72,11 @@ class FakeSession:
     async def scalars(self, statement: Any) -> FakeResult:
         self.calls.append("scalars")
         self.statements.append(statement)
-        return FakeResult(row=RunStepRow(run_id=RUN_ID, ordinal=1, iteration=1, type="text"))
+        # Not ordinal 1: this is the number the INSERT computed, and a store that answered
+        # with a count of its own would agree with 1 on the first step of every run.
+        return FakeResult(
+            row=RunStepRow(run_id=RUN_ID, ordinal=STORED_ORDINAL, iteration=1, type="text")
+        )
 
     async def flush(self) -> None:
         self.calls.append("flush")
@@ -228,6 +236,20 @@ async def test_add_step_appends_the_event_and_commits_it() -> None:
     await store.add_step(str(RUN_ID), sample_event())
 
     assert session.calls == ["scalars", "commit"]
+
+
+async def test_add_step_answers_the_ordinal_the_insert_assigned() -> None:
+    """The number the executor stamps onto the event it publishes.
+
+    It is the SSE stream's deduplication key: that stream subscribes to the live bus before
+    it reads the stored history, so a step can reach it from both sides, and only the
+    ordinal the INSERT computed identifies the two as one step. Discarding the returned row
+    here — which the protocol used to — leaves the reader counting for itself, and a count
+    diverges from the maximum for ever after one rejected insert or one deleted row.
+    """
+    store, _ = loaded_store()
+
+    assert await store.add_step(str(RUN_ID), sample_event()) == STORED_ORDINAL
 
 
 async def test_accumulate_usage_adds_the_events_tokens() -> None:

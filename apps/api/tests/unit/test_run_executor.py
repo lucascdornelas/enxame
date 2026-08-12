@@ -2,9 +2,12 @@
 
 The doubles here record what the executor asked for, never what a real store would have
 computed for itself. Step ordinals are the case that matters: the database assigns them
-inside the INSERT that appends the step, and the executor never sees one, so a double
-that numbered its own steps would let a test assert ``[1, 2, 3]`` and prove only that the
-double can count.
+inside the INSERT that appends the step, so a double that numbered its own steps would let
+a test assert ``[1, 2, 3]`` and prove only that the double can count. The executor does now
+handle them — it stamps the one the store answered onto the event it publishes — which is
+why the double hands out numbers that start nowhere near one: what is under test is that
+the executor forwards the store's answer, and a sequence beginning at 1 is exactly the one
+a reader counting for itself would have invented.
 
 Most of what follows is about how a run *ends*. Every other component reads the terminal
 state back — the API, the SSE stream, the operator's list of runs — and a run that ended
@@ -14,6 +17,7 @@ one way while recording another is a lie that outlives the process that told it.
 from __future__ import annotations
 
 import asyncio
+import itertools
 from collections.abc import AsyncIterator
 from typing import Any
 
@@ -26,6 +30,10 @@ from enxame.services.run_executor import RunExecutor
 from tests.fakes import FakeAgentRuntime, RaisingAgentRuntime
 
 Journal = list[tuple[str, AgentEvent]]
+
+# The first ordinal the store double hands out. Far from 1 so that an executor numbering
+# the steps for itself cannot produce the same sequence by accident.
+FIRST_ORDINAL = 41
 
 
 class InMemoryRuns:
@@ -51,6 +59,8 @@ class InMemoryRuns:
         self.finish_calls = 0
         self.steps: list[AgentEvent] = []
         self.usage = Usage()
+        # Deliberately not starting at 1: see the module docstring.
+        self._ordinals = itertools.count(FIRST_ORDINAL)
 
     async def load(self, run_id: str) -> tuple[Agent, str]:
         return self.agent, "where is order 42?"
@@ -62,9 +72,10 @@ class InMemoryRuns:
         self.status = RunStatus.RUNNING
         return True
 
-    async def add_step(self, run_id: str, event: AgentEvent) -> None:
+    async def add_step(self, run_id: str, event: AgentEvent) -> int:
         self.steps.append(event)
         self.journal.append(("step", event))
+        return next(self._ordinals)
 
     async def accumulate_usage(self, run_id: str, event: AgentEvent) -> None:
         self.usage.input_tokens += event.usage.input_tokens
@@ -169,7 +180,45 @@ async def test_publishes_every_event_on_the_bus_in_order() -> None:
 
     await executor.execute("run-1")
 
-    assert bus.published == events
+    # Compared on the payloads rather than the events: what goes onto the bus is the event
+    # with the stored step's ordinal stamped on, which the test below is about.
+    assert [event.payload for event in bus.published] == [event.payload for event in events]
+
+
+async def test_the_published_event_carries_the_ordinal_the_store_assigned() -> None:
+    """The live stream's deduplication key, and it has to be the database's number.
+
+    An SSE reader merges the run's stored history with this bus, and a step written before
+    it read the history and published after its subscription went live arrives twice. The
+    ordinal the INSERT computed is the only key that tells the copy from a new step: a
+    count kept by the reader — ``len(list_steps())``, which the draft of the route used —
+    diverges from the maximum for ever after one rejected insert or one deleted row, and
+    would then deduplicate against numbers that describe nothing.
+    """
+    store, bus = make_pair()
+    executor = RunExecutor(store=store, bus=bus, runtime=FakeAgentRuntime(sample_events()))
+
+    await executor.execute("run-1")
+
+    assert [event.ordinal for event in bus.published] == [41, 42, 43]
+
+
+async def test_the_event_the_runtime_yielded_is_not_changed_by_the_publish() -> None:
+    """The ordinal is stamped onto a copy, and the store saw the event before it existed.
+
+    The event belongs to the runtime that yielded it and the store has already written its
+    own reading of it; a stamp applied in place would make what was stored depend on which
+    side happened to look first — and would put a number on the runtime's object that the
+    runtime has no way to have meant.
+    """
+    events = sample_events()
+    store, bus = make_pair()
+    executor = RunExecutor(store=store, bus=bus, runtime=FakeAgentRuntime(events))
+
+    await executor.execute("run-1")
+
+    assert [event.ordinal for event in events] == [None, None, None]
+    assert [event.ordinal for event in store.steps] == [None, None, None]
 
 
 async def test_a_step_is_durable_before_it_is_published() -> None:
@@ -185,7 +234,11 @@ async def test_a_step_is_durable_before_it_is_published() -> None:
 
     await executor.execute("run-1")
 
-    assert store.journal == [(action, event) for event in events for action in ("step", "publish")]
+    # On the payloads, because the published event is a copy carrying the stored step's
+    # ordinal — the identity that survives both sides is what the event said.
+    assert [(action, event.payload) for action, event in store.journal] == [
+        (action, event.payload) for event in events for action in ("step", "publish")
+    ]
 
 
 async def test_accumulates_usage() -> None:

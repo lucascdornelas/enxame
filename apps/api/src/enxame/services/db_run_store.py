@@ -79,9 +79,15 @@ class DbRunStore:
         await self._session.commit()
         return claimed
 
-    async def add_step(self, run_id: str, event: AgentEvent) -> None:
-        await self._runs.add_step(uuid.UUID(run_id), event)
+    async def add_step(self, run_id: str, event: AgentEvent) -> int:
+        step = await self._runs.add_step(uuid.UUID(run_id), event)
+        # Read off the returned row before the commit, not after. The session factory sets
+        # ``expire_on_commit=False`` today, so both orders work — but only this one keeps
+        # working if it is ever turned back on, where the attribute would otherwise be
+        # expired and re-fetched with a SELECT, or raise on a session already closed.
+        ordinal = step.ordinal
         await self._session.commit()
+        return ordinal
 
     async def accumulate_usage(self, run_id: str, event: AgentEvent) -> None:
         run = await self._require(run_id)

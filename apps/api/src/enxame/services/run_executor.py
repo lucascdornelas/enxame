@@ -58,7 +58,17 @@ class RunStore(Protocol):
         """
         ...
 
-    async def add_step(self, run_id: str, event: AgentEvent) -> None: ...
+    async def add_step(self, run_id: str, event: AgentEvent) -> int:
+        """Append the event to the run's history, answering the ordinal it was stored at.
+
+        The ordinal is returned rather than discarded because the SSE stream needs it: it
+        subscribes to the live bus before reading the stored history, which trades a lost
+        event for a duplicated one, and the ordinal the INSERT computed is the only key
+        that tells a duplicate from a new step. A count kept by the reader is not — it
+        diverges from the maximum for ever after one rejected insert or one deleted row.
+        """
+        ...
+
     async def accumulate_usage(self, run_id: str, event: AgentEvent) -> None: ...
     async def finish(
         self, run_id: str, status: RunStatus, output: str | None = None, error: str | None = None
@@ -126,8 +136,12 @@ class RunExecutor:
 
         try:
             async for event in self._runtime.stream(agent, user_input):
-                await self._store.add_step(run_id, event)
-                await self._publish(run_id, event)
+                # The stored step's ordinal travels with the published event. A copy rather
+                # than an assignment: the event belongs to the runtime that yielded it, and
+                # the store has already read the version without it — mutating it here would
+                # make what was written depend on when each side happened to look.
+                ordinal = await self._store.add_step(run_id, event)
+                await self._publish(run_id, event.model_copy(update={"ordinal": ordinal}))
                 await self._store.accumulate_usage(run_id, event)
             status, output, error = RunStatus.SUCCEEDED, self._runtime.final_output, None
         except IterationLimitExceeded as exc:
