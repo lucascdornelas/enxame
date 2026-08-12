@@ -1,0 +1,313 @@
+"""Runs: the list, one run with everything it did, and the live stream of one.
+
+Two of the three handlers have the ordinary shape of this package. ``stream_run`` does not,
+and nearly everything below is about it.
+
+*Subscribe first, read the history second.* Redis pub/sub has no replay: a message exists
+only for the subscribers connected at the instant it is published. Reading the history
+first loses every step written between the read and the subscription — and if the run also
+*finishes* in that window, nothing further is ever published, so a reader whose only exit is
+an event waits for ever on a connection nothing will close. ``RedisEventBus.subscription``
+exists so that the safe order is the only one on offer, and this module is its caller.
+
+*The price of that order is duplicates, and the ordinal is what pays it.* A step written
+before the history read and published after the subscription went live arrives twice. What
+tells the two apart is the ordinal the database assigned inside the INSERT — not a count
+kept by the reader, which diverges from the maximum for ever after a single rejected insert
+or deleted row. It reaches here on ``AgentEvent.ordinal`` and leaves as the frame's SSE
+``id``, which makes it the client's deduplication key and its resumption token at once: a
+browser's ``EventSource`` sends the last one back as ``Last-Event-ID``, and this route
+starts from there rather than replaying a history the client already has.
+
+*An event is not the only way a run ends.* The executor publishes what the runtime emitted
+and then writes the terminal state through the store, with no frame of its own. A stream
+whose terminal check runs only after an event therefore hangs for ever on a run that
+finished quietly — so the wait is bounded and the check runs on the timeout tick. That
+tick is also why the stream can end at all when the bus is down for the whole run: nothing
+here waits on a frame it needs.
+
+*The stream must not hold the request's session.* FastAPI closes a dependency with
+``yield`` after the response is finished, and this response finishes when the run does — so
+a viewer of a ten-minute run would pin a pool connection and an idle transaction for ten
+minutes, blocking VACUUM behind it. Worse, re-reading the status through one session leans
+on READ COMMITTED taking a fresh snapshot per statement: under REPEATABLE READ the status
+would never appear to change and the loop would never end. This handler therefore asks for
+no session at all and opens a short one per look.
+"""
+
+from __future__ import annotations
+
+import uuid
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+from typing import Annotated
+
+import structlog
+from fastapi import APIRouter, Header, HTTPException, status
+from sqlalchemy.ext.asyncio import AsyncSession
+from sse_starlette.sse import EventSourceResponse
+
+from enxame.api.deps import BusDep, SessionDep
+from enxame.api.schemas import RunList, RunOut, RunStatusOut, RunStepOut
+from enxame.db.base import get_session_factory
+from enxame.db.models import RunRow, RunStepRow
+from enxame.db.repositories import RunRepository
+from enxame.domain.events import AgentEvent
+from enxame.domain.models import RunStatus
+from enxame.domain.protocols import EventBus
+
+logger = structlog.get_logger(__name__)
+
+router = APIRouter(prefix="/runs", tags=["runs"])
+
+RUN_NOT_FOUND = "run not found"
+
+# The two states a run passes through on its way somewhere; everything else is an end.
+# Named as the live pair and subtracted from, rather than listed as the four terminal
+# names, because the two mistakes are not the same size: a terminal status missing from a
+# list leaves every viewer of such a run waiting for ever on an event that will never come,
+# while a live status wrongly counted as terminal ends a stream early — and the client sees
+# the rest on reload. This is the same reason ``routes.agents`` writes ``!= "active"``.
+LIVE_STATUSES = frozenset({str(RunStatus.PENDING), str(RunStatus.RUNNING)})
+
+# How long a live read waits before going to look at the run's stored state. It sets two
+# things at once: the worst-case delay between a run ending quietly and its viewer being
+# told, and the rate at which each open viewer queries the database while nothing happens.
+# Two seconds is one query per viewer per two seconds against a ``done`` frame nobody
+# perceives as late.
+POLL_SECONDS = 2.0
+
+# The heartbeat sse_starlette emits between frames (spec §6.2). A stream that is merely
+# waiting looks identical to a dead one to any proxy with an idle timeout, and this is what
+# tells them apart.
+PING_SECONDS = 15
+
+
+@asynccontextmanager
+async def short_session() -> AsyncIterator[AsyncSession]:
+    """A session for one look at the database, closed before the next wait begins.
+
+    Deliberately not ``deps.get_session``: that one belongs to FastAPI, which closes it
+    after the response — which, for this response, is when the run ends. Written as one
+    module-level function for the same reason ``routes.agents.enqueue_run`` is one: it is
+    the single seam a test replaces, and replacing it is what lets the stream be driven
+    without a database.
+    """
+    async with get_session_factory()() as session:
+        yield session
+
+
+async def read_state(run_id: uuid.UUID) -> RunStatusOut | None:
+    """What the run's row says right now, or ``None`` when there is no such run."""
+    async with short_session() as session:
+        run = await RunRepository(session).get(run_id)
+        return None if run is None else RunStatusOut(status=run.status, iterations=run.iterations)
+
+
+async def read_steps_after(run_id: uuid.UUID, ordinal: int) -> list[RunStepOut]:
+    """The run's stored steps past ``ordinal``, already in the shape a client receives.
+
+    Converted inside the block on purpose. A ``RunStepRow`` handed out of here would be a
+    detached instance, and the first attribute that had not happened to be loaded would
+    raise from wherever it was finally read — several frames from the session that could
+    have answered it.
+    """
+    async with short_session() as session:
+        rows = await RunRepository(session).list_steps(run_id, ordinal)
+        return [_step_out(row) for row in rows]
+
+
+def _step_out(row: RunStepRow) -> RunStepOut:
+    return RunStepOut(
+        ordinal=row.ordinal,
+        iteration=row.iteration,
+        type=row.type,
+        payload=row.payload,
+        duration_ms=row.duration_ms,
+    )
+
+
+def _live_step(event: AgentEvent) -> RunStepOut:
+    """A published event as the same frame the stored step produces.
+
+    ``event.ordinal`` is not optional here even though the field is: the caller has already
+    refused an event without one, because a frame with no ``id`` is a frame the client
+    cannot deduplicate.
+    """
+    return RunStepOut(
+        ordinal=event.ordinal or 0,
+        iteration=event.iteration,
+        type=str(event.type),
+        payload=event.payload,
+        duration_ms=event.duration_ms,
+    )
+
+
+def _out(row: RunRow, steps: list[RunStepOut] | None = None) -> RunOut:
+    return RunOut(
+        id=str(row.id),
+        agent_id=str(row.agent_id),
+        status=row.status,
+        input=row.input,
+        output=row.output,
+        error=row.error,
+        iterations=row.iterations,
+        input_tokens=row.input_tokens,
+        output_tokens=row.output_tokens,
+        created_at=row.created_at,
+        steps=steps or [],
+    )
+
+
+def _step_frame(step: RunStepOut) -> dict[str, str]:
+    """One ``step`` frame, carrying the ordinal twice — in the body, and as the SSE id.
+
+    The id is the half a client does not have to parse: ``EventSource`` exposes it as
+    ``event.lastEventId`` and sends it back as ``Last-Event-ID`` after a dropped
+    connection, so the same number that lets this stream skip a duplicate lets the next one
+    skip the whole history.
+    """
+    return {"event": "step", "id": str(step.ordinal), "data": step.model_dump_json()}
+
+
+def _state_frame(name: str, state: RunStatusOut) -> dict[str, str]:
+    """A ``status`` or ``done`` frame, serialised rather than interpolated.
+
+    No SSE id: these frames are not steps, and an id would move a reconnecting client's
+    resumption point onto something with no place in the history.
+    """
+    return {"event": name, "data": state.model_dump_json()}
+
+
+def _resume_from(last_event_id: str | None) -> int:
+    """The ordinal a reconnecting client already has, or zero for the whole history.
+
+    Anything at all may arrive in that header — it is echoed from whatever the client
+    stored, and a client is not a browser. Nothing but an ordinal can be acted on, and the
+    safe reading of everything else is that the client has nothing: replaying a history it
+    already has is a duplicate it can drop on the ordinal, while trusting a number that is
+    too high would silently withhold steps.
+    """
+    try:
+        return max(int(last_event_id or 0), 0)
+    except ValueError:
+        return 0
+
+
+async def run_event_stream(
+    run_id: uuid.UUID, bus: EventBus, *, after: int = 0
+) -> AsyncIterator[dict[str, str]]:
+    """The stored history from ``after`` on, then the live stream, then ``done``.
+
+    Written as a module-level generator rather than a closure inside the handler because it
+    is the part with the behaviour: the ordering, the deduplication and the exit are all
+    here, and a test drives this directly with a bus and readers that are doubles.
+    """
+    sent_through = after
+    # Entered before the first read, and the ``async with`` is the whole point — see the
+    # module docstring. What it does *not* buy is a clean unwind on a client disconnect:
+    # sse_starlette cancels this generator through an anyio cancel scope, and a cancel
+    # scope re-delivers, so the first ``await`` in the exit path raises before it can
+    # finish. The subscription's connection is reclaimed a moment later all the same, when
+    # FastAPI closes ``deps.get_bus`` and the whole client with it — which is why nothing
+    # load-bearing may be put in this block's cleanup.
+    async with bus.subscription(str(run_id)) as stream:
+        for step in await read_steps_after(run_id, sent_through):
+            yield _step_frame(step)
+            sent_through = step.ordinal
+
+        state = await read_state(run_id)
+        announced: str | None = None
+        while state is not None and state.status in LIVE_STATUSES:
+            if state.status != announced:
+                announced = state.status
+                yield _state_frame("status", state)
+
+            event = await stream.next_event(timeout=POLL_SECONDS)
+            if event is None:
+                # The tick, and the only exit this stream has. Nothing arrived — which is
+                # what a run that has already finished looks like, because the terminal
+                # state is written through the store and never published — so the run's own
+                # row is what gets asked.
+                state = await read_state(run_id)
+                continue
+            if event.ordinal is None:
+                # A worker that predates the ordinal travelling with the event. Dropped
+                # rather than delivered without an id: the step is already durable, and the
+                # flush below hands it over at the end with the ordinal it was stored at.
+                logger.warning("run.event_without_ordinal", run_id=str(run_id))
+                continue
+            if event.ordinal > sent_through:
+                yield _step_frame(_live_step(event))
+                sent_through = event.ordinal
+
+        if state is None:
+            # The run was deleted underneath its own stream. There is no terminal state to
+            # report and nothing further will be published, so the only honest thing left
+            # is to close the stream.
+            logger.warning("run.stream_lost_its_run", run_id=str(run_id))
+            return
+
+        # Everything the live stream did not deliver, from the record that does not drop
+        # frames: a step written between the history read and the status read, one
+        # published while the bus was down, one whose ordinal never arrived. This is what
+        # makes the guarantee "a client that saw ``done`` saw every step" independent of
+        # Redis having worked at all.
+        for step in await read_steps_after(run_id, sent_through):
+            yield _step_frame(step)
+        yield _state_frame("done", state)
+
+
+@router.get("", response_model=RunList)
+async def list_runs(session: SessionDep, agent_id: uuid.UUID | None = None) -> RunList:
+    """The most recent runs, newest first, capped at ``RUN_LIST_LIMIT`` and without steps.
+
+    The cap is not a page: there is no cursor and no total, so from the fifty-first run on
+    an operator cannot reach the older ones and is not told they exist. What is missing is
+    the pagination, not the cap — an uncapped list of a table that grows by one row per
+    execution for ever is the worse of the two — and it is Phase 2's, recorded in the Task
+    20 notes.
+
+    Steps are left out deliberately: this is the index, and a run's history is per-run and
+    unbounded. ``GET /runs/{run_id}`` is where it is read.
+    """
+    rows = await RunRepository(session).list(agent_id)
+    return RunList(items=[_out(row) for row in rows])
+
+
+@router.get("/{run_id}", response_model=RunOut)
+async def get_run(run_id: uuid.UUID, session: SessionDep) -> RunOut:
+    """One run and every step it recorded.
+
+    Uncapped, and that is a decision rather than an oversight. This is the timeline an
+    operator opens to find out what an agent did, so a truncation would have to be a page —
+    a cap on its own hides the end of the story and says nothing about having done so,
+    which is precisely the complaint against ``list_runs`` above. What bounds the response
+    is upstream: at most ``max_iterations`` (≤ 50) iterations, a handful of steps each, and
+    each step's payload bounded by what the tool executor is willing to read back. If that
+    stops being true it is the payload that needs a limit, not the count.
+    """
+    repo = RunRepository(session)
+    row = await repo.get(run_id)
+    if row is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, detail=RUN_NOT_FOUND)
+    return _out(row, [_step_out(step) for step in await repo.list_steps(run_id)])
+
+
+@router.get("/{run_id}/events")
+async def stream_run(
+    run_id: uuid.UUID,
+    bus: BusDep,
+    last_event_id: Annotated[str | None, Header()] = None,
+) -> EventSourceResponse:
+    """Follow one run: its history, then its live steps, then how it ended.
+
+    The run is looked up before the response starts, because it is the last moment a
+    missing run can still be a 404 — once the stream is open the status line has been sent
+    and the only way left to say it is a frame nobody has agreed on.
+    """
+    if await read_state(run_id) is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, detail=RUN_NOT_FOUND)
+    return EventSourceResponse(
+        run_event_stream(run_id, bus, after=_resume_from(last_event_id)), ping=PING_SECONDS
+    )

@@ -3,7 +3,8 @@
 Only the routers that exist are wired. The draft included ``agents`` and ``runs`` — which
 Tasks 18 and 19 create — and so could not be imported at all until the end of Task 19,
 which left three modules landing with nothing ever run against them. Each of those tasks
-adds its own ``include_router`` line.
+added its own ``include_router`` line, and the exhaustive path assertion in
+``tests/unit/test_api_app.py`` is what catches a router that was written and never wired.
 
 There is no module-level ``app`` for the same reason, and the server is started with
 ``uvicorn --factory enxame.api.main:create_app``. Building the application at import time
@@ -24,7 +25,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy import text
 
 from enxame.adapters.redis_bus import RedisEventBus
-from enxame.api.routes import agents, tools
+from enxame.api.routes import agents, runs, tools
 from enxame.config import get_settings
 from enxame.db.base import get_engine
 
@@ -96,7 +97,7 @@ def create_app() -> FastAPI:
 
     app.include_router(tools.router, prefix=API_PREFIX)
     app.include_router(agents.router, prefix=API_PREFIX)
-    # Task 19 adds ``runs.router``.
+    app.include_router(runs.router, prefix=API_PREFIX)
 
     @app.get("/health")
     async def health() -> dict[str, bool]:

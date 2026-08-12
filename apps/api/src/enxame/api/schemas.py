@@ -206,3 +206,17 @@ class RunOut(BaseModel):
 
 class RunList(BaseModel):
     items: list[RunOut]
+
+
+class RunStatusOut(BaseModel):
+    """The body of the ``status`` and ``done`` frames of the SSE stream (spec §6.2).
+
+    A model for what could have been one f-string of JSON, and deliberately: the value
+    interpolated into that string is a status read straight off a database column, and the
+    day something puts a quote or a brace in it the stream stops being parseable rather
+    than merely wrong. Serialising it the same way as every other body means the escaping
+    is done by the library that owns it, in a module that already had one to hand.
+    """
+
+    status: str
+    iterations: int
