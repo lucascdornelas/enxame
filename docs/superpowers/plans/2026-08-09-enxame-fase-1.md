@@ -4450,6 +4450,72 @@ git commit -m "feat: docker compose com healthchecks e serviço de migração"
 
 ## Task 21: Frontend — scaffold e cliente de API
 
+> **Correções feitas nos rascunhos abaixo** (os arquivos no repositório são a versão
+> correta):
+>
+> 1. **`process.env.API_URL` não existe no browser.** Next injeta no bundle do cliente
+>    apenas as variáveis com prefixo `NEXT_PUBLIC_`; qualquer outra chega como `undefined`,
+>    e o `?? "http://localhost:8000"` do rascunho aponta então para a máquina do próprio
+>    operador — sem erro nenhum. O rascunho da Task 22 cria o proxy BFF em
+>    `app/api/[...proxy]` justamente para dar ao browser um caminho de mesma origem, mas o
+>    `api.ts` nunca o usava: as duas metades do desenho discordavam, e o estrago só
+>    aparecia na Task 23, onde a timeline é obrigatoriamente um client component.
+>    Agora a base é escolhida por chamada: `/api` no browser, `${API_URL}/api/v1` no
+>    servidor. `serverApiBase()` é exportado para os route handlers e **lança** no browser,
+>    em vez de devolver resposta errada.
+> 2. **`next.config.ts` estava na lista de arquivos e não era escrito em passo nenhum.**
+>    Leva `output: "standalone"`, que é o que o Dockerfile multi-stage consome.
+> 3. **O Dockerfile era single-stage.** Levava compilador, dependências de desenvolvimento
+>    e a árvore de fontes inteira para a imagem de runtime, rodando como root. Agora três
+>    estágios, `node:22-slim` fixado na mesma granularidade do `python:3.12-slim` do
+>    `apps/api`, usuário `node`, e um `.dockerignore` — sem ele o `node_modules` do host
+>    (binários da plataforma errada) vai inteiro para o daemon.
+> 4. **O serviço `web` voltou ao compose**, com `API_URL: http://api:8000` e
+>    `depends_on: {api: {condition: service_healthy}}` — a primeira página que o operador
+>    abre busca dados no lado servidor, então esperar só o container subir compra uma tela
+>    de erro exatamente na requisição que diria se isto funciona. Sem `env_file`: o `.env`
+>    carrega `ANTHROPIC_API_KEY`, e o frontend nunca chama provedor nenhum.
+> 5. **O cliente perdia o `detail` da API.** Todo handler levanta
+>    `HTTPException(..., detail=...)`; `throw new Error(status + ": " + await res.text())`
+>    põe JSON cru na frente do operador. Agora extrai `detail` (string ou a lista de erros
+>    de validação do 422, com o campo ofensor) e guarda o status em `ApiError.status`.
+> 6. **`listRuns` não aceitava filtro** embora `GET /runs` aceite `agent_id`. Sem ele, a
+>    página do agente filtra em memória uma lista já cortada nas 50 execuções mais recentes
+>    *de todos os agentes* — e um agente sem execuções recentes aparece com histórico vazio,
+>    não truncado.
+> 7. **Não havia teste nenhum no frontend.** Vitest cobrindo `lib/api.ts`, que é a única
+>    peça com lógica: escolha de base, montagem de URL, o caso 204 e a extração de erro.
+>    Seis mutações verificadas (base invertida nos dois sentidos, `detail` cru, 204 sem
+>    guarda, filtro de `agent_id` ignorado, guarda do `serverApiBase` desarmada).
+> 8. **A mensagem de commit do passo 4 estava em português.** As regras do projeto pedem
+>    inglês.
+> 9. **`create-next-app` hoje entrega Next 16.3**, não 15: Turbopack é o padrão (o
+>    `--no-turbopack` do passo 1 não muda os scripts gerados), `params` só existe em forma
+>    assíncrona, e `export const dynamic` — que as Tasks 22 e 23 usam — **deixa de existir
+>    se `cacheComponents` for ligado** no `next.config.ts`. Por isso ele não está ligado.
+>
+> **Correções que as Tasks 22 e 23 precisam absorver:**
+>
+> - O route handler de SSE da Task 23 devolve `new Response(upstream.body, ...)` sem
+>   repassar `upstream.status`: um 404 da API vira 200 com stream vazia, e a timeline mostra
+>   silêncio em vez de "execução não encontrada".
+> - O mesmo handler não repassa o header `Last-Event-ID`. Quem reconecta é o browser, que o
+>   manda para o *Next*, não para a API — então a retomada que `routes/runs.py` implementa
+>   nunca acontece e o cliente recebe o histórico inteiro de novo a cada queda.
+> - `source.onerror = () => source.close()` na timeline desliga a reconexão automática do
+>   `EventSource` em qualquer erro transitório.
+> - A página do agente usa `listAgents().find(...)`; existe `GET /agents/{id}`, que é
+>   `api.getAgent(id)` e distingue 404 de lista vazia.
+> - Todo o texto de interface dos rascunhos está em português. As regras do projeto pedem
+>   inglês em tudo que fica dentro de um arquivo-fonte, strings de interface incluídas.
+> - Nada liga a página inicial a `/tools` e `/agents`: o template do `create-next-app`
+>   continua sendo a home. Alguma navegação precisa entrar na Task 22.
+>
+> **O que continua sem verificação:** a imagem do `web` nunca foi construída e o
+> `docker compose up` nunca rodou — Docker não estava disponível na máquina onde isto foi
+> escrito. Verificado offline: `npm run build` (com `output: standalone`), `npm run lint`,
+> os 18 testes de `lib/api.ts`, e que o YAML do compose parseia com os seis serviços.
+
 **Arquivos:**
 - Criar: `apps/web/package.json`, `apps/web/Dockerfile`, `apps/web/next.config.ts`
 - Criar: `apps/web/src/lib/api.ts`
