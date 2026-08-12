@@ -31,25 +31,36 @@ Journal = list[tuple[str, AgentEvent]]
 class InMemoryRuns:
     """Stands in for the run store, keeping every write in memory."""
 
-    def __init__(self, agent: Agent, journal: Journal | None = None) -> None:
+    def __init__(
+        self, agent: Agent, journal: Journal | None = None, *, claimable: bool = True
+    ) -> None:
         self.agent = agent
         self.journal: Journal = [] if journal is None else journal
         self.status = RunStatus.PENDING
         self.output: str | None = None
         self.error: str | None = None
-        # A flag of its own, because ``finish`` overwrites ``status`` on every path: by
-        # the time the executor returns, a run refused before it ever started looks
-        # exactly like one that started and then failed.
-        self.marked_running = False
+        # ``claimable`` is the store's answer; ``claimed`` is what the executor got out of
+        # it. Both are needed: a run that could not be claimed and a run that was never
+        # claimed look identical from the outside.
+        self.claimable = claimable
+        self.claimed = False
+        # A counter rather than a flag, because a lost claim has to leave the row *not
+        # written to at all* — and ``finish`` overwrites ``status`` on every path, so by
+        # the time the executor returns a run refused before it started looks exactly like
+        # one that started and then failed.
+        self.finish_calls = 0
         self.steps: list[AgentEvent] = []
         self.usage = Usage()
 
     async def load(self, run_id: str) -> tuple[Agent, str]:
         return self.agent, "where is order 42?"
 
-    async def mark_running(self, run_id: str) -> None:
-        self.marked_running = True
+    async def claim(self, run_id: str) -> bool:
+        if not self.claimable:
+            return False
+        self.claimed = True
         self.status = RunStatus.RUNNING
+        return True
 
     async def add_step(self, run_id: str, event: AgentEvent) -> None:
         self.steps.append(event)
@@ -62,9 +73,21 @@ class InMemoryRuns:
     async def finish(
         self, run_id: str, status: RunStatus, output: str | None = None, error: str | None = None
     ) -> None:
+        self.finish_calls += 1
         self.status = status
         self.output = output
         self.error = error
+
+
+class UnloadableRuns(InMemoryRuns):
+    """A store whose run cannot be loaded — a deleted run, or an agent row that is gone."""
+
+    def __init__(self, error: Exception) -> None:
+        super().__init__(make_agent())
+        self._error = error
+
+    async def load(self, run_id: str) -> tuple[Agent, str]:
+        raise self._error
 
 
 class RecordingBus:
@@ -180,8 +203,8 @@ async def test_finishes_succeeded_with_final_output() -> None:
 
     Asserted here because nothing else does: the refusal tests only check that the
     transition did *not* happen, and ``finish`` overwrites the status afterwards either
-    way — so an executor that never marked the run running would still end it succeeded,
-    while the operator watched a run sit in ``pending`` until its answer appeared.
+    way — so an executor that never claimed the run would still end it succeeded, while
+    the operator watched a run sit in ``pending`` until its answer appeared.
     """
     store, bus = make_pair()
     executor = RunExecutor(
@@ -192,19 +215,83 @@ async def test_finishes_succeeded_with_final_output() -> None:
 
     await executor.execute("run-1")
 
-    assert store.marked_running is True
+    assert store.claimed is True
     assert store.status is RunStatus.SUCCEEDED
     assert store.output == "It was delivered on the 3rd."
     assert store.error is None
 
 
-async def test_paused_agent_is_refused_without_running() -> None:
+async def test_a_run_this_delivery_did_not_win_is_not_executed() -> None:
+    """A second delivery of the same run does nothing at all.
+
+    Celery redelivers — ``task_acks_late`` returns the task of a worker that was killed,
+    and a broker may repeat a message on its own. Executed twice, a run appends a second
+    history to the first and is charged to the provider twice, and the operator reading it
+    back cannot tell which half is which.
+    """
+    store, bus = make_pair()
+    store.claimable = False
+    runtime = FakeAgentRuntime(sample_events())
+    executor = RunExecutor(store=store, bus=bus, runtime=runtime)
+
+    await executor.execute("run-1")
+
+    assert store.steps == []
+    assert bus.published == []
+
+
+async def test_a_lost_claim_writes_nothing_to_the_run() -> None:
+    """Refusing means refusing to write, too.
+
+    The run the second delivery lost to may already be finished — that is the ordinary
+    case, a redelivery arriving after the first worker got through it. A refusal that
+    still recorded a terminal state would replace that run's answer with a failure, which
+    is worse than the duplicate execution it was meant to prevent.
+    """
+    store, bus = make_pair()
+    store.claimable = False
+    executor = RunExecutor(store=store, bus=bus, runtime=FakeAgentRuntime(sample_events()))
+
+    await executor.execute("run-1")
+
+    assert store.finish_calls == 0
+    assert store.status is RunStatus.PENDING
+
+
+async def test_a_run_that_cannot_be_loaded_is_finished_and_the_failure_re_raised() -> None:
+    """Loading happens before the run is this executor's, and it is the one gap in I3.
+
+    A run whose agent row is gone would otherwise stay ``pending`` for ever with nothing
+    left to terminate it — and ``pending`` is indistinguishable from a run that is merely
+    waiting for a worker, so nobody would ever look. The exception keeps travelling so the
+    worker's log shows it too.
+    """
+    store = UnloadableRuns(LookupError("agent not found: 0192f0c0"))
+    executor = RunExecutor(store=store, bus=RecordingBus(), runtime=FakeAgentRuntime([]))
+
+    with pytest.raises(LookupError):
+        await executor.execute("run-1")
+
+    assert store.status is RunStatus.FAILED
+    assert store.error is not None
+    assert "agent not found" in store.error
+
+
+async def test_paused_agent_is_refused_after_the_run_is_claimed() -> None:
+    """Claimed first, then refused — not the other way round.
+
+    The refusal is a write, and a write to a run this delivery does not own can land on a
+    run another delivery already finished: an agent paused between the two would replace a
+    completed run's answer with ``agent_paused``. Claiming first makes every write below
+    the claim one this delivery is entitled to make. The cost is that a refused run passes
+    through ``running`` on its way to ``failed``, which is what actually happened to it.
+    """
     store, bus = make_pair(make_agent(status="paused"))
     executor = RunExecutor(store=store, bus=bus, runtime=FakeAgentRuntime(sample_events()))
 
     await executor.execute("run-1")
 
-    assert store.marked_running is False
+    assert store.claimed is True
     assert store.status is RunStatus.FAILED
     assert store.error == "agent_paused"
     assert store.steps == []
@@ -225,7 +312,8 @@ async def test_agent_in_a_status_that_is_not_active_is_refused_too() -> None:
 
     await executor.execute("run-1")
 
-    assert store.marked_running is False
+    assert store.status is RunStatus.FAILED
+    assert store.error == "agent_paused"
     assert store.steps == []
 
 

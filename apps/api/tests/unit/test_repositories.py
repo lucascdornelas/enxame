@@ -23,7 +23,13 @@ from typing import Any
 from sqlalchemy.dialects import postgresql
 
 from enxame.db.models import AgentRow, ToolRow
-from enxame.db.repositories import _agent_tool_links, _step_insert, _to_agent, _to_tool
+from enxame.db.repositories import (
+    _agent_tool_links,
+    _claim_update,
+    _step_insert,
+    _to_agent,
+    _to_tool,
+)
 from enxame.domain.events import AgentEvent, StepType
 from enxame.domain.models import ToolKind
 
@@ -225,6 +231,43 @@ def test_step_insert_carries_the_event() -> None:
     assert compiled.params["type"] == "tool_call"
     assert compiled.params["payload"] == {"tool_name": "get_order"}
     assert compiled.params["duration_ms"] == 42
+
+
+def compiled_claim_update(run_id: uuid.UUID) -> Any:
+    return _claim_update(run_id).compile(dialect=postgresql.dialect())
+
+
+def test_claim_only_matches_a_run_that_is_still_pending() -> None:
+    """The predicate is the guard, and dropping it is the whole defect it prevents.
+
+    Without ``status = 'pending'`` in the WHERE clause the statement starts any run it is
+    pointed at, including one already halfway through — which is what a redelivered Celery
+    task is: a second worker that would append a second history to the same run and pay
+    the provider for it twice. Asserted on the compiled SQL because there is no Postgres
+    here; that exactly one of two concurrent claims wins is the database's guarantee, and
+    it is asserted against a real one in the integration suite the compose file brings.
+    """
+    compiled = compiled_claim_update(uuid.uuid4())
+
+    where = str(compiled).lower().split("where", 1)[1]
+    assert "runs.status" in where
+    assert "pending" in compiled.params.values()
+
+
+def test_claim_starts_the_run_in_the_same_statement_that_guards_it() -> None:
+    """One statement, not a select followed by an update: two can both pass a select."""
+    compiled = compiled_claim_update(uuid.uuid4())
+    sql = str(compiled).lower()
+
+    assert sql.startswith("update runs set")
+    assert compiled.params["status"] == "running"
+    assert compiled.params["started_at"].tzinfo is not None
+
+
+def test_claim_is_scoped_to_one_run() -> None:
+    run_id = uuid.uuid4()
+
+    assert run_id in compiled_claim_update(run_id).params.values()
 
 
 def test_step_insert_records_the_step_type_as_plain_text() -> None:

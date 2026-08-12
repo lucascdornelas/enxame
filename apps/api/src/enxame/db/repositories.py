@@ -18,7 +18,7 @@ import uuid
 from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import Insert, ScalarSelect, func, insert, select
+from sqlalchemy import Insert, ScalarSelect, Update, func, insert, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from enxame.db.models import AgentRow, AgentToolRow, RunRow, RunStepRow, ToolRow
@@ -185,6 +185,32 @@ def _step_insert(run_id: uuid.UUID, event: AgentEvent) -> Insert:
     )
 
 
+def _claim_update(run_id: uuid.UUID) -> Update:
+    """The statement that starts a run — conditional, because it is also the guard.
+
+    A worker does not merely record that a run began; it establishes that *this* delivery
+    of the run is the one executing it. Celery redelivers: ``task_acks_late`` means a task
+    whose worker was killed comes back, and a broker is entitled to deliver a message twice
+    on its own. Two workers that both read ``pending`` and then both write ``running`` each
+    drive the agent against the provider and each append a full history to the same run —
+    paid for twice, and unreadable afterwards.
+
+    ``WHERE status = 'pending'`` folded into the UPDATE is what a read-then-write cannot
+    offer: the row is locked by the update itself, so of two concurrent statements exactly
+    one reports a row affected, and the loser learns it lost from the row count rather than
+    from a ``SELECT`` whose answer stopped being true the moment it was read.
+
+    What it does not solve: a run left ``running`` by a worker that died is refused by every
+    later delivery, because it is no longer pending. Recovering those is a sweep over stale
+    rows, which Phase 1 does not have — see ``services.db_run_store``.
+    """
+    return (
+        update(RunRow)
+        .where(RunRow.id == run_id, RunRow.status == "pending")
+        .values(status="running", started_at=datetime.now(UTC))
+    )
+
+
 class RunRepository:
     def __init__(self, session: AsyncSession) -> None:
         self._session = session
@@ -207,10 +233,14 @@ class RunRepository:
         result = await self._session.execute(stmt)
         return list(result.scalars())
 
-    async def mark_running(self, run: RunRow) -> None:
-        run.status = "running"
-        run.started_at = datetime.now(UTC)
-        await self._session.flush()
+    async def claim(self, run_id: uuid.UUID) -> bool:
+        """Take ownership of a pending run, reporting whether this caller got it.
+
+        ``False`` is not an error and writes nothing: the run is already running, already
+        finished, or gone. The caller's only correct response is to stop.
+        """
+        result = await self._session.execute(_claim_update(run_id))
+        return result.rowcount == 1
 
     async def finish(
         self, run: RunRow, status: str, output: str | None = None, error: str | None = None

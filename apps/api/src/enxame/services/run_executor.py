@@ -13,12 +13,18 @@ under repeated cancellation, because the terminal write is an ``await`` like any
 a second cancellation can land on it before it completes. Recovering those runs is a sweep
 over stale rows, which Phase 1 does not have. What this module promises is narrower and
 true: no failure it observed leaves a run running.
+
+The second guarantee is that a run executes once. Delivery is not exactly-once — a task
+whose worker was killed is redelivered, and a broker may deliver a message twice by itself
+— and a run executed twice appends a second history to the first and pays the provider
+again for it. ``claim`` is the whole of the defence: it is a transition, not a status
+update, and everything after it in ``execute`` runs on the strength of having won it.
 """
 
 from __future__ import annotations
 
 import asyncio
-from typing import Protocol
+from typing import Protocol, runtime_checkable
 
 import structlog
 
@@ -30,13 +36,28 @@ from enxame.graph.builder import IterationLimitExceeded
 logger = structlog.get_logger(__name__)
 
 
+@runtime_checkable
 class RunStore(Protocol):
     """Everything a run needs written down, named where it is used rather than in
     ``domain.protocols``: this is the executor's port, and the SQLAlchemy implementation
-    satisfies it structurally without importing it."""
+    satisfies it structurally without importing it.
+
+    ``runtime_checkable``, like every protocol in ``domain.protocols``, and for the same
+    reason: nothing imports this class, so structural drift between it and the store the
+    worker actually runs is invisible until a run fails in production. The only thing that
+    can notice is a test that asks.
+    """
 
     async def load(self, run_id: str) -> tuple[Agent, str]: ...
-    async def mark_running(self, run_id: str) -> None: ...
+
+    async def claim(self, run_id: str) -> bool:
+        """Move a pending run to ``running``, reporting whether this caller won it.
+
+        ``False`` means another delivery of the same run got there first, or the run is
+        already finished. It is an ordinary outcome, not a failure.
+        """
+        ...
+
     async def add_step(self, run_id: str, event: AgentEvent) -> None: ...
     async def accumulate_usage(self, run_id: str, event: AgentEvent) -> None: ...
     async def finish(
@@ -63,7 +84,27 @@ class RunExecutor:
         self._runtime = runtime
 
     async def execute(self, run_id: str) -> None:
-        agent, user_input = await self._store.load(run_id)
+        try:
+            agent, user_input = await self._store.load(run_id)
+        except Exception as exc:
+            # Recorded and re-raised. Loading is the one thing that happens before the run
+            # is this executor's, so a run whose agent row is gone would otherwise sit in
+            # ``pending`` with nothing left that will ever terminate it — invisible, since
+            # ``pending`` is what a run that is merely queued looks like. Re-raised because
+            # the caller is a Celery task and a run that could not be loaded is a failure
+            # worth seeing in the worker's log as well as in the row.
+            logger.exception("run.load_failed", run_id=run_id)
+            await self._store.finish(run_id, RunStatus.FAILED, error=_describe(exc))
+            raise
+
+        # Claimed before the agent's status is looked at, not after. The refusal below is a
+        # write like any other, and a second delivery arriving at a run that has already
+        # finished would overwrite its recorded answer with ``agent_paused`` — the agent
+        # having been paused in the meantime is exactly when that happens. Past this line
+        # the run belongs to this delivery, and every write that follows is entitled.
+        if not await self._store.claim(run_id):
+            logger.warning("run.not_claimed", run_id=run_id, agent_id=agent.id)
+            return
 
         # ``!= "active"`` rather than ``== "paused"``. The two agree while the literal has
         # exactly those two members, but this is a refusal gate: read as an equality, the
@@ -73,8 +114,6 @@ class RunExecutor:
         if agent.status != "active":
             await self._store.finish(run_id, RunStatus.FAILED, error="agent_paused")
             return
-
-        await self._store.mark_running(run_id)
 
         # Failure is the default, and success is written only by the path that reached the
         # end of the stream. The other way round — starting at ``succeeded`` — every
