@@ -4645,6 +4645,23 @@ git commit -m "feat: scaffold do frontend e cliente de API"
 
 ## Task 22: Frontend — telas de ferramenta e agente
 
+> **Defeitos encontrados antes de implementar** (achados durante a Task 21):
+>
+> 1. **O proxy BFF não pode reler `process.env.API_URL`.** Três cópias da mesma string de
+>    fallback foi parte do problema original. Importar `serverApiBase` de `@/lib/api`, que
+>    já resolve o base absoluto e **levanta** se for chamado no browser.
+> 2. **Componentes de cliente chamam `api.*` ou `fetch("/api/...")`, nunca URL absoluta.**
+>    O base é escolhido por chamada: `/api` no browser (mesma origem, via proxy),
+>    `${API_URL}/api/v1` no servidor.
+> 3. **Toda string de interface nos rascunhos está em português.** O CLAUDE.md manda
+>    inglês em tudo que um leitor futuro encontra dentro de um arquivo de código, e isso
+>    inclui o que o operador lê na tela.
+> 4. **A página de agente usa `listAgents().find(...)`** existindo `GET /agents/{id}`. O
+>    `api.getAgent(id)` foi acrescentado na Task 21.
+> 5. **Nada liga a home a `/tools` ou `/agents`.** O template do `create-next-app` continua
+>    sendo a página inicial até a Task 24 se ninguém mexer. Alguma navegação precisa
+>    aparecer aqui.
+
 **Arquivos:**
 - Criar: `apps/web/src/app/tools/page.tsx`
 - Criar: `apps/web/src/app/tools/tool-form.tsx`
@@ -4941,6 +4958,30 @@ git commit -m "feat: telas de ferramenta e agente"
 ---
 
 ## Task 23: Frontend — detalhe do agente e timeline ao vivo
+
+> **Defeitos encontrados antes de implementar** (achados durante a Task 21; três deles
+> desfazem trabalho que o backend fez de propósito):
+>
+> 1. **A rota SSE devolve `new Response(upstream.body, {headers})` sem `status`.** Um 404
+>    da API vira 200 com stream vazio, e a timeline mostra silêncio em vez de "execução não
+>    encontrada". Repassar `status: upstream.status`.
+> 2. **A rota SSE descarta o `Last-Event-ID`.** Na reconexão o browser manda o cabeçalho
+>    para o *Next*, não para a API — então o stream retomável que a Task 19 construiu em
+>    torno do ordinal nunca retoma, e o cliente recebe o histórico inteiro de novo a cada
+>    queda. Encaminhar o cabeçalho.
+> 3. **`source.onerror = () => source.close()` mata a reconexão automática do
+>    `EventSource`.** Qualquer erro transitório encerra a timeline de vez, o que agrava o
+>    item 2 em vez de contorná-lo.
+> 4. **`listRuns()` sem `agentId` não trunca a história de um agente — ela some.** O cap de
+>    50 do `GET /runs` é global, então filtrar no cliente (`(await api.listRuns()).filter`)
+>    mostra **zero** execuções assim que existirem 50 mais recentes de outros agentes. O
+>    filtro é `agent_id`, no servidor.
+> 5. **Usar `serverApiBase()` na rota de stream** (`app/api/stream/[runId]/route.ts`, que
+>    vence o `[...proxy]` por especificidade) e `isRunFinished()` em vez de lista de status
+>    escrita à mão.
+> 6. **`CORS_ORIGINS` só passa a importar se o `EventSource` apontar direto para :8000.**
+>    Pelo proxy, o browser não faz requisição cross-origin nenhuma — Next→API é
+>    servidor-a-servidor, sem `Origin` e sem preflight.
 
 **Arquivos:**
 - Criar: `apps/web/src/app/agents/[id]/page.tsx`
