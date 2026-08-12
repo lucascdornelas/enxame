@@ -3218,6 +3218,32 @@ git commit -m "feat: barramento de eventos de execução em Redis"
 
 ## Task 16: Celery e a task de execução
 
+> **Defeitos encontrados antes de implementar** (achados durante as Tasks 13 e 14; o
+> rascunho abaixo ainda os contém):
+>
+> 1. **`DbRunStore.finish` falha exatamente no caminho pelo qual existe.** Ela escreve
+>    pela mesma `AsyncSession` em que a execução acabou de estourar. Depois de um erro de
+>    banco o PostgreSQL aborta a transação, e a escrita do `finally` levanta
+>    `PendingRollbackError` — deixando o run em `running`, que é a violação do invariante
+>    I3 que o `finally` deveria impedir. Precisa de `await self._session.rollback()` antes
+>    de tocar na linha.
+> 2. **`mark_running`, `accumulate_usage` e `finish` desreferenciam `None`.** As três
+>    fazem `run = await self._runs.get(uuid.UUID(run_id))` e passam o resultado direto
+>    para um método anotado `run: RunRow`; `get` devolve `RunRow | None`. O `load` levanta
+>    `LookupError` limpo — as outras três levantariam `AttributeError` dentro da task.
+> 3. **O tratamento de `SoftTimeLimitExceeded` é código morto.** A exceção herda de
+>    `Exception` (MRO verificado: `SoftTimeLimitExceeded → Exception → BaseException`), e
+>    o `except Exception` do `RunExecutor` a captura primeiro. O `except` externo em
+>    `execute_run` nunca dispara: `_mark_timeout` nunca roda e o código de erro
+>    `soft_time_limit_exceeded` nunca aparece em linha nenhuma. O I3 continua intacto (o
+>    run termina `failed` com a mensagem da exceção); o que não existe é o código de erro
+>    prometido. Ou remover o handler externo, ou capturar antes do handler amplo.
+> 4. **`add_step` perdeu o `next_ordinal`** (ver correção 1 da Task 13): a assinatura é
+>    `await self._runs.add_step(rid, event)`, uma instrução só.
+> 5. **`load` levanta `LookupError` em português** e roda antes do `try`, então um run cujo
+>    agente sumiu fica em `pending` para sempre. Não viola o I3 (`pending` não é
+>    `running`), mas nada o termina. Mensagens em inglês, conforme o CLAUDE.md.
+
 **Arquivos:**
 - Criar: `apps/api/src/enxame/tasks/celery_app.py`
 - Criar: `apps/api/src/enxame/tasks/runs.py`
