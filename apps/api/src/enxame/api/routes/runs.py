@@ -19,6 +19,17 @@ or deleted row. It reaches here on ``AgentEvent.ordinal`` and leaves as the fram
 browser's ``EventSource`` sends the last one back as ``Last-Event-ID``, and this route
 starts from there rather than replaying a history the client already has.
 
+*What the client is owed is completeness, not order.* ``RunExecutor._publish`` swallows a
+failed publish on purpose — a Redis hiccup must not fail a run whose work is already
+durable — so the bus can skip an ordinal and go on delivering the ones after it. This
+stream therefore keeps ``sent_through`` as a mark that everything up to it has been sent,
+not as the highest number it has seen: a live event past the mark is delivered at once, but
+only a contiguous one moves the mark, so the read on the way out starts at the hole and
+fills it. The guarantee that survives is precise and worth stating as it is — *a client that
+saw ``done`` was sent every stored step at least once* — and it costs the two things a
+client must therefore be built for: a step may arrive twice, and steps may arrive out of
+order. The ordinal answers both, which is why every step frame carries one.
+
 *An event is not the only way a run ends.* The executor publishes what the runtime emitted
 and then writes the terminal state through the store, with no frame of its own. A stream
 whose terminal check runs only after an event therefore hangs for ever on a run that
@@ -203,6 +214,9 @@ async def run_event_stream(
     is the part with the behaviour: the ordering, the deduplication and the exit are all
     here, and a test drives this directly with a bus and readers that are doubles.
     """
+    # Everything at or below this has been sent — not the highest ordinal seen. The two
+    # part company the moment the bus skips one, and the whole of the flush below depends
+    # on this reading of it.
     sent_through = after
     # Entered before the first read, and the ``async with`` is the whole point — see the
     # module docstring. What it does *not* buy is a clean unwind on a client disconnect:
@@ -214,6 +228,9 @@ async def run_event_stream(
     async with bus.subscription(str(run_id)) as stream:
         for step in await read_steps_after(run_id, sent_through):
             yield _step_frame(step)
+            # Safe as the highest ordinal read, unlike the live branch below: this answer
+            # came from the record and covers the whole range past the mark, so there is
+            # nothing behind the last row it returned that it could have skipped.
             sent_through = step.ordinal
 
         state = await read_state(run_id)
@@ -237,8 +254,20 @@ async def run_event_stream(
                 # flush below hands it over at the end with the ordinal it was stored at.
                 logger.warning("run.event_without_ordinal", run_id=str(run_id))
                 continue
-            if event.ordinal > sent_through:
-                yield _step_frame(_live_step(event))
+            if event.ordinal <= sent_through:
+                # Already sent: the duplicate the subscribe-first ordering buys, or a step
+                # this client resumed past.
+                continue
+            yield _step_frame(_live_step(event))
+            if event.ordinal == sent_through + 1:
+                # The mark moves only across a contiguous ordinal. A failed publish the
+                # executor swallowed leaves a gap, and moving the mark to the far side of
+                # it would tell the flush below that the missing steps had been sent — so
+                # they would never be, and that client's timeline would keep the hole for
+                # as long as the page stayed open. Standing still instead re-reads a few
+                # steps the client already has, and it drops them on the ordinal. The
+                # events past the gap still go out immediately: withholding them until the
+                # flush would stall a live view on a step that is never coming.
                 sent_through = event.ordinal
 
         if state is None:
@@ -248,11 +277,13 @@ async def run_event_stream(
             logger.warning("run.stream_lost_its_run", run_id=str(run_id))
             return
 
-        # Everything the live stream did not deliver, from the record that does not drop
-        # frames: a step written between the history read and the status read, one
-        # published while the bus was down, one whose ordinal never arrived. This is what
-        # makes the guarantee "a client that saw ``done`` saw every step" independent of
-        # Redis having worked at all.
+        # Everything past the mark, from the record that does not drop frames: a step
+        # written between the history read and the status read, one published while the bus
+        # was down, one whose ordinal never arrived, one the bus skipped in the middle. It
+        # is the mark being contiguous rather than highest-seen that makes this cover a gap
+        # instead of only a truncation, and the two together are what make "a client that
+        # saw ``done`` was sent every stored step" hold whatever Redis did. What it does not
+        # promise is once, or in order — see the module docstring.
         for step in await read_steps_after(run_id, sent_through):
             yield _step_frame(step)
         yield _state_frame("done", state)

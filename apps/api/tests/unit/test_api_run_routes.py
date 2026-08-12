@@ -359,6 +359,80 @@ async def test_the_done_frame_reports_the_terminal_state_as_json_the_library_wro
     assert json.loads(frames[-1]["data"]) == {"status": "failed", "iterations": 4}
 
 
+async def test_a_step_the_bus_skipped_still_reaches_the_client(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The hole in the middle, and why the mark is contiguous rather than highest-seen.
+
+    ``RunExecutor._publish`` swallows a failed publish by decision — a Redis hiccup must
+    not fail a run whose work is durable — so one failed publish followed by successful
+    ones is exactly this: 3 never arrives, 4 does. A mark that took the highest ordinal
+    seen would stand at 4 and the flush would ask for what came after 4, so this client's
+    timeline would keep a two-step hole for as long as the page stayed open. Nothing about
+    the tail catches it: 4 is delivered, ``done`` is delivered, and only 3 is missing.
+    """
+    bus, _ = wire(
+        monkeypatch,
+        states=[state("running"), state("succeeded")],
+        arriving=[make_step(1), make_step(2), make_step(3), make_step(4)],
+        script=[make_event(1), make_event(2), make_event(4)],
+    )
+
+    frames = await collect(routes.run_event_stream(RUN_ID, bus))
+
+    # 3 arrives late and 4 arrives twice, which is the price: the client deduplicates on
+    # the ordinal and orders by it. What it must not be is absent.
+    assert ordinals_of(frames) == [1, 2, 4, 3, 4]
+    assert events_of(frames)[-1] == "done"
+
+
+async def test_a_step_published_past_a_gap_is_not_held_back(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The other reading of the fix, and the wrong one.
+
+    Refusing to yield anything that is not the next ordinal would also keep the mark
+    honest, and it would stall the live view on a step that is never coming: a run
+    publishing 4 through 40 after one lost frame would show nothing further until it
+    ended. The step goes out at once and the mark stays where it is — those are separate
+    decisions, and this test is the second one.
+    """
+    bus, _ = wire(
+        monkeypatch,
+        states=[state("running"), state("succeeded")],
+        arriving=[make_step(1), make_step(2)],
+        script=[make_event(2)],
+    )
+
+    frames = await collect(routes.run_event_stream(RUN_ID, bus))
+
+    # 2 before 1: the live event overtook the step the bus dropped, and the flush brought
+    # 1 along afterwards rather than the live view waiting for it.
+    assert ordinals_of(frames) == [2, 1, 2]
+
+
+async def test_the_flush_after_a_gap_asks_only_from_the_hole(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Standing still is not the same as starting over.
+
+    A mark that fell back to the resumption point, or that was never moved by a live event
+    at all, would also close the hole — by re-sending the whole run to every client at the
+    end of it. The mark advances through the contiguous events and stops at the gap, so
+    what is re-read is the tail past the gap and nothing before it.
+    """
+    bus, _ = wire(
+        monkeypatch,
+        states=[state("running"), state("succeeded")],
+        arriving=[make_step(n) for n in range(1, 6)],
+        script=[make_event(1), make_event(2), make_event(3), make_event(5)],
+    )
+
+    await collect(routes.run_event_stream(RUN_ID, bus))
+
+    assert [look for look in bus.journal if look.startswith("steps>")] == ["steps>0", "steps>3"]
+
+
 async def test_a_step_the_live_stream_never_delivered_arrives_before_done(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
