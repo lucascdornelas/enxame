@@ -3816,6 +3816,28 @@ git commit -m "feat: aplicação FastAPI e rotas de ferramenta"
 
 ## Task 18: API — rotas de agente
 
+> **Defeitos e mudanças mecânicas** (achados durante a Task 17):
+>
+> 1. **Ligar o router no `main.py`:** acrescentar `agents` ao `from enxame.api.routes
+>    import ...` e uma linha `app.include_router(agents.router, prefix=API_PREFIX)` — há um
+>    comentário marcando o lugar. O `main.py` da Task 17 só monta os routers que existiam
+>    naquele momento, justamente para a aplicação ser importável e testável desde já.
+> 2. **Não escrever `session: AsyncSession = Depends(get_session)`.** O `B008` do ruff está
+>    ligado neste repo e rejeita chamada de função em argumento default. Usar `SessionDep`,
+>    exportado por `enxame.api.deps`.
+> 3. **`_to_agent` agora é `to_agent`** (público): era um nome privado importado de dois
+>    outros pacotes.
+> 4. **Um `tool_id` malformado vira 500.** `tool_ids=[uuid.UUID(tid) for tid in
+>    payload.tool_ids]` está *dentro* do `try` que só captura `IntegrityError`; um UUID
+>    inválido levanta `ValueError`. Corrigir no modelo — `tool_ids: list[uuid.UUID]` — para
+>    virar 422 nomeando o campo.
+> 5. **Um `tool_id` inexistente é reportado como colisão de nome.** `agent_tools.tool_id` é
+>    FK para `tools.id`; um corpo citando ferramenta que não existe levanta `IntegrityError`
+>    no flush, e o handler responde "já existe agente com esse nome" — afirmação falsa e
+>    status errado. Caso diferente do id repetido, que o `_agent_tool_links` já trata. Ou
+>    conferir os ids antes de inserir, ou distinguir a constraint.
+> 6. Todas as mensagens `detail=` em inglês.
+
 > **Notas da Task 16:**
 >
 > 1. **`RunRepository.mark_running` não existe mais.** Virou `claim(run_id) -> bool`, um
@@ -3988,6 +4010,15 @@ git commit -m "feat: rotas de agente com disparo manual de execução"
 >    curta por checagem, não a da requisição.
 > 7. **`detail="execução não encontrada"` está em português**, em `get_run` e em
 >    `stream_run`. Mensagens de erro em inglês, conforme o CLAUDE.md.
+>
+> **Acrescentado durante a Task 17:**
+>
+> 8. **Ligar o router no `main.py`** (`runs` no import + um `include_router`), e usar
+>    `SessionDep` e `BusDep` de `enxame.api.deps` em vez de `Depends(...)` em argumento
+>    default — o `B008` do ruff rejeita a segunda forma.
+> 9. **O cap de 50 do `RunRepository.list` não tem cursor.** Sem token `next` e sem total,
+>    a partir da 51ª execução a interface nunca alcança as mais antigas e não dá sinal de
+>    que existem. O problema é a paginação ausente, não o cap.
 
 **Arquivos:**
 - Criar: `apps/api/src/enxame/api/routes/runs.py`
@@ -4157,12 +4188,27 @@ git commit -m "feat: rotas de execução com stream SSE e histórico antes do fl
 >    em `running` e recusa; e o registro do worker de ponta a ponta — `celery -A
 >    enxame.tasks.celery_app worker` subindo com `enxame.execute_run` no registro e
 >    executando um run enfileirado pela rota.
-> 2. **O `/health` mexe em atributo privado e falha antes de poder reportar.** Ele chama
->    `bus._client.ping()` e constrói o `RedisEventBus()` **fora** do `try`, então um
->    `REDIS_URL` ausente faz o endpoint levantar em vez de responder `redis: false`. Expor
->    um `ping()` no barramento resolve os dois.
+> 2. ~~O `/health` mexe em atributo privado e falha antes de poder reportar.~~
+>    **Corrigido na Task 17**, onde o arquivo é escrito: o barramento ganhou `ping()` e as
+>    duas sondas são construídas dentro da região protegida. Vale o mesmo para o
+>    `create_async_engine`, que levanta `ArgumentError` num `DATABASE_URL` malformado.
 > 3. **`get_bus()` constrói um `RedisEventBus` — e um pool de conexões — por requisição**,
 >    inclusive nas rotas que não fazem streaming. Cabe um singleton de módulo.
+> 4. **Não existe `app` de módulo em `enxame.api.main`** — construí-lo no import quebrava a
+>    coleta do pytest (que importa o arquivo de integração antes de desselecioná-lo) numa
+>    máquina sem `ANTHROPIC_API_KEY`. O Dockerfile precisa de
+>    `uvicorn --factory enxame.api.main:create_app`.
+> 5. **O compose precisa passar `CORS_ORIGINS`** com a origem de onde o serviço `web` é
+>    realmente servido, senão o frontend não consegue chamar a API. A Task 17 restringiu a
+>    lista de origens; o curinga `*` numa API sem autenticação deixava qualquer página
+>    visitada pelo operador dirigir a instância.
+> 6. **Mais cobertura adiada, da Task 17:** o ramo verdadeiro das duas sondas do `/health`;
+>    a constraint de nome único realmente produzindo `IntegrityError` (a suíte unitária só
+>    prova a *reação* do handler a um); o `ON DELETE RESTRICT` do `agent_tools` idem; o
+>    CORS como um navegador de verdade o aplica; e que `created_at` volta preenchido no 201
+>    de criação — a análise offline diz que sim (o mapper prefere `eager_defaults` e o
+>    asyncpg suporta RETURNING, então não há refresh preguiçoso nem `MissingGreenlet`), mas
+>    é predição estática contra API privada, não ida e volta observada.
 > 4. **Runs presos em `running` não têm varredura.** Um worker morto (limite rígido de
 >    tempo, `revoke`, SIGKILL) deixa o run em `running`, e como `claim` só aceita
 >    `pending`, toda reentrega recusa — de propósito, porque aceitar é reexecutar. Nada
