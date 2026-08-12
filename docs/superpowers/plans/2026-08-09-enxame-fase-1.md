@@ -4235,6 +4235,37 @@ git commit -m "feat: rotas de execução com stream SSE e histórico antes do fl
 >    escreve `RunStatus.CANCELLED`. A varredura de linhas velhas continua fora da Fase 1;
 >    o que existe hoje é o log `run.not_claimed`.
 
+> **Correções feitas nos rascunhos abaixo** (os arquivos no repositório são a versão
+> correta):
+>
+> 1. **`ports: ["5432:5432"]` e `["6379:6379"]` publicavam em toda interface do host.**
+>    Num laptop que um dia entre em rede não confiável, isso é um Postgres sem autenticação
+>    e, abaixo dele, um Redis sem senha nenhuma, alcançáveis dessa rede. Agora
+>    `127.0.0.1:5432:5432`; a porta existe só para a suíte de integração alcançar do host.
+> 2. **O `CMD` do Dockerfile apontava para `enxame.api.main:app`, que não existe.** É
+>    `uvicorn --factory enxame.api.main:create_app`.
+> 3. **`COPY --from=ghcr.io/astral-sh/uv:latest` não é reprodutível.** Fixado em `0.12.3`.
+> 4. **O container rodava como root.** Um executor de ferramenta que busca URLs arbitrárias
+>    é o produto inteiro aqui; o processo que faz isso não deveria ser root. Usuário
+>    `enxame` sem privilégio, criado depois dos installs.
+> 5. **`make test-all` rodava exatamente o que `make test` roda.** O `addopts` do
+>    `pyproject.toml` já desseleciona `integration`, então `pytest -q` sem `-m` nunca
+>    tocava um teste de integração — e o alvo se anunciava como a suíte completa. Agora
+>    `test-all: test test-integration`, e o `test-integration` soletra `-m integration`.
+> 6. **O serviço `web` saiu do compose desta task.** `build: ./apps/web` num diretório que
+>    só existe na Task 21 faz o `docker compose up` falhar — justamente a verificação que
+>    esta task existe para rodar. A Task 21 acrescenta o serviço junto com o diretório.
+> 7. **Acrescentados:** healthcheck no `api` (sem ele, o `depends_on` do `web` só espera o
+>    container subir, não responder), `restart: unless-stopped`, e um `.dockerignore` — o
+>    contexto de build ia inteiro para o daemon, `.venv` incluso, com binários da
+>    plataforma errada que o `uv sync` vai reconstruir de qualquer forma.
+>
+> **O que continua sem verificação:** os passos 4 a 6. Docker não estava disponível na
+> máquina onde isto foi escrito. Verificado offline: o YAML parseia com os cinco serviços e
+> os dois volumes, o Makefile tem tabulação real em todas as sete receitas, e
+> `find_app("enxame.tasks.celery_app")` resolve a app e registra `enxame.execute_run` — ou
+> seja, o comando do worker está certo. **Os 26 testes de integração nunca rodaram.**
+
 **Arquivos:**
 - Criar: `apps/api/Dockerfile`
 - Criar: `docker-compose.yml`
