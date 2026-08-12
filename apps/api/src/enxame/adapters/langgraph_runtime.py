@@ -77,8 +77,13 @@ class LangGraphRuntime:
     async def cancel(self) -> None:
         """Phase 1 does not interrupt a graph in flight; Celery revokes the task.
 
-        Present because the run executor calls it on every runtime it drives, and a
-        runtime that cannot be asked to stop is a runtime it would have to special-case.
+        Nothing calls this yet — not the run executor, not the routes — and
+        ``domain.protocols.AgentRuntime`` deliberately does not require it. Kept rather
+        than deleted because ``RunStatus.CANCELLED`` is already in the domain and the
+        executor already records it when a cancellation reaches it from outside; what is
+        missing is the path that asks a running graph to stop, which is Phase 2's. An
+        earlier draft of this docstring claimed the executor called it on every runtime,
+        which was never true.
         """
 
     async def stream(self, agent: Agent, user_input: str) -> AsyncIterator[AgentEvent]:
