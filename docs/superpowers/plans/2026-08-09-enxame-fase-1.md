@@ -5234,6 +5234,42 @@ git commit -m "feat: detalhe do agente e timeline de execução em tempo real"
 
 ## Task 24: Verificação final da fase
 
+> **Inventário do que nunca foi executado** (fechado ao fim da Task 23). Docker não estava
+> disponível em nenhuma das tasks 20–23, então tudo abaixo está escrito, tipado e
+> compilado — e nunca rodou. Esta task existe para confrontar exatamente esta lista.
+>
+> 1. **`make up` nunca rodou.** Nenhuma imagem foi construída: nem a da API, nem a do
+>    `web`. O Dockerfile do frontend, o usuário não-root, o `.next/standalone`, o binding
+>    de `HOSTNAME`/`PORT` e o `depends_on: service_healthy` são todos não verificados.
+> 2. **Os 26 testes de integração continuam desselecionados.** Isso inclui o
+>    `test_api_runs.py`, único lugar onde um `RedisEventBus` real e ordinais atribuídos por
+>    INSERT real encontram o stream SSE. A correção da marca d'água contígua está provada
+>    só contra duplos; que um barramento real *consiga* produzir buraco no meio do stream é
+>    inferido do `_publish` engolir falhas, não observado.
+> 3. **Nenhuma página jamais renderizou contra uma API viva.** Não existe harness de
+>    componente (sem jsdom, sem RTL): `timeline.tsx`, `run-trigger.tsx` e as páginas não
+>    são cobertas por `npm run test`. O que se sabe delas veio de um `next start` contra
+>    uma **API stub**, dirigido por Playwright — não commitado, não roda em CI.
+> 4. **Nunca exercitado nem contra o stub:** o ramo de reconexão após queda; o browser de
+>    verdade reenviando `Last-Event-ID` (provou-se que a rota *encaminha* o cabeçalho, com
+>    curl, não que o browser o mande); o `router.refresh()` no `done` preenchendo
+>    `output`/`error`; o caminho 503 do disparo; `API_URL=http://api:8000` na rede do
+>    compose; execução com payload grande ou muitos passos.
+> 5. **Nenhuma chamada real a provedor jamais aconteceu.** O passo 6 da Task 20 — criar
+>    ferramenta, agente, disparar e ver `succeeded` com `tool_call` e `tool_result` — é o
+>    primeiro momento em que o produto inteiro é exercido, e nunca ocorreu.
+> 6. **Quatro dos oito `StepType` são inalcançáveis hoje** — só `text`, `tool_call` e
+>    `tool_result` são emitidos em algum lugar de `src/enxame`. Não é defeito; é fato a
+>    saber antes de tratar o mapa de rótulos da timeline como coberto por observação.
+> 7. **Limite conhecido, não corrigido:** se o `parseStep` descartar um frame malformado,
+>    aquele passo fica ausente da página até um reload — o estado do cliente nunca é
+>    ressemeado a partir do servidor, nem pelo `router.refresh()` do `done`.
+> 8. **O portão de agente pausado é inalcançável pela API** (Task 18): nenhuma rota escreve
+>    `agent.status` nem `paused_reason`. E **nenhuma rota altera `enabled` de ferramenta**
+>    (Task 22): não há PATCH nem PUT em lugar nenhum da API.
+> 9. **Runs presos em `running` não têm varredura** (Task 16), e nada escreve
+>    `RunStatus.CANCELLED`.
+
 - [ ] **Passo 1: Rodar a suíte completa sem tocar em provedor**
 
 Executar: `cd apps/api && uv run pytest -m "not integration" -q`
