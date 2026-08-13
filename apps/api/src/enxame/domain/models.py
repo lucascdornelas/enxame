@@ -131,8 +131,15 @@ class Agent(BaseModel):
     name: str
     objective: str
     guidance: str | None = None
-    provider: str = "anthropic"
-    model: str = "claude-opus-5"
+    # Literals, and not ``get_settings().default_provider``. The domain layer describes what
+    # an agent *is*; reading the deployment's configuration here would make constructing one
+    # depend on ``DATABASE_URL`` and ``REDIS_URL`` being set, which is how a pure model
+    # becomes untestable without an environment — and it would import ``config``, the one
+    # direction this package does not take. These are the fallback for an ``Agent`` built
+    # without them, and ``tests/unit/test_domain_models.py`` pins them to the shipped
+    # ``Settings`` defaults so the two cannot drift apart in silence.
+    provider: str = "google"
+    model: str = "gemini-2.5-pro"
     provider_params: dict[str, Any] = Field(default_factory=dict)
     max_iterations: int = 15
     status: Literal["active", "paused"] = "active"

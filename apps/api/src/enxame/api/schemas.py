@@ -20,7 +20,12 @@ from typing import Any
 
 from pydantic import BaseModel, Field, ValidationError, ValidationInfo, field_validator
 
-from enxame.adapters.chat_models import ALLOWED_PROVIDER_PARAMS, SUPPORTED_PROVIDERS
+from enxame.adapters.chat_models import (
+    PROVIDERS,
+    SUPPORTED_PROVIDERS,
+    allowed_params_for,
+    configured_providers,
+)
 from enxame.domain.models import CONFIG_BY_KIND, ToolKind, validate_input_schema
 
 
@@ -109,8 +114,14 @@ class AgentCreate(BaseModel):
     name: str = Field(min_length=1)
     objective: str = Field(min_length=1)
     guidance: str | None = None
-    provider: str = "anthropic"
-    model: str = "claude-opus-5"
+    # The same two literals as ``domain.models.Agent`` and as the shipped ``Settings``
+    # defaults, pinned together by a test. Not read from ``Settings`` here because a request
+    # model's schema is built once at import and published in the OpenAPI document, so a
+    # default resolved from the environment would freeze whichever value the *first*
+    # process to import this module happened to see. ``GET /providers`` is where a client
+    # learns the deployment's actual choice.
+    provider: str = "google"
+    model: str = "gemini-2.5-pro"
     provider_params: dict[str, Any] = Field(default_factory=dict)
     max_iterations: int = Field(default=15, ge=1, le=50)
     # ``uuid.UUID`` rather than ``str``: the handler has to hand the repository real UUIDs
@@ -121,22 +132,37 @@ class AgentCreate(BaseModel):
 
     @field_validator("provider")
     @classmethod
-    def provider_must_be_one_this_version_can_build(cls, value: str) -> str:
-        """Refuse a provider at the form rather than at the run.
+    def provider_must_be_one_this_deployment_can_call(cls, value: str) -> str:
+        """Refuse a provider at the form rather than at the run, for either of two reasons.
 
-        ``build_chat_model`` raises ``UnsupportedProviderError`` for anything it has no
-        branch for — but it runs in the worker, so without this the agent is saved, the
-        201 says it was accepted, and the refusal surfaces as a failed run whenever
-        somebody next triggers it.
+        ``build_chat_model`` raises ``UnsupportedProviderError`` for anything the registry
+        has no entry for and ``ProviderNotConfiguredError`` for an entry whose key this
+        deployment never set — but it runs in the worker, so without this the agent is
+        saved, the 201 says it was accepted, and the refusal surfaces as a failed run
+        whenever somebody next triggers it.
+
+        The two refusals are worded apart because the repairs are. An unsupported provider
+        is a typo in this form. An unconfigured one is a line missing from ``.env``, which
+        only whoever runs the deployment can add — so the message names the variable rather
+        than leaving them to find it, and lists what *is* usable so they can pick instead.
         """
         if value not in SUPPORTED_PROVIDERS:
             raise ValueError(f"provider not supported in this version: {value}")
+        available = configured_providers()
+        if value not in available:
+            raise ValueError(
+                f"provider not configured in this deployment: {value} "
+                f"(set {PROVIDERS[value].key_env_var}); configured: "
+                + (", ".join(sorted(available)) or "none")
+            )
         return value
 
     @field_validator("provider_params")
     @classmethod
-    def provider_params_must_be_tuning_knobs(cls, value: dict[str, Any]) -> dict[str, Any]:
-        """The adapter's allow-list, applied where the operator can still read the answer.
+    def provider_params_must_be_tuning_knobs(
+        cls, value: dict[str, Any], info: ValidationInfo
+    ) -> dict[str, Any]:
+        """The adapter's allow-list for *this* provider, where the operator can still read it.
 
         The names are imported rather than restated. A second copy would be a second thing
         to keep current, and the list is a security boundary — it is what stops
@@ -144,20 +170,27 @@ class AgentCreate(BaseModel):
         fell behind would either refuse a legitimate parameter or advertise a rejection
         the adapter no longer makes. ``api`` importing ``adapters`` is the direction the
         routes already take (``routes.tools`` builds an ``HttpToolExecutor``), and it is
-        the cheaper of the two: the alternative is lifting the list into ``domain``, where
-        nothing else needs it until the Phase 4 capability registry gives it neighbours —
-        and where a comment about ``ChatAnthropic``'s field aliases, which is what the list
-        is really about, would have no business being. It costs nothing at import: the
-        adapter keeps its own client import behind ``TYPE_CHECKING``.
+        the cheaper of the two: the alternative is lifting the registry into ``domain``,
+        where nothing else needs it — and where comments about two clients' field aliases,
+        which is what the lists are really about, would have no business being. It costs
+        nothing at import: the adapter keeps its client imports inside its builders.
 
-        Applied without regard to ``provider`` because there is exactly one provider to
-        regard. When there is a second, this reads the list for ``info.data["provider"]``
-        and ``build_chat_model`` keeps its own check either way — the executor loads
-        agents straight from the database, so this validator is never the last line.
+        Which list applies is read from ``info.data``, which carries ``provider`` because
+        field validators run in declaration order and ``provider`` is declared first. When
+        ``provider`` itself failed, it is absent from ``info.data`` and this check stands
+        aside rather than guessing a list or reporting a second, derived complaint — the
+        same shape as ``ToolCreate.config_must_match_kind``, and safe for the same reason:
+        the request is already refused, so nothing is stored either way.
+
+        ``build_chat_model`` keeps its own check regardless — the executor loads agents
+        straight from the database, so this validator is never the last line.
         """
-        rejected = sorted(set(value) - ALLOWED_PROVIDER_PARAMS)
+        provider = info.data.get("provider")
+        if provider is None:
+            return value
+        rejected = sorted(set(value) - allowed_params_for(provider))
         if rejected:
-            raise ValueError("provider_params not accepted: " + ", ".join(rejected))
+            raise ValueError(f"provider_params not accepted for {provider}: " + ", ".join(rejected))
         return value
 
 
@@ -176,6 +209,41 @@ class AgentOut(BaseModel):
 
 class AgentList(BaseModel):
     items: list[AgentOut]
+
+
+class ProviderOut(BaseModel):
+    """One provider, as a client is allowed to see it.
+
+    ``configured`` is a boolean and there is no field that could ever hold the key. That is
+    the whole discipline of this model: the interface needs to know *whether* a key is set,
+    never what it is, and a response model that names every field it publishes — the reason
+    these are not ORM rows with ``from_attributes`` — is what keeps a later refactor from
+    adding one.
+
+    ``key_env_var`` is not key material: it is a constant in this source, the same string
+    ``.env.example`` documents, and it is here so an operator reading "anthropic is not
+    available" is told what to set instead of being sent to the source to find out.
+    """
+
+    name: str
+    configured: bool
+    key_env_var: str
+    default_model: str
+
+
+class ProviderList(BaseModel):
+    """The catalogue, plus what a fresh agent form should start on.
+
+    Unconfigured providers are listed rather than filtered out, which is the one decision
+    in this shape. Filtering gives a form with a shorter select and no explanation, and the
+    question an operator actually has — "why can I not pick Anthropic?" — has no answer
+    anywhere in the interface. Listing them with ``configured: false`` lets the form show
+    the option, refuse it, and name the variable that would enable it.
+    """
+
+    default_provider: str
+    default_model: str
+    items: list[ProviderOut]
 
 
 class RunCreate(BaseModel):

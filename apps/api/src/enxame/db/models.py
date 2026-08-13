@@ -49,8 +49,12 @@ class AgentRow(Base):
     name: Mapped[str] = mapped_column(String(128), nullable=False, unique=True)
     objective: Mapped[str] = mapped_column(Text, nullable=False)
     guidance: Mapped[str | None] = mapped_column(Text)
-    provider: Mapped[str] = mapped_column(String(32), nullable=False, default="anthropic")
-    model: Mapped[str] = mapped_column(String(64), nullable=False, default="claude-opus-5")
+    # Python-side defaults, so this needs no migration and rewrites no stored row: they only
+    # apply to an INSERT that names neither column, which the API never issues. Moved with
+    # the others so a direct writer — a fixture, a script — does not silently create agents
+    # on a provider the deployment stopped defaulting to.
+    provider: Mapped[str] = mapped_column(String(32), nullable=False, default="google")
+    model: Mapped[str] = mapped_column(String(64), nullable=False, default="gemini-2.5-pro")
     provider_params: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, default=dict)
     max_iterations: Mapped[int] = mapped_column(Integer, nullable=False, default=15)
     status: Mapped[str] = mapped_column(String(16), nullable=False, default="active")

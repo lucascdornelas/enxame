@@ -141,6 +141,7 @@ def test_the_routes_are_published_under_the_versioned_prefix(api: ModuleType) ->
         "/api/v1/runs",
         "/api/v1/runs/{run_id}",
         "/api/v1/runs/{run_id}/events",
+        "/api/v1/providers",
         "/health",
     }
     assert set(paths["/api/v1/tools"]) == {"get", "post"}
@@ -151,6 +152,7 @@ def test_the_routes_are_published_under_the_versioned_prefix(api: ModuleType) ->
     assert set(paths["/api/v1/runs"]) == {"get"}
     assert set(paths["/api/v1/runs/{run_id}"]) == {"get"}
     assert set(paths["/api/v1/runs/{run_id}/events"]) == {"get"}
+    assert set(paths["/api/v1/providers"]) == {"get"}
 
 
 def test_importing_the_application_costs_neither_settings_nor_the_worker_stack() -> None:

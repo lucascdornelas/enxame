@@ -24,12 +24,15 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy import text
 
+from enxame.adapters.chat_models import PROVIDERS, configured_providers
 from enxame.adapters.redis_bus import RedisEventBus
-from enxame.api.routes import agents, runs, tools
+from enxame.api.routes import agents, providers, runs, tools
 from enxame.config import get_settings
 from enxame.db.base import get_engine
 
 API_PREFIX = "/api/v1"
+
+logger = structlog.get_logger(__name__)
 
 
 def configure_logging() -> None:
@@ -79,8 +82,33 @@ async def redis_is_reachable() -> bool:
             await bus.close()
 
 
+def warn_if_no_provider_is_configured() -> None:
+    """Say once, at startup, that no agent will be creatable — and do not refuse to boot.
+
+    Both keys became optional together, which removed the guarantee that a booting process
+    could call *something*. Restoring it as a hard failure was rejected. This process also
+    serves ``/health``, the tool registry and every read of a past run, none of which needs a
+    provider — so refusing to start turns a deployment that is merely missing a line in
+    ``.env`` into a total outage, and it takes down the one endpoint an operator would use to
+    find out why, which is the same argument ``health`` already makes about Redis.
+
+    What is left is not weaker for being three softer checks in the places the answer is
+    actually needed: this line at startup, ``GET /providers`` for the interface, and a 422
+    from ``AgentCreate`` naming the missing variable for whoever tries anyway. A warning is
+    also the only one of the three that reaches an operator who never opens the interface.
+    """
+    if configured_providers():
+        return
+    logger.warning(
+        "provider.none_configured",
+        detail="no chat provider has a key; agent creation will be refused",
+        set_one_of=sorted(spec.key_env_var for spec in PROVIDERS.values()),
+    )
+
+
 def create_app() -> FastAPI:
     configure_logging()
+    warn_if_no_provider_is_configured()
     app = FastAPI(title="enxame", version="0.1.0")
 
     app.add_middleware(
@@ -98,6 +126,7 @@ def create_app() -> FastAPI:
     app.include_router(tools.router, prefix=API_PREFIX)
     app.include_router(agents.router, prefix=API_PREFIX)
     app.include_router(runs.router, prefix=API_PREFIX)
+    app.include_router(providers.router, prefix=API_PREFIX)
 
     @app.get("/health")
     async def health() -> dict[str, bool]:

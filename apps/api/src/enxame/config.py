@@ -21,7 +21,16 @@ DEFAULT_CORS_ORIGINS = ["http://localhost:3000", "http://127.0.0.1:3000"]
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
-    anthropic_api_key: SecretStr
+    # Both optional, and neither is a mistake. A deployment that only ever calls Gemini has
+    # no Anthropic key to give, and requiring one taught operators to write
+    # ``ANTHROPIC_API_KEY=x`` — a placeholder that satisfies the setting and then fails from
+    # inside the client on the first run. What replaces the boot-time guarantee is narrower
+    # and more useful: ``adapters.chat_models`` refuses a provider whose key is absent and
+    # names the variable to set, ``AgentCreate`` applies the same rule at the form, and
+    # ``create_app`` says so once at startup when *no* provider is usable. The alternative,
+    # refusing to boot, is rejected in ``api.main``.
+    anthropic_api_key: SecretStr | None = None
+    google_api_key: SecretStr | None = None
     database_url: str
     redis_url: str
 
@@ -30,8 +39,12 @@ class Settings(BaseSettings):
     # place for plain values, so the splitting is done below instead.
     cors_origins: Annotated[list[str], NoDecode] = DEFAULT_CORS_ORIGINS
 
-    default_provider: str = "anthropic"
-    default_model: str = "claude-opus-5"
+    # What the interface offers first. Read by ``GET /providers``, which is how the agent
+    # form learns what to preselect; the same two values are repeated as literal defaults on
+    # ``AgentCreate`` and ``domain.models.Agent`` for a body that omits them, and a test
+    # pins the three together so a change here cannot leave the other two behind.
+    default_provider: str = "google"
+    default_model: str = "gemini-2.5-pro"
     max_iterations: int = 15
     run_soft_time_limit: int = 600
 

@@ -15,10 +15,35 @@ from typing import Any
 import pytest
 from pydantic import ValidationError
 
-from enxame.adapters.chat_models import ALLOWED_PROVIDER_PARAMS, SUPPORTED_PROVIDERS
+from enxame.adapters.chat_models import (
+    ANTHROPIC,
+    GOOGLE,
+    PROVIDERS,
+    SUPPORTED_PROVIDERS,
+    allowed_params_for,
+)
 from enxame.api.schemas import AgentCreate, RunCreate, ToolCreate
+from enxame.config import Settings, get_settings
 
 AGENT_BODY: dict[str, Any] = {"name": "support", "objective": "Answer questions about orders."}
+
+EVERY_PROVIDER = sorted(SUPPORTED_PROVIDERS)
+
+
+@pytest.fixture(autouse=True)
+def environment(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Every provider configured, because that is not what most of this file is about.
+
+    ``AgentCreate`` now asks the deployment whether the provider it was given has a key, so
+    validating one reads ``Settings`` — which needs the two connection strings as well. The
+    tests that are about a *missing* key take one back out.
+    """
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-test")
+    monkeypatch.setenv("GOOGLE_API_KEY", "goog-test")
+    monkeypatch.setenv("DATABASE_URL", "postgresql+asyncpg://u:p@db/enxame")
+    monkeypatch.setenv("REDIS_URL", "redis://redis:6379/0")
+    get_settings.cache_clear()
+
 
 VALID_SCHEMA: dict[str, Any] = {
     "type": "object",
@@ -248,38 +273,146 @@ def test_an_agents_tool_ids_are_parsed_as_uuids() -> None:
 
 
 @pytest.mark.parametrize(
-    "param",
-    ["api_key", "anthropic_api_key", "base_url", "model", "default_headers"],
+    ("provider", "param"),
+    [
+        pytest.param(ANTHROPIC, "api_key", id="anthropic-key-by-its-alias"),
+        pytest.param(ANTHROPIC, "anthropic_api_key", id="anthropic-key-by-its-field-name"),
+        pytest.param(ANTHROPIC, "base_url", id="anthropic-endpoint"),
+        pytest.param(ANTHROPIC, "model", id="anthropic-the-field-the-agent-already-has"),
+        pytest.param(ANTHROPIC, "default_headers", id="anthropic-headers-nobody-listed"),
+        pytest.param(GOOGLE, "api_key", id="google-key-by-its-alias"),
+        pytest.param(GOOGLE, "google_api_key", id="google-key-by-its-field-name"),
+        pytest.param(GOOGLE, "base_url", id="google-endpoint-by-its-field-name"),
+        pytest.param(GOOGLE, "client_options", id="google-endpoint-by-its-alias"),
+        pytest.param(GOOGLE, "credentials", id="google-a-second-credential-type"),
+        pytest.param(GOOGLE, "client_args", id="google-transport-arguments"),
+        pytest.param(GOOGLE, "project", id="google-whose-account-is-billed"),
+    ],
 )
-def test_a_provider_param_the_adapter_would_refuse_is_refused_at_creation(param: str) -> None:
+def test_a_provider_param_the_adapter_would_refuse_is_refused_at_creation(
+    provider: str, param: str
+) -> None:
     """Refused where the operator is standing, rather than by a run minutes later.
 
     ``build_chat_model`` has always rejected these — it is the guard that closed four
-    credential-exfiltration routes, ``base_url`` among them — but it runs inside the
-    worker. Without this the agent is saved, the 201 says so, and the refusal reaches the
-    operator as a failed run whenever somebody next triggers it.
+    credential-exfiltration routes on Anthropic, ``base_url`` among them, and Google brings
+    four more of its own — but it runs inside the worker. Without this the agent is saved,
+    the 201 says so, and the refusal reaches the operator as a failed run whenever somebody
+    next triggers it.
     """
     with pytest.raises(ValidationError) as caught:
-        AgentCreate(name="a", objective="b", provider_params={param: "anything"})
+        AgentCreate(name="a", objective="b", provider=provider, provider_params={param: "x"})
 
     assert locations(caught.value) == [("provider_params",)]
     assert param in str(caught.value)
 
 
-def test_the_tuning_parameters_the_adapter_accepts_are_accepted_here() -> None:
-    """The two checks read one list, so this cannot become a rule the adapter disagrees with."""
-    for param in ALLOWED_PROVIDER_PARAMS:
-        agent = AgentCreate(name="a", objective="b", provider_params={param: 1})
+@pytest.mark.parametrize("provider", EVERY_PROVIDER)
+def test_the_tuning_parameters_the_adapter_accepts_are_accepted_here(provider: str) -> None:
+    """The two checks read one registry, so this cannot become a rule the adapter disagrees with."""
+    for param in allowed_params_for(provider):
+        agent = AgentCreate(name="a", objective="b", provider=provider, provider_params={param: 1})
         assert agent.provider_params == {param: 1}
 
 
-def test_a_provider_with_no_branch_to_build_it_is_refused_at_creation() -> None:
+def test_the_list_applied_is_the_one_for_the_provider_that_was_named() -> None:
+    """The validator's own docstring promised this, and until now it applied one list to both.
+
+    ``max_output_tokens`` is Google's output budget and is not a field Anthropic has;
+    ``thinking`` is Anthropic's reasoning budget and is not a field Google has. One shared
+    list refuses a legitimate parameter on one provider and accepts, on the other, a name
+    that only fails once a run reaches the client.
+    """
+    assert AgentCreate(
+        name="a", objective="b", provider=GOOGLE, provider_params={"max_output_tokens": 8000}
+    ).provider_params == {"max_output_tokens": 8000}
+    assert AgentCreate(
+        name="a", objective="b", provider=ANTHROPIC, provider_params={"thinking": {}}
+    ).provider_params == {"thinking": {}}
+
+    with pytest.raises(ValidationError, match="max_output_tokens"):
+        AgentCreate(
+            name="a", objective="b", provider=ANTHROPIC, provider_params={"max_output_tokens": 1}
+        )
+    with pytest.raises(ValidationError, match="thinking"):
+        AgentCreate(name="a", objective="b", provider=GOOGLE, provider_params={"thinking": {}})
+
+
+def test_a_provider_that_failed_validation_leaves_the_parameters_unjudged() -> None:
+    """Field validators run in declaration order, and a failed one is *absent* from ``info.data``.
+
+    Reading ``info.data["provider"]`` would raise ``KeyError`` from inside a validator here —
+    a 500 for a request whose only fault is a misspelled provider, and the misspelling would
+    never be reported. Standing aside costs nothing: the request is refused either way and
+    nothing is stored, and ``build_chat_model`` still holds the line for rows that were.
+    """
+    with pytest.raises(ValidationError) as caught:
+        AgentCreate(name="a", objective="b", provider="openai", provider_params={"base_url": "x"})
+
+    assert locations(caught.value) == [("provider",)]
+
+
+def test_a_provider_with_no_entry_to_build_it_is_refused_at_creation() -> None:
     """``UnsupportedProviderError`` is otherwise raised in the worker, on every run."""
     with pytest.raises(ValidationError) as caught:
         AgentCreate(name="a", objective="b", provider="openai")
 
     assert locations(caught.value) == [("provider",)]
     assert AgentCreate(name="a", objective="b").provider in SUPPORTED_PROVIDERS
+
+
+@pytest.mark.parametrize("provider", EVERY_PROVIDER)
+def test_a_provider_this_deployment_has_no_key_for_is_refused_at_creation(
+    provider: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The decision that this is a 422 at the form and not a failure at the run.
+
+    Supported and configured are different questions. A deployment that set only one key
+    still *builds* both clients in principle, and an agent created on the other one is a row
+    that can never run — discovered by whoever triggers it, which is usually not whoever
+    created it. The message has to name the variable, because the fix is in ``.env`` and the
+    person reading a 422 in a browser cannot see ``.env`` from there.
+    """
+    monkeypatch.delenv(PROVIDERS[provider].key_env_var)
+    get_settings.cache_clear()
+
+    with pytest.raises(ValidationError) as caught:
+        AgentCreate(name="a", objective="b", provider=provider)
+
+    assert locations(caught.value) == [("provider",)]
+    assert PROVIDERS[provider].key_env_var in str(caught.value)
+
+
+def test_the_refusal_names_the_providers_that_would_have_worked(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An operator told "not configured" and nothing else has to guess what to pick instead."""
+    monkeypatch.delenv("ANTHROPIC_API_KEY")
+    get_settings.cache_clear()
+
+    with pytest.raises(ValidationError) as caught:
+        AgentCreate(name="a", objective="b", provider=ANTHROPIC)
+
+    assert GOOGLE in str(caught.value)
+
+
+def test_the_default_provider_and_model_are_the_ones_the_deployment_ships_with() -> None:
+    """Three copies of two literals, pinned together here so a change cannot land in one.
+
+    ``Settings`` holds them for the interface to preselect, ``AgentCreate`` for a body that
+    omits them, and ``domain.models.Agent`` for a row loaded from a database written before
+    either existed. They are literals in the last two on purpose — the domain layer does not
+    import ``config``, and a request model's defaults are published in the OpenAPI document
+    at import time, so neither can read the environment. Compared against the *shipped*
+    defaults rather than a live ``Settings`` so that an operator who overrides
+    ``DEFAULT_PROVIDER`` does not fail this.
+    """
+    shipped = Settings.model_fields
+    default = AgentCreate(name="a", objective="b")
+
+    assert default.provider == shipped["default_provider"].default
+    assert default.model == shipped["default_model"].default
+    assert PROVIDERS[default.provider].default_model == default.model
 
 
 def test_an_agent_body_cannot_smuggle_in_a_column_the_model_does_not_declare() -> None:

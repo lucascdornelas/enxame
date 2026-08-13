@@ -10,15 +10,36 @@ def test_defaults_are_applied(monkeypatch):
 
     settings = Settings(_env_file=None)
 
-    assert settings.default_model == "claude-opus-5"
+    assert settings.default_provider == "google"
+    assert settings.default_model == "gemini-2.5-pro"
     assert settings.max_iterations == 15
     assert settings.tool_timeout == 30
     assert settings.tool_allow_private_ips is False
 
 
-def test_anthropic_key_is_required(monkeypatch):
+def test_no_provider_key_is_required_to_boot(monkeypatch):
+    """Neither key is mandatory any more, and that is the point of several providers.
+
+    A deployment that uses Google has no reason to hold an Anthropic key, and demanding one
+    would make the choice of provider a deployment-wide decision rather than a per-agent
+    one. The refusal moved to where it can name what is missing: ``build_chat_model`` and
+    the agent form both reject a provider whose key is absent, so the failure arrives with
+    the environment variable's name attached instead of stopping the process at import.
+    """
     monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    monkeypatch.delenv("GOOGLE_API_KEY", raising=False)
     monkeypatch.setenv("DATABASE_URL", "postgresql+asyncpg://u:p@db/enxame")
+    monkeypatch.setenv("REDIS_URL", "redis://redis:6379/0")
+
+    settings = Settings(_env_file=None)
+
+    assert settings.anthropic_api_key is None
+    assert settings.google_api_key is None
+
+
+def test_the_database_url_is_still_required(monkeypatch):
+    """The keys became optional; the things nothing can run without did not."""
+    monkeypatch.delenv("DATABASE_URL", raising=False)
     monkeypatch.setenv("REDIS_URL", "redis://redis:6379/0")
 
     with pytest.raises(ValueError):
