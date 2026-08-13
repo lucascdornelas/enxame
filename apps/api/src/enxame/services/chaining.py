@@ -12,18 +12,65 @@ have built a loop, while they are still looking at the form that built it.
 The whole graph is read into memory to answer the question. That is deliberate rather than
 lazy: the table holds one row per registered link, which is a number an operator types by
 hand, and a recursive CTE would be a harder thing to read for a walk over a few dozen edges.
+
+Below the divider is the firing itself, and three decisions worth reading before changing it.
+
+**It runs outside the critical path (invariant I4).** ``fire_completion_triggers`` is its own
+Celery task, published *after* the run's terminal state is written. It cannot live in
+``RunExecutor``'s ``finally``: that block exists to guarantee no run is left ``running``
+(I3), and hanging a trigger query plus N enqueues off it would make that guarantee depend on
+chaining working.
+
+**The depth guard stops the chain without failing the run.** A run that reaches
+``MAX_CHAIN_DEPTH`` finished perfectly well; what did not happen is the *next* link. So the
+run stays as it was and a note is written on it saying the chain stopped — recorded on the
+timeline rather than only in a log, because the timeline is where somebody asking "why did
+the pipeline stop?" is already looking.
+
+**A redelivered task must not double the pipeline.** ``task_acks_late`` means this task comes
+back if its worker dies, and a second delivery would create a second link per trigger. The
+unique index that already exists for webhooks serves without anything new: **the key is the
+source run's id**, so one (trigger, source run) pair produces one link however many times the
+task is delivered. This is not in the design, and it is the difference between a pipeline
+that is reliable and one that duplicates work whenever a worker is killed at the wrong
+moment.
 """
 
 from __future__ import annotations
 
 import uuid
 from collections import deque
+from typing import Any
 
+import structlog
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from enxame.db.models import AgentRow, TriggerRow
-from enxame.domain.models import TriggerType
+from enxame.db.models import AgentRow, RunRow, TriggerRow
+from enxame.db.repositories import RunRepository, TriggerRepository
+from enxame.domain.events import AgentEvent, StepType
+from enxame.domain.models import RunStatus, TriggerType
+from enxame.services.trigger_firing import PausedAgent, Publisher, fire
+
+logger = structlog.get_logger(__name__)
+
+# Recorded on the *source* run when the chain stops at the depth limit. Named by the design
+# (§5.6) and deliberately not a run status: the run succeeded, and only the link after it did
+# not happen.
+CHAIN_DEPTH_EXCEEDED = "chain_depth_exceeded"
+
+# The statuses a run can be in when this task looks at it. Anything else means the task was
+# delivered before the terminal write landed, which the ordering makes impossible — but a
+# redelivery arriving during a *retry* of the run could see ``running``, and chaining off a
+# run that has not finished would hand the next agent an output that does not exist yet.
+TERMINAL_STATUSES = frozenset(
+    {
+        str(RunStatus.SUCCEEDED),
+        str(RunStatus.FAILED),
+        str(RunStatus.EXHAUSTED),
+        str(RunStatus.CANCELLED),
+    }
+)
 
 
 async def _edges(session: AsyncSession) -> list[tuple[uuid.UUID, uuid.UUID]]:
@@ -90,12 +137,17 @@ async def describe_cycle(
     else:
         return None
 
-    path = [source_agent_id]
-    while path[-1] != agent_id:
-        path.append(previous[path[-1]])
-    path.reverse()
-    # Closed back to the start, so the sentence reads as the loop it is rather than as a line.
-    path.append(source_agent_id)
+    # Walked backwards from the source, which is where the search ended, and then reversed:
+    # what comes out is the route that *already exists* from the proposed target back to the
+    # source, ending at the source.
+    existing = [source_agent_id]
+    while existing[-1] != agent_id:
+        existing.append(previous[existing[-1]])
+    existing.reverse()
+    # The proposed edge is what closes it, so the loop to show is that edge followed by the
+    # existing route — which already ends where it started. Appending the source again here
+    # would draw it twice.
+    path = [source_agent_id, *existing]
 
     names = await _names(session, set(path))
     drawn = " → ".join(names.get(node, str(node)) for node in path)
@@ -104,3 +156,110 @@ async def describe_cycle(
         "until a check passes is a legitimate loop — but nothing stops it except "
         "MAX_CHAIN_DEPTH, so make sure it can end."
     )
+
+
+# --------------------------------------------------------------------------------------
+# Firing the links. Everything above this line only inspects the graph.
+# --------------------------------------------------------------------------------------
+
+
+def _source_context(run: RunRow) -> dict[str, Any]:
+    """What an ``agent_completion`` template may read (§5.2.1).
+
+    ``source`` rather than ``payload``, because there is no payload: the trigger's input is
+    the previous run. ``error`` is offered alongside ``output`` because chaining from a
+    failure is a supported case — an error-notification agent has nothing else to say.
+    """
+    return {
+        "source": {
+            "run_id": str(run.id),
+            "agent_id": str(run.agent_id),
+            "status": run.status,
+            "input": run.input,
+            "output": run.output,
+            "error": run.error,
+        }
+    }
+
+
+def _stopped_note(depth: int, limit: int, triggers: int) -> AgentEvent:
+    """The record that a chain stopped here, written on the run that was its last link."""
+    return AgentEvent(
+        type=StepType.NOTE,
+        iteration=0,
+        payload={
+            "code": CHAIN_DEPTH_EXCEEDED,
+            "chain_depth": depth,
+            "max_chain_depth": limit,
+            "triggers_not_fired": triggers,
+            "warnings": [
+                (
+                    f"this run is {depth} links into a chain and MAX_CHAIN_DEPTH is {limit}, "
+                    f"so {triggers} completion trigger(s) did not fire. The run itself was "
+                    "not affected."
+                )
+            ],
+        },
+    )
+
+
+async def fire_completion_triggers(
+    session: AsyncSession, run_id: uuid.UUID, *, publish: Publisher, max_chain_depth: int
+) -> int:
+    """Follow every link out of a finished run. Answers how many were followed.
+
+    Called from its own task after the run reached a terminal state — see the module
+    docstring on why it is not in the executor's ``finally``.
+    """
+    runs = RunRepository(session)
+    run = await runs.get(run_id)
+    if run is None:
+        logger.warning("chain.source_run_missing", run_id=str(run_id))
+        return 0
+    if run.status not in TERMINAL_STATUSES:
+        # Nothing to chain from yet. Returning rather than waiting: whatever writes the
+        # terminal state publishes this task again.
+        logger.info("chain.source_not_finished", run_id=str(run_id), status=run.status)
+        return 0
+
+    triggers = await TriggerRepository(session).completion_triggers_for(run.agent_id, run.status)
+    if not triggers:
+        return 0
+
+    # Checked after the triggers are known, not before. A run at the depth limit with nothing
+    # listening is an ordinary run, and writing "the chain stopped" on it would be a warning
+    # about a chain that does not exist.
+    if run.chain_depth >= max_chain_depth:
+        await runs.add_step(run.id, _stopped_note(run.chain_depth, max_chain_depth, len(triggers)))
+        await session.commit()
+        logger.warning(
+            "chain.depth_exceeded",
+            run_id=str(run_id),
+            chain_depth=run.chain_depth,
+            max_chain_depth=max_chain_depth,
+        )
+        return 0
+
+    context = _source_context(run)
+    depth = run.chain_depth + 1
+    fired = 0
+    for trigger in triggers:
+        outcome = await fire(
+            session,
+            trigger,
+            context,
+            publish=publish,
+            # The source run's id, which is what makes a redelivery of this task produce the
+            # same link rather than a second one. See the module docstring.
+            idempotency_key=str(run_id),
+            parent_run_id=run_id,
+            chain_depth=depth,
+            # A paused target is recorded as a failed link rather than skipped, so a pipeline
+            # that stopped because somebody paused its second agent is visible as a run.
+            paused_agent=PausedAgent.RECORD,
+        )
+        if outcome.run is not None and outcome.created:
+            fired += 1
+    if fired:
+        logger.info("chain.fired", run_id=str(run_id), links=fired, chain_depth=depth)
+    return fired

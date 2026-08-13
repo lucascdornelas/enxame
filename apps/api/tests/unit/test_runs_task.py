@@ -51,13 +51,14 @@ class FakeBus:
 
 
 def wire(module: ModuleType, monkeypatch: pytest.MonkeyPatch, error: Exception | None = None):
-    """Replace the two things the task cannot build here — a Redis client and a session.
+    """Replace the three things the task cannot do here — Redis, a session, and a publish.
 
-    Returns the bus it will use and the list the executor records into, so a test can read
-    what the task did with them.
+    Returns the bus it will use, the list the executor records into, and the list the
+    chaining publisher records into, so a test can read what the task did with each.
     """
     buses: list[FakeBus] = []
     executed: list[str] = []
+    chained: list[str] = []
 
     class RecordingExecutor:
         def __init__(self, *, store: Any, bus: Any, runtime: Any) -> None:
@@ -80,7 +81,10 @@ def wire(module: ModuleType, monkeypatch: pytest.MonkeyPatch, error: Exception |
     monkeypatch.setattr(module, "RedisEventBus", fake_bus)
     monkeypatch.setattr(module, "get_session_factory", lambda: fake_session)
     monkeypatch.setattr(module, "RunExecutor", RecordingExecutor)
-    return buses, executed
+    # The one seam that would otherwise reach a broker. Named at module level for exactly
+    # this, the same way ``api.routes.agents.enqueue_run`` is.
+    monkeypatch.setattr(module, "enqueue_completion_triggers", chained.append)
+    return buses, executed, chained
 
 
 def test_the_task_registers_under_the_name_the_api_enqueues(task_module: ModuleType) -> None:
@@ -128,7 +132,7 @@ def test_the_task_runs_the_coroutine_it_wraps(
     The worker would report every run as having succeeded in microseconds, and every run
     would stay ``pending`` for ever.
     """
-    buses, executed = wire(task_module, monkeypatch)
+    buses, executed, _ = wire(task_module, monkeypatch)
 
     task_module.execute_run("run-1")
 
@@ -144,9 +148,53 @@ def test_a_failed_run_still_closes_the_bus_and_reports_the_failure(
     The exception keeps travelling because the worker's log is the only place a failure
     the executor could not record — one raised by the store itself — is visible at all.
     """
-    buses, _ = wire(task_module, monkeypatch, error=RuntimeError("the database is gone"))
+    buses, _, _ = wire(task_module, monkeypatch, error=RuntimeError("the database is gone"))
 
     with pytest.raises(RuntimeError, match="the database is gone"):
         task_module.execute_run("run-1")
 
     assert buses[0].closed is True
+
+
+def test_a_finished_run_publishes_whatever_it_triggers(
+    task_module: ModuleType, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Published from here and not from inside the executor (invariant I4).
+
+    ``_run`` has returned, so the terminal state is written and its transaction is closed —
+    the next agent reads a finished run rather than one still being written. Doing it in
+    ``RunExecutor``'s ``finally`` would hang the guarantee that no run is left ``running`` on
+    a broker call succeeding.
+    """
+    _, executed, chained = wire(task_module, monkeypatch)
+
+    task_module.execute_run("run-1")
+
+    assert executed == ["run-1"]
+    assert chained == ["run-1"]
+
+
+def test_a_run_whose_task_raised_does_not_chain(
+    task_module: ModuleType, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The executor re-raises exactly the failures it could not record — a run it could not
+    load, a cancellation. Neither is something the next agent should be started from."""
+    _, _, chained = wire(task_module, monkeypatch, error=RuntimeError("the database is gone"))
+
+    with pytest.raises(RuntimeError):
+        task_module.execute_run("run-1")
+
+    assert chained == []
+
+
+def test_the_task_reaches_the_chaining_queue_through_one_replaceable_function() -> None:
+    """The same discipline as ``api.routes.agents.enqueue_run``.
+
+    The import lives inside the function, which is what keeps the module graph acyclic —
+    ``tasks.chaining`` publishes ``execute_run`` — and what gives every test one seam to
+    replace without importing Celery at all.
+    """
+    from enxame.tasks import runs
+
+    assert callable(runs.enqueue_completion_triggers)
+    assert "fire_completion_triggers" not in dir(runs)

@@ -85,8 +85,40 @@ async def _run(run_id: str) -> None:
         await dispose_engine()
 
 
+def enqueue_completion_triggers(run_id: str) -> None:
+    """Publish the chaining task for a run that has just reached a terminal state.
+
+    Named at module level, like ``api.routes.agents.enqueue_run``, so a test has one seam to
+    replace — and imported inside for the same reason the import there is inside: it keeps
+    the module graph acyclic, since ``tasks.chaining`` publishes ``execute_run``.
+    """
+    from enxame.tasks.chaining import fire_completion_triggers
+
+    fire_completion_triggers.delay(run_id)
+
+
 @celery_app.task(name=RUN_TASK_NAME)
 def execute_run(run_id: str) -> None:
-    """Execute one run. The name is the contract with the API, which enqueues by string."""
+    """Execute one run, then let whatever it triggers begin.
+
+    The name is the contract with the API, which enqueues by string.
+
+    **The chaining is published here and not inside the executor.** ``_run`` has returned, so
+    the run's terminal state is written and its transaction is closed; the next agent reads a
+    finished run rather than one still being written (invariant I4). Publishing from inside
+    ``RunExecutor``'s ``finally`` would hang the guarantee that no run is left ``running`` on
+    a broker call.
+
+    Only on the normal return. A run whose task raised — a load failure, a cancellation —
+    is not something to chain from: the executor re-raises exactly those, and this line is
+    therefore not reached.
+
+    A publish that fails takes the run down with it, and that is the honest ordering: the run
+    is already committed and correct, and a broker that cannot be reached is worth a failed
+    task in the log. What it does *not* risk is a duplicate — a redelivery of this task finds
+    a run that is no longer pending and is refused by ``claim``, then publishes the chaining
+    task again, which is idempotent on the source run's id.
+    """
     logger.info("run.task_received", run_id=run_id)
     asyncio.run(_run(run_id))
+    enqueue_completion_triggers(run_id)

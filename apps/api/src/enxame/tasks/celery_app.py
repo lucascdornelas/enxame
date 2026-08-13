@@ -56,7 +56,7 @@ HARD_TIME_LIMIT_MARGIN_SECONDS = 60
 
 # Imported by the worker at startup, which is the only thing that puts the tasks in its
 # registry. Not imported here: those modules import this one.
-TASK_MODULES = ["enxame.tasks.runs", "enxame.tasks.beat"]
+TASK_MODULES = ["enxame.tasks.runs", "enxame.tasks.beat", "enxame.tasks.chaining"]
 
 # How often the beat publishes ``tick``. The tick's own work is bounded by what is due, so
 # this is the resolution of every schedule in the system: a cron expression naming a minute

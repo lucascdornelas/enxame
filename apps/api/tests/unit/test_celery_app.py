@@ -105,7 +105,11 @@ def test_the_worker_is_told_which_module_defines_its_tasks() -> None:
     fresh app: with ``include`` the registry holds ``enxame.execute_run`` after
     ``import_default_modules``; with autodiscovery it holds nothing.
     """
-    assert _config(make_settings())["include"] == ["enxame.tasks.runs", "enxame.tasks.beat"]
+    assert _config(make_settings())["include"] == [
+        "enxame.tasks.runs",
+        "enxame.tasks.beat",
+        "enxame.tasks.chaining",
+    ]
 
 
 def test_the_beat_publishes_the_tick_and_nothing_else() -> None:
