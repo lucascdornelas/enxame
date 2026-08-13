@@ -94,7 +94,13 @@ async def _names(session: AsyncSession, ids: set[uuid.UUID]) -> dict[uuid.UUID, 
     if not ids:
         return {}
     result = await session.execute(select(AgentRow.id, AgentRow.name).where(AgentRow.id.in_(ids)))
-    return dict(result)
+    # A comprehension and not ``dict(result)``. A SQLAlchemy ``Result`` has a ``keys()``
+    # method, so ``dict()`` takes its mapping path rather than its iterable one and fails
+    # with ``'ChunkedIteratorResult' object is not subscriptable`` — a message that names
+    # nothing an operator or a reader would connect to this line. It reached the live stack
+    # as a 500 on registering a trigger, because the session double in the unit tests has no
+    # ``keys()`` and answered the iteration the code expected.
+    return {agent_id: name for agent_id, name in result}
 
 
 async def describe_cycle(

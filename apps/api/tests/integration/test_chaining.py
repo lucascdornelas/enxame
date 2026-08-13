@@ -17,7 +17,7 @@ import pytest
 from enxame.db.base import get_session_factory
 from enxame.db.models import AgentRow, RunRow, TriggerRow
 from enxame.db.repositories import RunRepository
-from enxame.services.chaining import fire_completion_triggers
+from enxame.services.chaining import describe_cycle, fire_completion_triggers
 
 pytestmark = pytest.mark.integration
 
@@ -129,3 +129,51 @@ async def test_a_link_into_a_paused_agent_is_visible_as_a_failed_run() -> None:
     assert child.error == "agent_paused"
     assert child.parent_run_id == run_id
     assert published == []
+
+
+async def test_a_cycle_is_described_against_a_real_result_set() -> None:
+    """The unit tests for this run against a session double, and one of them lied.
+
+    ``_names`` built its mapping with ``dict(result)``, which the double answered by
+    iterating — while a real SQLAlchemy ``Result`` has a ``keys()`` method, so ``dict()``
+    takes its *mapping* path and raises ``'ChunkedIteratorResult' object is not
+    subscriptable``. It reached the running stack as a 500 on registering a trigger. This
+    test is here so the double cannot answer for the database again.
+    """
+    async with get_session_factory()() as session:
+        first = AgentRow(name=f"one_{uuid.uuid4().hex[:10]}", objective="Start.")
+        second = AgentRow(name=f"two_{uuid.uuid4().hex[:10]}", objective="Answer.")
+        session.add_all([first, second])
+        await session.flush()
+        session.add(
+            TriggerRow(
+                name="onwards",
+                type="agent_completion",
+                agent_id=second.id,
+                source_agent_id=first.id,
+                on_status=["succeeded"],
+                input_template="{{ source.output }}",
+                enabled=True,
+            )
+        )
+        await session.commit()
+        first_id, second_id, first_name = first.id, second.id, first.name
+
+    async with get_session_factory()() as session:
+        # second → first would close the loop the trigger above opened.
+        warning = await describe_cycle(session, source_agent_id=second_id, agent_id=first_id)
+
+    assert warning is not None
+    assert first_name in warning
+
+
+async def test_a_link_that_closes_no_loop_is_described_as_none() -> None:
+    async with get_session_factory()() as session:
+        first = AgentRow(name=f"one_{uuid.uuid4().hex[:10]}", objective="Start.")
+        second = AgentRow(name=f"two_{uuid.uuid4().hex[:10]}", objective="Answer.")
+        session.add_all([first, second])
+        await session.commit()
+        first_id, second_id = first.id, second.id
+
+    async with get_session_factory()() as session:
+        assert await describe_cycle(session, source_agent_id=first_id, agent_id=second_id) is None
