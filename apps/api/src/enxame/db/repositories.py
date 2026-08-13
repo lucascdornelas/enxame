@@ -511,6 +511,25 @@ class RunRepository:
         result = await self._session.scalars(_step_insert(run_id, event))
         return result.one()
 
+    async def step_payload(self, run_id: uuid.UUID, ordinal: int) -> dict[str, Any] | None:
+        """One step's payload, addressed by the run it belongs to *and* its ordinal.
+
+        Both columns are in the ``WHERE``, and that is where the isolation lives: a
+        ``transform`` may only read steps of the run it is part of (§4.2.3). Selecting by
+        ordinal and comparing the run afterwards would be the same rule enforced in the
+        weaker place — one edit away from being dropped, and silent when it is.
+
+        Only the payload is returned rather than the row. The caller wants data to
+        transform, and handing back a ``RunStepRow`` would hand it a session-bound object
+        whose session this method is about to close.
+        """
+        result = await self._session.execute(
+            select(RunStepRow.payload).where(
+                RunStepRow.run_id == run_id, RunStepRow.ordinal == ordinal
+            )
+        )
+        return result.scalar_one_or_none()
+
     async def list_steps(self, run_id: uuid.UUID, after: int = 0) -> list[RunStepRow]:
         """The run's steps in order, optionally only those past a step already seen.
 

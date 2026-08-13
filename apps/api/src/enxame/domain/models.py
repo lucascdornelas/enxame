@@ -6,13 +6,14 @@ from enum import StrEnum
 from typing import Any, Literal
 from zoneinfo import ZoneInfo
 
+import jmespath
 from croniter import croniter
 from pydantic import BaseModel, Field, field_validator, model_validator
 
 
 class ToolKind(StrEnum):
     HTTP = "http"
-    TRANSFORM = "transform"  # implemented in Phase 3
+    TRANSFORM = "transform"
 
 
 class AuthType(StrEnum):
@@ -55,8 +56,73 @@ class HttpToolConfig(BaseModel):
         return value
 
 
+class TransformToolConfig(BaseModel):
+    """A deterministic reshape of data, stated as an expression (spec §4.2.3).
+
+    No I/O, no code: JMESPath is not Turing-complete, does not import modules and cannot
+    reach the host process, which is what lets this kind exist without a sandbox and what
+    keeps §1.3.2's exclusion of arbitrary code intact.
+
+    The expression is *fixed per tool*. JMESPath has no variable binding, so it cannot be
+    parameterised by the call — the agent chooses which data to apply the transform to,
+    never how. A registration that wants two shapes is two tools.
+    """
+
+    expression: str = Field(min_length=1)
+    max_output_bytes: int = Field(default=262_144, gt=0)
+
+    @field_validator("expression")
+    @classmethod
+    def must_compile(cls, value: str) -> str:
+        """Compiled at registration, and that timing is the point (§7.3.3).
+
+        Left to the first execution, a typo in an expression surfaces as a tool error in
+        the middle of an agent run — minutes after the form that caused it, and with no
+        route back to the person who typed it. ``ValueError`` because the caller is
+        Pydantic, which turns it into a 422 naming the field.
+        """
+        try:
+            jmespath.compile(value)
+        # Blind on purpose: ``jmespath`` raises several unrelated types for a bad
+        # expression — ``LexerError``, ``ParseError``, ``IncompleteExpressionError`` — and
+        # they all mean the same thing to whoever typed it.
+        except Exception as exc:
+            raise ValueError(f"expression is not a valid JMESPath expression: {exc}") from exc
+        return value
+
+
 CONFIG_BY_KIND: dict[ToolKind, type[BaseModel]] = {
     ToolKind.HTTP: HttpToolConfig,
+    ToolKind.TRANSFORM: TransformToolConfig,
+}
+
+
+# What the platform generates for a ``transform`` tool instead of accepting one (§4.2.3).
+# The registration form has no say: the two arguments are the tool's whole calling
+# convention, and a schema chosen by the registrant could only disagree with the executor.
+#
+# ``data`` declares no type on purpose — it carries whatever the previous step returned,
+# which is as often a list as an object — and ``graph.tools._build_model`` reads a missing
+# type as "anything" rather than falling back to ``str``. The fallback is for types it does
+# not recognise, which is a different situation and stays as it was.
+TRANSFORM_INPUT_SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "properties": {
+        "source_step": {
+            "type": "integer",
+            "description": (
+                "Ordinal of an earlier step in this run whose result should be "
+                "transformed. Prefer this over 'data': the step's contents are read "
+                "directly and never pass through the conversation."
+            ),
+        },
+        "data": {
+            "description": (
+                "Inline data to transform, as an alternative to 'source_step'. "
+                "Exactly one of the two must be given."
+            )
+        },
+    },
 }
 
 

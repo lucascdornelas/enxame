@@ -4,7 +4,8 @@ from __future__ import annotations
 
 from typing import Any, Protocol
 
-from enxame.adapters.http_tool import ExecutionResult
+from enxame.adapters.http_tool import ExecutionResult, HttpToolExecutor
+from enxame.adapters.transform_tool import StepReader, TransformExecutor
 from enxame.domain.models import Tool, ToolKind
 from enxame.domain.protocols import ToolContext
 
@@ -56,3 +57,25 @@ class ToolDispatcher:
             )
 
         return await executor.execute(tool, payload, context)
+
+
+def build_dispatcher(steps: StepReader) -> ToolDispatcher:
+    """The dispatcher every caller should use, with one executor per supported kind.
+
+    Written once because the two callers — the worker's task and ``POST /tools/{id}/test``
+    — must agree. They did not have to while ``http`` was the only kind; with a second one
+    they do, and a test route that quietly lacked ``transform`` would answer "kind not
+    supported in this version" for a tool the interface had just accepted.
+
+    ``steps`` arrives already built rather than as a session factory this function turns
+    into one. The concrete reader lives in ``services``, and an adapter reaching into that
+    package to construct it would invert the dependency the layering exists to keep one
+    way round. Each composition root builds its own and hands it over; what is shared here
+    is the part that has to be identical, which is the map.
+    """
+    return ToolDispatcher(
+        executors={
+            ToolKind.HTTP: HttpToolExecutor(),
+            ToolKind.TRANSFORM: TransformExecutor(steps=steps),
+        }
+    )

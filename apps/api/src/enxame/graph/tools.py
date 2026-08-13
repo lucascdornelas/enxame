@@ -110,23 +110,37 @@ def _build_model(model_name: str, schema: dict[str, Any]) -> type[BaseModel]:
     """Turn a JSON Schema object into the Pydantic model the model's arguments must satisfy.
 
     Only the subset that survives the trip to a chat model is honoured: property types,
-    their descriptions, and which of them are required. An unknown or missing type falls
-    back to ``str``, since a permissive field still lets the call through to an executor
-    that can report what actually went wrong, while a rejected one never gets that far.
+    their descriptions, and which of them are required.
+
+    Two situations look alike and are not. A property with an **unrecognised** type falls
+    back to ``str``: a permissive field lets the call reach an executor that can report
+    what actually went wrong, where a rejected one never gets that far. A property that
+    declares **no type at all** becomes ``Any``, because that is what the schema said —
+    the ``transform`` kind's ``data`` argument carries whatever an earlier step returned,
+    as often a list as an object, and typing it ``str`` would reject every real call while
+    the schema it was built from claimed to accept anything.
     """
     properties: dict[str, Any] = schema.get("properties", {})
     required: set[str] = set(schema.get("required", []))
     fields: dict[str, Any] = {}
 
     for name, definition in properties.items():
-        python_type = JSON_TO_PYTHON.get(definition.get("type", "string"), str)
+        declared = definition.get("type")
         description = definition.get("description")
-        if name in required:
-            fields[name] = (python_type, Field(description=description))
+        if declared is None:
+            # ``Any`` already admits ``None``, so the optional case needs only the default.
+            annotation: Any = Any
         else:
-            # Optional means the model may leave it out, so the field needs both a
-            # nullable type and a default; either one alone still forces a value.
-            fields[name] = (python_type | None, Field(default=None, description=description))
+            annotation = JSON_TO_PYTHON.get(declared, str)
+            if name not in required:
+                # Optional means the model may leave it out, so the field needs both a
+                # nullable type and a default; either one alone still forces a value.
+                annotation = annotation | None
+
+        if name in required:
+            fields[name] = (annotation, Field(description=description))
+        else:
+            fields[name] = (annotation, Field(default=None, description=description))
 
     return create_model(model_name, **fields)
 

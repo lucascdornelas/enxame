@@ -42,13 +42,12 @@ from celery.exceptions import SoftTimeLimitExceeded
 from redis.exceptions import RedisError
 from sqlalchemy.exc import SQLAlchemyError
 
-from enxame.adapters.http_tool import HttpToolExecutor
 from enxame.adapters.langgraph_runtime import LangGraphRuntime
 from enxame.adapters.redis_bus import RedisEventBus
-from enxame.adapters.tool_dispatch import ToolDispatcher
+from enxame.adapters.tool_dispatch import build_dispatcher
 from enxame.db.base import dispose_engine, get_session_factory
-from enxame.domain.models import ToolKind
 from enxame.services.db_run_store import DbRunStore
+from enxame.services.db_step_reader import DbStepReader
 from enxame.services.run_executor import RunExecutor
 from enxame.tasks.celery_app import celery_app
 
@@ -77,7 +76,11 @@ RETRY_FOR = (SQLAlchemyError, RedisError, OSError)
 
 async def _run(run_id: str) -> None:
     bus = RedisEventBus()
-    dispatcher = ToolDispatcher(executors={ToolKind.HTTP: HttpToolExecutor()})
+    # The reader gets the factory, not the session opened below, and the distinction is
+    # load-bearing: tool calls in one reply run concurrently, and an ``AsyncSession`` shared
+    # between them — or shared with the run executor writing steps through it — is not safe
+    # for concurrent use. See ``services.db_step_reader``.
+    dispatcher = build_dispatcher(DbStepReader(get_session_factory()))
     try:
         async with get_session_factory()() as session:
             store = DbRunStore(session)

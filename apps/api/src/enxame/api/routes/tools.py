@@ -15,8 +15,7 @@ import uuid
 from fastapi import APIRouter, HTTPException, status
 from sqlalchemy.exc import IntegrityError
 
-from enxame.adapters.http_tool import HttpToolExecutor
-from enxame.adapters.tool_dispatch import ToolDispatcher
+from enxame.adapters.tool_dispatch import build_dispatcher
 from enxame.api.deps import SessionDep
 from enxame.api.schemas import (
     ToolCreate,
@@ -26,10 +25,11 @@ from enxame.api.schemas import (
     ToolTestRequest,
     ToolTestResponse,
 )
+from enxame.db.base import get_session_factory
 from enxame.db.models import ToolRow
 from enxame.db.repositories import ToolRepository, to_tool
-from enxame.domain.models import ToolKind
 from enxame.domain.protocols import ToolContext
+from enxame.services.db_step_reader import DbStepReader
 
 router = APIRouter(prefix="/tools", tags=["tools"])
 
@@ -152,7 +152,7 @@ async def test_tool(
     if row is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, detail=TOOL_NOT_FOUND)
 
-    dispatcher = ToolDispatcher(executors={ToolKind.HTTP: HttpToolExecutor()})
+    dispatcher = build_dispatcher(DbStepReader(get_session_factory()))
     result = await dispatcher.execute(to_tool(row), payload.input, ToolContext())
     return ToolTestResponse(
         content=result.content, is_error=result.is_error, status_code=result.status_code

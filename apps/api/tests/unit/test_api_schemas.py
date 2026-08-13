@@ -127,12 +127,63 @@ def test_a_config_missing_a_required_field_is_refused() -> None:
     assert "config.method" in caught.value.errors()[0]["msg"]
 
 
-def test_a_kind_with_no_configuration_model_is_refused() -> None:
-    """``transform`` is a declared kind with nothing behind it until Phase 3."""
+def test_a_transform_without_an_expression_is_refused() -> None:
+    """The expression is the whole tool; there is no default worth guessing."""
     with pytest.raises(ValidationError) as caught:
         ToolCreate(**payload(kind="transform", config={}))
 
-    assert "no supported configuration in this phase" in str(caught.value)
+    assert "config.expression" in str(caught.value)
+
+
+def test_an_unparseable_expression_is_refused_at_registration() -> None:
+    """§7.3.3: compiled here rather than on the first execution.
+
+    Left to run time, a typo surfaces as a tool error in the middle of an agent run —
+    minutes after the form that caused it, and with no route back to whoever typed it.
+    """
+    with pytest.raises(ValidationError) as caught:
+        ToolCreate(**payload(kind="transform", config={"expression": "data[?"}))
+
+    assert "config.expression" in str(caught.value)
+
+
+def test_a_transform_is_given_the_platforms_input_schema() -> None:
+    """The calling convention is generated, and what the registrant sent is discarded.
+
+    The two arguments *are* how the executor is called, so a schema chosen at registration
+    could only disagree with it — and the disagreement would show up as a model that keeps
+    calling the tool with arguments it then refuses.
+    """
+    created = ToolCreate(
+        **payload(kind="transform", config={"expression": "data"}, input_schema=VALID_SCHEMA)
+    )
+
+    assert created.input_schema is not None
+    assert set(created.input_schema["properties"]) == {"source_step", "data"}
+
+
+def test_a_transform_needs_no_input_schema_at_all() -> None:
+    """Which is what lets the form drop the field for this kind rather than fake one."""
+    body = payload(kind="transform", config={"expression": "data"})
+    body.pop("input_schema")
+
+    assert ToolCreate(**body).input_schema is not None
+
+
+def test_an_http_tool_still_owes_an_input_schema() -> None:
+    """Optional on the model does not mean optional for every kind.
+
+    Pydantic does not run field validators over a default, so an omitted ``input_schema``
+    reaches no field validator — without the model validator, an HTTP tool would be stored
+    with ``None`` and fail when something tried to build its arguments model.
+    """
+    body = payload()
+    body.pop("input_schema")
+
+    with pytest.raises(ValidationError) as caught:
+        ToolCreate(**body)
+
+    assert "input_schema is required" in str(caught.value)
 
 
 def test_an_unknown_kind_is_reported_once_and_against_kind() -> None:

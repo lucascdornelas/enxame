@@ -305,7 +305,7 @@ async def test_testing_a_tool_hands_the_dispatcher_the_translated_row(
             seen.append((tool, payload, context))
             return ExecutionResult(content="order 42 is shipped", is_error=False, status_code=200)
 
-    monkeypatch.setattr(routes, "ToolDispatcher", FakeDispatcher)
+    monkeypatch.setattr(routes, "build_dispatcher", lambda steps: FakeDispatcher({}))
     session = FakeSession(found=make_row())
 
     async with client(api, session) as http:
@@ -355,7 +355,7 @@ async def test_a_tool_that_failed_is_still_a_successful_test(
         ) -> ExecutionResult:
             return ExecutionResult(content="The tool responded 500", is_error=True, status_code=500)
 
-    monkeypatch.setattr(routes, "ToolDispatcher", FailingDispatcher)
+    monkeypatch.setattr(routes, "build_dispatcher", lambda steps: FailingDispatcher({}))
 
     async with client(api, FakeSession(found=make_row())) as http:
         response = await http.post(f"/api/v1/tools/{TOOL_ID}/test", json={})

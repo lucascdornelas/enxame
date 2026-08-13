@@ -133,6 +133,41 @@ def test_json_schema_types_become_python_types() -> None:
     }
 
 
+def test_a_property_with_no_declared_type_accepts_any_value() -> None:
+    """The ``transform`` kind's ``data`` argument, and the reason the fallback is split.
+
+    An untyped property is the schema saying "anything". Reading it as ``str`` — which the
+    old ``get(type, "string")`` default did — would reject every list and every object a
+    previous step could hand over, which is most of them, while the registered schema went
+    on claiming otherwise.
+    """
+    schema: dict[str, Any] = {
+        "type": "object",
+        "properties": {"data": {"description": "inline data"}},
+    }
+    model = args_model_for(make_tool(input_schema=schema))
+
+    assert model(data=[1, 2, 3]).data == [1, 2, 3]
+    assert model(data={"a": 1}).data == {"a": 1}
+    assert model().data is None
+
+
+def test_an_unrecognised_type_still_falls_back_to_a_string() -> None:
+    """The other half of the split, kept as it was.
+
+    A type this translation does not know is a registration mistake, and a permissive
+    field lets the call reach an executor that can name the real problem.
+    """
+    schema: dict[str, Any] = {
+        "type": "object",
+        "properties": {"when": {"type": "date-time"}},
+        "required": ["when"],
+    }
+    model = args_model_for(make_tool(input_schema=schema))
+
+    assert model.model_fields["when"].annotation is str
+
+
 def test_the_field_description_reaches_the_model() -> None:
     """The per-field description is half of what the model uses to fill an argument."""
     model = args_model_for(make_tool())

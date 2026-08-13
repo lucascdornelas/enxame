@@ -69,6 +69,17 @@ class Settings(BaseSettings):
     tool_max_response_bytes: int = 1_048_576
     tool_allow_private_ips: bool = False
 
+    # The evaluation ceiling of §7.3.3, and it is softer than the number suggests: it frees
+    # the coroutine awaiting the expression, not the thread evaluating it, because
+    # synchronous Python cannot be interrupted. See ``adapters.transform_tool``.
+    transform_timeout_seconds: float = 1.0
+    # The ceiling the design does *not* name, and the one that actually bounds the work. An
+    # expression is expensive because the collection it filters is large, so refusing a
+    # large collection before evaluation prevents what the timeout can only report. Same
+    # number as the default output ceiling: what a transform is allowed to read and what it
+    # is allowed to return are the same order of magnitude.
+    transform_max_input_bytes: int = 262_144
+
     log_level: str = "INFO"
 
     @field_validator("cors_origins", mode="before")

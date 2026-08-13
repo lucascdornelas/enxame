@@ -163,7 +163,7 @@ anterior. Coberto por teste.
 **Arquivos:** `domain/models.py` (`TransformToolConfig`), `adapters/transform_tool.py`,
 `services/step_reader.py`, `db/repositories.py`
 
-- [ ] **Passo 1: Testes primeiro**, um por linha da tabela da §4.2.3 mais os limites da §7.3.3:
+- [x] **Passo 1: Testes primeiro**, um por linha da tabela da §4.2.3 mais os limites da §7.3.3:
 
 | Caso | Comportamento exigido |
 | --- | --- |
@@ -180,14 +180,25 @@ anterior. Coberto por teste.
 
 Nenhum desses casos levanta exceção: o contrato do `KindExecutor` é reportar, não levantar (I1).
 
-- [ ] **Passo 2: `input_schema` fixo**
+- [x] **Passo 2: `input_schema` fixo**
 
 Para `kind='transform'` a plataforma **gera** o schema (§4.2.3) e ignora o que vier no corpo —
 `{source_step: integer, data: any}`. Cuidado: `graph.tools._build_model` faz fallback para `str`
 num tipo desconhecido, e `data` não declara tipo. Verificar que o modelo gerado aceita objeto e
 lista, não só string; se não aceitar, `JSON_TO_PYTHON` precisa de um caminho para "sem tipo".
 
-- [ ] **Passo 3: `StepReader`**, porta estreita no espírito de `RunStore`:
+Confirmado: **não aceitava**. `definition.get("type", "string")` lia "sem tipo" como string, o
+que recusaria toda lista e todo objeto vindos de um passo anterior. O fallback foi separado em
+dois casos que só *pareciam* um: tipo **não reconhecido** continua virando `str` (é erro de
+cadastro, e um campo permissivo deixa a chamada chegar a quem sabe dizer o que houve); tipo
+**não declarado** vira `Any`, porque foi o que o schema disse.
+
+`ToolCreate.input_schema` passou a ser opcional — sem isso o formulário da Task 3 não teria como
+omitir o campo. E a substituição virou `model_validator`, não `field_validator`: o Pydantic não
+roda validador de campo sobre um default, então um corpo que simplesmente omite `input_schema`
+não passaria por validador nenhum, e uma ferramenta `http` seria gravada com `None`.
+
+- [x] **Passo 3: `StepReader`**, porta estreita no espírito de `RunStore`:
 
 ```python
 async def payload_at(self, run_id: str, ordinal: int) -> dict[str, Any] | None
@@ -197,10 +208,26 @@ Implementação sobre `RunRepository`, com fábrica de sessão e não sessão (D
 `run_id` **e** `ordinal` — a restrição de isolamento é a cláusula da query, não uma checagem
 depois de ler.
 
-- [ ] **Passo 4: Registrar no dispatcher** — `tasks/runs.py` e `api/routes/tools.py`, os dois
+- [x] **Passo 4: Registrar no dispatcher** — `tasks/runs.py` e `api/routes/tools.py`, os dois
   lugares que constroem `ToolDispatcher`. O de `tools.py` passa `ToolContext()` vazio.
 
-- [ ] **Passo 5: Commit** — `feat: add the transform tool kind`
+O mapa de executores virou `build_dispatcher(steps)` em `adapters/tool_dispatch.py`, escrito uma
+vez. Com um `kind` só os dois lugares podiam divergir sem consequência; com dois, uma rota de
+teste sem `transform` responderia "kind not supported in this version" para uma ferramenta que a
+interface acabara de aceitar. O `StepReader` **concreto** entra como argumento em vez de o
+`build_dispatcher` construí-lo a partir de uma fábrica de sessão: ele mora em `services/`, e um
+adapter alcançando aquele pacote inverteria a dependência que a camada existe para manter.
+
+- [x] **Passo 5: Commit** — `feat: add the transform tool kind`
+
+**Uma decisão que a spec não fecha, tomada aqui:** o que é a *origem* quando se aponta um
+`source_step`. Um passo `tool_result` guarda a resposta como string JSON em `content`, junto com
+escrituração que a expressão não usa. Entregar o envelope obrigaria toda expressão a começar em
+`data.content` e ali encontrar uma string que o JMESPath não abre — o que inutilizaria o tipo
+justamente no caso principal, transformar o que uma ferramenta HTTP devolveu. Então o `content` é
+desembrulhado e parseado. E um passo cuja chamada **falhou** é recusado em vez de desembrulhado:
+seu conteúdo é uma mensagem de erro, e uma agregação sobre mensagem de erro devolve `null`, que o
+modelo lê como "não havia nenhum" — resposta errada com cara de certa.
 
 ## Task 3: Formulário sensível ao `kind` (F3.8)
 
