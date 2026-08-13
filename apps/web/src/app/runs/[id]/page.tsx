@@ -1,0 +1,68 @@
+import Link from "next/link";
+import { notFound } from "next/navigation";
+
+import { ApiFailure } from "@/components/api-failure";
+import { ApiError, api, type Run } from "@/lib/api";
+import { utcStamp } from "@/lib/runs";
+
+import { Timeline } from "./timeline";
+
+// A run that is still going is different every second, so nothing about this page may be
+// prerendered or reused.
+export const dynamic = "force-dynamic";
+
+export default async function RunPage(props: PageProps<"/runs/[id]">) {
+  const { id } = await props.params;
+
+  let run: Run;
+  try {
+    run = await api.getRun(id);
+  } catch (thrown) {
+    // The run id is in the URL and a person can type one. 404 is the API saying there is no
+    // such run, which is Next's not-found page rather than this app's "could not read the
+    // API" screen — that one says the stack is down, and would be a lie here.
+    if (thrown instanceof ApiError && thrown.status === 404) notFound();
+    return <ApiFailure title="Run" error={thrown} />;
+  }
+
+  return (
+    <main className="mx-auto w-full max-w-4xl p-8">
+      <Link
+        href={`/agents/${run.agent_id}`}
+        className="text-sm text-foreground/60 hover:text-foreground"
+      >
+        ← Agent
+      </Link>
+
+      <div className="mt-2 flex flex-wrap items-baseline gap-3">
+        <h1 className="font-mono text-2xl font-semibold">{run.id.slice(0, 8)}</h1>
+        <span className="text-xs text-foreground/50">{utcStamp(run.created_at)}</span>
+        <span className="ml-auto text-xs text-foreground/50">
+          {run.input_tokens} in · {run.output_tokens} out
+        </span>
+      </div>
+
+      <p className="mt-3 text-sm whitespace-pre-wrap text-foreground/70">{run.input}</p>
+
+      {run.error && (
+        <div className="mt-4 rounded border border-red-600/40 p-3">
+          <p className="text-sm font-medium text-red-600 dark:text-red-400">
+            The run ended on an error
+          </p>
+          <p className="mt-1 text-sm whitespace-pre-wrap text-foreground/70">{run.error}</p>
+        </div>
+      )}
+
+      {run.output && (
+        <div className="mt-4 rounded border border-foreground/15 p-3">
+          <p className="text-xs text-foreground/60">Output</p>
+          <p className="mt-1 text-sm whitespace-pre-wrap">{run.output}</p>
+        </div>
+      )}
+
+      {/* The steps read here are the whole stored history, so a finished run is complete
+          without the stream ever being opened — which is what `initialStatus` decides. */}
+      <Timeline runId={run.id} initialSteps={run.steps} initialStatus={run.status} />
+    </main>
+  );
+}

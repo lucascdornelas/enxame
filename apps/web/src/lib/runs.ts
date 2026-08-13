@@ -1,0 +1,137 @@
+/**
+ * What the run screens do that is not markup: place a step, name it, and read its body.
+ *
+ * It lives here rather than in the timeline component for the reason `forms.ts` gives — the
+ * test runner is configured for plain modules under `src`, so logic reachable without a
+ * renderer is logic that gets tested — and for one this module has of its own. Merging a
+ * live stream into a stored history is the only part of this app that has to be *correct*
+ * rather than merely right-looking, because the stream it merges is allowed to repeat
+ * itself and to arrive out of order (`api.routes.runs`, module docstring). Asserting that
+ * through a rendered `<ol>` would be asserting it through the least reliable available
+ * lens.
+ */
+
+import type { RunStep } from "./api";
+
+/**
+ * Every `StepType` the domain defines (`domain.events.StepType`), not only the three the
+ * runtime emits today.
+ *
+ * The runtime translates a LangGraph message into `text`, `tool_call` and `tool_result` and
+ * nothing else so far; `retrieval`, `delegation`, `delegation_result` and `thinking` are
+ * named by the domain and reach the timeline the day something emits them. A step type
+ * missing from this map is not a defect — `stepLabel` shows the raw name — but it is an
+ * operator reading `delegation_result` where the rest of the screen is in sentences, and
+ * the map is where that is cheapest to prevent.
+ */
+export const STEP_LABEL: Record<string, string> = {
+  thinking: "Reasoning",
+  text: "Reply",
+  tool_call: "Tool call",
+  tool_result: "Tool result",
+  retrieval: "Knowledge lookup",
+  delegation: "Delegation",
+  delegation_result: "Delegation result",
+  error: "Error",
+};
+
+/**
+ * The sentence for a step type, or the type itself.
+ *
+ * The fallback is the point: this map is a copy of an enum that lives in another repository
+ * of another language, so it can fall behind, and a step whose type is not in it must still
+ * be legible. Showing the raw `delegation_result` is worse than showing "Delegation result"
+ * and far better than showing "Step" — or than showing nothing, which is what an `undefined`
+ * would render as.
+ */
+export function stepLabel(type: string): string {
+  return STEP_LABEL[type] ?? type;
+}
+
+/**
+ * The step's body as it should be read: the model's own words, or the payload as it stands.
+ *
+ * Keyed on the payload rather than on the type. A `text` step carries `{text}` and a
+ * `thinking` step will too, while everything else is a small object whose keys are half the
+ * information — `tool_result` carries `is_error` beside its `content`, and hiding that
+ * behind the content alone is how a failed call reads as a successful one. The type is not
+ * consulted at all, so a `text` step that arrived without its text falls back to showing
+ * what it did arrive with instead of rendering an empty box.
+ */
+export function stepBody(step: RunStep): string {
+  const text = step.payload.text;
+  if (typeof text === "string") return text;
+  return JSON.stringify(step.payload, null, 2);
+}
+
+/**
+ * A step frame's `data`, or `null` for anything that is not one.
+ *
+ * Written because `JSON.parse` inside an `EventSource` listener throws into the browser's
+ * event loop: nothing on the page catches it, nothing on the page says anything, and the
+ * timeline simply stops gaining that step. The ordinal is checked rather than assumed
+ * because it is load-bearing three times over — it is React's key, the deduplication key,
+ * and the sort key — and a step that arrives without one would take an arbitrary position
+ * in the list and collide with every other such step.
+ */
+export function parseStep(data: string): RunStep | null {
+  let value: unknown;
+  try {
+    value = JSON.parse(data);
+  } catch {
+    return null;
+  }
+  if (value === null || typeof value !== "object") return null;
+
+  const step = value as Partial<RunStep>;
+  if (typeof step.ordinal !== "number" || !Number.isFinite(step.ordinal)) return null;
+  if (typeof step.type !== "string") return null;
+  if (step.payload === null || typeof step.payload !== "object") return null;
+
+  return {
+    ordinal: step.ordinal,
+    iteration: typeof step.iteration === "number" ? step.iteration : 0,
+    type: step.type,
+    payload: step.payload,
+    duration_ms: typeof step.duration_ms === "number" ? step.duration_ms : null,
+  };
+}
+
+/**
+ * The history with one more step in it, in ordinal order, or the history unchanged.
+ *
+ * Not an append, and the difference is the backend's. The stream delivers a step published
+ * past a gap the bus left immediately and hands over the missing one at the end, so a
+ * timeline that appended would show step 7 above step 5 for ever — and the same ordering is
+ * what a reconnection produces, since the resumed stream replays from the last id the
+ * browser held rather than from where the list happens to end.
+ *
+ * Returning `steps` itself for a duplicate is deliberate: the stream repeats a step by
+ * design, and a new array on every repeat is a re-render of the whole list for a change
+ * that is not one.
+ *
+ * The list is assumed sorted, which it is by induction: the API returns a run's steps in
+ * ordinal order, and this is the only thing that adds to them.
+ */
+export function mergeStep(steps: RunStep[], arriving: RunStep): RunStep[] {
+  const at = steps.findIndex((step) => step.ordinal >= arriving.ordinal);
+  if (at === -1) return [...steps, arriving];
+  if (steps[at].ordinal === arriving.ordinal) return steps;
+  return [...steps.slice(0, at), arriving, ...steps.slice(at)];
+}
+
+/**
+ * An API timestamp as a fixed-width UTC stamp.
+ *
+ * UTC rather than the reader's zone because this text is rendered on the server and is not
+ * re-rendered in the browser: a local time here would be the *container's* local time,
+ * presented as the operator's. Phase 2 can do better with a client component; showing the
+ * zone is what keeps this one from being quietly wrong.
+ */
+export function utcStamp(iso: string): string {
+  const at = new Date(iso);
+  // An unparseable date would otherwise render as the words "Invalid Date" where a time
+  // should be. The string the API sent is at least the truth about what arrived.
+  if (Number.isNaN(at.getTime())) return iso;
+  return `${at.toISOString().slice(0, 19).replace("T", " ")} UTC`;
+}
