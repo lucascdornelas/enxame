@@ -1,8 +1,12 @@
 from __future__ import annotations
 
+import secrets
+from datetime import datetime
 from enum import StrEnum
 from typing import Any, Literal
+from zoneinfo import ZoneInfo
 
+from croniter import croniter
 from pydantic import BaseModel, Field, field_validator, model_validator
 
 
@@ -160,3 +164,124 @@ class RunStatus(StrEnum):
     FAILED = "failed"
     EXHAUSTED = "exhausted"
     CANCELLED = "cancelled"
+
+
+class TriggerType(StrEnum):
+    CRON = "cron"
+    WEBHOOK = "webhook"
+    MANUAL = "manual"
+    AGENT_COMPLETION = "agent_completion"
+
+
+# 32 bytes of entropy, as the spec requires (§4.4). ``token_urlsafe`` returns roughly 4/3
+# characters per byte, so the string is 43 characters — the length assertion in the tests is
+# against that, not against the byte count.
+WEBHOOK_TOKEN_BYTES = 32
+
+
+def new_webhook_token() -> str:
+    """A fresh webhook token.
+
+    ``secrets`` rather than ``random``: this string *is* the authentication on a public
+    endpoint, so a predictable one is an open endpoint. It is generated here and never
+    accepted from a client — a user-chosen token would be a user-chosen password on a URL
+    that travels through every proxy and access log between the sender and this process.
+    """
+    return secrets.token_urlsafe(WEBHOOK_TOKEN_BYTES)
+
+
+def validate_cron_expression(value: str) -> str:
+    """Reject an expression ``croniter`` cannot iterate.
+
+    A cron expression is written wrong quietly and often, and the failure otherwise surfaces
+    as a schedule that simply never fires — which looks identical to a schedule nobody
+    enabled. ``ValueError`` because the caller is Pydantic, which turns it into a 422 naming
+    the field and lets anything else out as a 500.
+    """
+    if not croniter.is_valid(value):
+        raise ValueError(f"cron_expression is not a valid cron expression: {value}")
+    return value
+
+
+def validate_timezone(value: str) -> str:
+    """Reject a zone that is not in the IANA database this machine carries.
+
+    ``ZoneInfo`` raises ``ZoneInfoNotFoundError``, which derives from ``KeyError`` and not
+    from ``ValueError`` — so without this conversion a typo in a form field would arrive as
+    a 500 rather than as a message pointing at the field.
+    """
+    try:
+        ZoneInfo(value)
+    # Blind on purpose: ``ZoneInfoNotFoundError`` for an unknown key, ``ValueError`` for a
+    # key with a path separator in it, and ``TypeError`` for a non-string all mean the same
+    # thing to the operator — this is not a time zone.
+    except Exception as exc:
+        raise ValueError(f"timezone is not an IANA time zone: {value}") from exc
+    return value
+
+
+class Trigger(BaseModel):
+    """What starts a run without anyone clicking.
+
+    The type decides which of the optional fields are mandatory, and the rules below are the
+    readable half of a pair: the migration states the same conditions as ``CHECK``
+    constraints, which is the half that holds against a writer that never passes through
+    this model. Neither is redundant — the database cannot produce a sentence, and this
+    cannot constrain a direct ``INSERT``.
+
+    ``croniter`` and ``ZoneInfo`` are imported here despite this package's rule against
+    infrastructure imports (P2). Both are pure calculation over values with no I/O, no
+    process state and no framework behind them; what P2 keeps out is Celery and LangGraph,
+    whose presence would make a domain object impossible to construct without a broker or a
+    graph runtime. Whether an expression is a schedule at all is a fact about the trigger,
+    not about the deployment — the time arithmetic that *uses* it lives in
+    ``services.trigger_scheduler``.
+    """
+
+    id: str
+    name: str = Field(min_length=1)
+    type: TriggerType
+    agent_id: str
+    # Mandatory for every type, including ``manual``: a trigger that starts a run has to say
+    # what the run's input is, and "the empty string" is not an answer a model can act on.
+    input_template: str = Field(min_length=1)
+
+    cron_expression: str | None = None
+    timezone: str | None = None
+    webhook_token: str | None = None
+
+    source_agent_id: str | None = None
+    on_status: list[RunStatus] = Field(default_factory=lambda: [RunStatus.SUCCEEDED])
+
+    enabled: bool = True
+    next_run_at: datetime | None = None
+    last_run_at: datetime | None = None
+
+    @field_validator("on_status")
+    @classmethod
+    def must_fire_on_something(cls, value: list[RunStatus]) -> list[RunStatus]:
+        """An empty list is refused rather than stored.
+
+        A trigger that can never fire is almost always a mistake, and it is far cheaper to
+        refuse it at registration than to investigate afterwards why a pipeline stops at its
+        second link.
+        """
+        if not value:
+            raise ValueError("on_status must name at least one status")
+        return value
+
+    @model_validator(mode="after")
+    def check_fields_required_by_type(self) -> Trigger:
+        if self.type is TriggerType.CRON:
+            if not self.cron_expression:
+                raise ValueError("cron_expression is required for type=cron")
+            if not self.timezone:
+                raise ValueError("timezone is required for type=cron")
+            validate_cron_expression(self.cron_expression)
+            validate_timezone(self.timezone)
+        elif self.type is TriggerType.WEBHOOK:
+            if not self.webhook_token:
+                raise ValueError("webhook_token is required for type=webhook")
+        elif self.type is TriggerType.AGENT_COMPLETION and not self.source_agent_id:
+            raise ValueError("source_agent_id is required for type=agent_completion")
+        return self

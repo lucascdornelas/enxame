@@ -48,6 +48,23 @@ class Settings(BaseSettings):
     max_iterations: int = 15
     run_soft_time_limit: int = 600
 
+    # How many links a chain of ``agent_completion`` triggers may have before it stops.
+    #
+    # In this phase it is the *only* barrier against a cycle running for ever: the spec
+    # treats the agent's monthly cost ceiling (§5.5) as the final one, and that is Phase 4.
+    # Registration warns about a cycle rather than refusing it — reprocessing until a
+    # validation passes is a legitimate loop — so nothing else stands between a mistaken
+    # trigger and an unbounded bill. It is deliberately small.
+    max_chain_depth: int = 5
+
+    # The ceiling on a webhook body, applied while the bytes are arriving rather than after
+    # buffering them. The body ends up in the run's input and therefore in the model's
+    # context, which is paid for per token — and ``/hooks/{token}`` is reachable without a
+    # user session, so an unbounded one is an attack on the context window and on the bill
+    # at the same time. Same number as ``tool_max_response_bytes``, which is the precedent
+    # this deployment already set for "how much text is a caller allowed to hand us".
+    webhook_max_body_bytes: int = 1_048_576
+
     tool_timeout: int = 30
     tool_max_response_bytes: int = 1_048_576
     tool_allow_private_ips: bool = False

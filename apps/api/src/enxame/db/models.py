@@ -15,8 +15,9 @@ from sqlalchemy import (
     Text,
     UniqueConstraint,
     func,
+    text,
 )
-from sqlalchemy.dialects.postgresql import JSONB, UUID
+from sqlalchemy.dialects.postgresql import ARRAY, JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from enxame.db.base import Base
@@ -78,6 +79,53 @@ class AgentToolRow(Base):
     )
 
 
+class TriggerRow(Base):
+    """A trigger, with the conditional columns its type decides (spec §4.4).
+
+    The type is stored as text with a ``CHECK`` rather than as a PostgreSQL ``ENUM``, and so
+    is ``on_status``, which the spec writes as ``run_status[]``. The reason is the table next
+    door: Phase 1 stored ``runs.status`` as a plain string, so introducing an enum type here
+    would leave the same vocabulary spelled two ways in one schema — and every status added
+    later would need an ``ALTER TYPE`` in a migration that also has to touch the text column.
+    The constraint gives the same guarantee at the same place.
+    """
+
+    __tablename__ = "triggers"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=_uuid)
+    name: Mapped[str] = mapped_column(Text, nullable=False)
+    type: Mapped[str] = mapped_column(String(32), nullable=False)
+    agent_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("agents.id", ondelete="CASCADE"), nullable=False
+    )
+    cron_expression: Mapped[str | None] = mapped_column(Text)
+    timezone: Mapped[str | None] = mapped_column(Text)
+    webhook_token: Mapped[str | None] = mapped_column(Text, unique=True)
+    # ``CASCADE`` here, unlike the run columns below: this is configuration, not history.
+    # A trigger whose source agent is gone can never fire again, so keeping the row would
+    # only leave a dead entry in the operator's list.
+    source_agent_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("agents.id", ondelete="CASCADE")
+    )
+    on_status: Mapped[list[str] | None] = mapped_column(ARRAY(Text))
+    input_template: Mapped[str] = mapped_column(Text, nullable=False)
+    enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    next_run_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_run_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
+    )
+
+    __table_args__ = (
+        Index(
+            "idx_triggers_due",
+            "next_run_at",
+            postgresql_where=text("type = 'cron' AND enabled"),
+        ),
+    )
+
+
 class RunRow(Base):
     __tablename__ = "runs"
 
@@ -85,6 +133,23 @@ class RunRow(Base):
     agent_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True), ForeignKey("agents.id", ondelete="CASCADE"), nullable=False
     )
+    # ``SET NULL`` and never ``CASCADE``, on this column and on ``parent_run_id`` below.
+    # Deleting a trigger must not delete the record of what it already did, and deleting a
+    # run must not take the links below it with it — the history is the only account of a
+    # pipeline that misbehaved, and it is wanted most precisely when someone is deleting
+    # things to make the misbehaviour stop.
+    trigger_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("triggers.id", ondelete="SET NULL")
+    )
+    # What makes a redelivered webhook, or a redelivered chaining task, produce one run
+    # instead of two. The uniqueness is on ``(trigger_id, idempotency_key)`` and is enforced
+    # by a partial index in the migration, so a run with no key — every manual one — is
+    # exempt rather than colliding with every other keyless run.
+    idempotency_key: Mapped[str | None] = mapped_column(Text)
+    parent_run_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("runs.id", ondelete="SET NULL")
+    )
+    chain_depth: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     status: Mapped[str] = mapped_column(String(16), nullable=False, default="pending")
     input: Mapped[str] = mapped_column(Text, nullable=False)
     output: Mapped[str | None] = mapped_column(Text)
@@ -98,7 +163,16 @@ class RunRow(Base):
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
-    __table_args__ = (Index("idx_runs_agent_created", "agent_id", "created_at"),)
+    __table_args__ = (
+        Index("idx_runs_agent_created", "agent_id", "created_at"),
+        Index(
+            "idx_runs_idempotency",
+            "trigger_id",
+            "idempotency_key",
+            unique=True,
+            postgresql_where=text("idempotency_key IS NOT NULL"),
+        ),
+    )
 
 
 class RunStepRow(Base):

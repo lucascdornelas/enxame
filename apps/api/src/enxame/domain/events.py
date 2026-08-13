@@ -15,6 +15,12 @@ class StepType(StrEnum):
     DELEGATION = "delegation"
     DELEGATION_RESULT = "delegation_result"
     ERROR = "error"
+    # The only member the agent runtime never emits: it is written *about* a run rather than
+    # by it. A trigger records the payload it fired with and any placeholder that resolved to
+    # nothing, so the timeline can answer "why did the agent talk about an empty order?" —
+    # and chaining records why a link was not followed. Deliberately not ``ERROR``: none of
+    # these failed, and a run whose timeline opens with an error badge reads as broken.
+    NOTE = "note"
 
 
 class Usage(BaseModel):
