@@ -5248,9 +5248,21 @@ git commit -m "feat: detalhe do agente e timeline de execução em tempo real"
 >   provedor configurado" aparece corretamente quando não há chave.
 > - ✅ **O worker registra `enxame.execute_run`** e fica `ready` — a correção do
 >   `autodiscover_tasks` da Task 16 confirmada contra um broker de verdade.
-> - ❌ **O passo 6 continua pendente**: nenhuma chamada real a provedor jamais aconteceu.
->   CA3 (criar pela interface) e CA4 (timeline ao vivo com `tool_call` e `tool_result`)
->   dependem dele. É a única coisa que falta para a fase fechar.
+> - ✅ **O passo 6 rodou** (13/08, Gemini via AI Studio). Ferramenta de clima → agente →
+>   disparo → `succeeded`, com passos `tool_call` → `tool_result` → `text` e saída
+>   *"The temperature in Belo Horizonte is 15.7°C."* (397 tokens de entrada, 148 de saída,
+>   2 iterações). **CA4** confirmado no stream ao vivo: `status`, três frames `step` com o
+>   ordinal como `id` SSE, e `done`.
+> - 🐛 **E foi rodando que apareceu o pior defeito da fase.** A *segunda* execução de um
+>   mesmo processo worker falhava com `RuntimeError: got Future attached to a different
+>   loop`: `asyncio.run` constrói um loop por task e o engine mora num global de módulo, de
+>   modo que o pool sobrevive ao loop que abriu suas conexões. Um único teste ponta a ponta
+>   nunca pegaria — só o segundo pega. Corrigido com `dispose_engine()` no `finally` da
+>   task; três execuções seguidas passam.
+> - 🐛 **Segundo defeito, também só visível ao rodar:** `DEFAULT_MODEL` era ignorado.
+>   O Pydantic **não valida o *default* de um campo**, então um `provider` omitido pulava
+>   inteiramente a recusa de provedor não configurado — o agente ia para o banco e falhava
+>   na execução, que é exatamente o que aquele validador existe para impedir.
 > - ⏸️ Segue sem cobertura: harness de componente (sem jsdom/RTL), reconexão do
 >   `EventSource` após queda, e os quatro `StepType` que nada emite.
 
