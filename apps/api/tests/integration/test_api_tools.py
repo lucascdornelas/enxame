@@ -10,12 +10,26 @@ perform, and that the health probes have a true branch at all.
 
 from __future__ import annotations
 
+import uuid
+
 import pytest
 from httpx import ASGITransport, AsyncClient
 
 from enxame.api.main import create_app
 
 pytestmark = pytest.mark.integration
+
+
+def unique(prefix: str) -> str:
+    """A tool name no earlier run of this suite has taken.
+
+    ``tools.name`` is unique and the compose volume outlives the suite, so a fixed name
+    passes once against an empty database and answers 409 on every run after — a failure
+    that says "conflict" about a test asserting the absence of one, and that disappears the
+    moment anyone drops the volume to investigate.
+    """
+    return f"{prefix}_{uuid.uuid4().hex[:10]}"
+
 
 PAYLOAD = {
     "kind": "http",
@@ -35,10 +49,11 @@ async def client() -> AsyncClient:
 
 
 async def test_create_then_list_tool() -> None:
+    name = unique("get_order")
     async with await client() as http:
-        created = await http.post("/api/v1/tools", json=PAYLOAD)
+        created = await http.post("/api/v1/tools", json={**PAYLOAD, "name": name})
         assert created.status_code == 201
-        assert created.json()["name"] == "get_order"
+        assert created.json()["name"] == name
         # The row's ``created_at`` is a server default. Reading it after the commit is
         # only safe if SQLAlchemy fetched it back with the INSERT; if it did not, the
         # access is a lazy refresh, which raises ``MissingGreenlet`` under asyncio and
@@ -46,14 +61,15 @@ async def test_create_then_list_tool() -> None:
         assert created.json()["created_at"]
 
         listed = await http.get("/api/v1/tools")
-        assert any(item["name"] == "get_order" for item in listed.json()["items"])
+        assert any(item["name"] == name for item in listed.json()["items"])
 
 
 async def test_a_repeated_name_is_a_conflict() -> None:
     """The unique constraint is the database's, and the 409 is this route reading it."""
     async with await client() as http:
-        first = await http.post("/api/v1/tools", json={**PAYLOAD, "name": "unique_probe"})
-        second = await http.post("/api/v1/tools", json={**PAYLOAD, "name": "unique_probe"})
+        taken = unique("unique_probe")
+        first = await http.post("/api/v1/tools", json={**PAYLOAD, "name": taken})
+        second = await http.post("/api/v1/tools", json={**PAYLOAD, "name": taken})
 
     assert first.status_code == 201
     assert second.status_code == 409
