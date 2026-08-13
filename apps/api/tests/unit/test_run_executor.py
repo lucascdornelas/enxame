@@ -475,3 +475,53 @@ async def test_a_base_exception_leaves_the_run_failed_rather_than_succeeded() ->
     assert store.status is RunStatus.FAILED
     assert store.output is None
     assert store.error
+
+
+class TimeLimitReached(Exception):
+    """Stands in for Celery's ``SoftTimeLimitExceeded``.
+
+    A local class rather than the real one, and that is the assertion as much as the set-up:
+    this module may not import Celery — the type reaches the executor as a constructor
+    argument, from the worker's composition root — so a test that imported it would be
+    proving the opposite of what the design says.
+    """
+
+
+async def test_the_soft_time_limit_is_recorded_under_its_own_code() -> None:
+    """The code the design names (§5.6), which Phase 1 could not produce.
+
+    ``SoftTimeLimitExceeded`` derives from ``Exception``, so the broad handler caught it
+    first and wrote the exception's type name instead — ``soft_time_limit_exceeded`` appeared
+    in no row anywhere. What fixes it is the clause's *order*, and the clause only exists
+    when the type is injected.
+    """
+    store, bus = make_pair()
+    executor = RunExecutor(
+        store=store,
+        bus=bus,
+        runtime=RaisingAgentRuntime(TimeLimitReached("the run outlived its limit")),
+        soft_time_limit_exceptions=(TimeLimitReached,),
+    )
+
+    await executor.execute("run-1")
+
+    assert store.status is RunStatus.FAILED
+    assert store.error == "soft_time_limit_exceeded"
+
+
+async def test_an_executor_told_of_no_interrupt_types_treats_one_as_any_other_failure() -> None:
+    """``except ()`` matches nothing, so an executor built outside the worker is unchanged.
+
+    That is the whole reason the default is empty rather than a sentinel: every test and
+    every non-worker caller keeps the behaviour it had.
+    """
+    store, bus = make_pair()
+    executor = RunExecutor(
+        store=store, bus=bus, runtime=RaisingAgentRuntime(TimeLimitReached("no handler here"))
+    )
+
+    await executor.execute("run-1")
+
+    assert store.status is RunStatus.FAILED
+    assert store.error is not None
+    assert "TimeLimitReached" in store.error

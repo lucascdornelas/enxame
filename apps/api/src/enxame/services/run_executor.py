@@ -29,7 +29,7 @@ from typing import Protocol, runtime_checkable
 import structlog
 
 from enxame.domain.events import AgentEvent
-from enxame.domain.models import AGENT_PAUSED, Agent, RunStatus
+from enxame.domain.models import AGENT_PAUSED, SOFT_TIME_LIMIT_EXCEEDED, Agent, RunStatus
 from enxame.domain.protocols import AgentRuntime, EventBus
 from enxame.graph.builder import IterationLimitExceeded
 
@@ -88,10 +88,31 @@ def _describe(exc: BaseException) -> str:
 class RunExecutor:
     """Runs one execution: refuse or start it, consume the runtime's stream, end it."""
 
-    def __init__(self, *, store: RunStore, bus: EventBus, runtime: AgentRuntime) -> None:
+    def __init__(
+        self,
+        *,
+        store: RunStore,
+        bus: EventBus,
+        runtime: AgentRuntime,
+        soft_time_limit_exceptions: tuple[type[BaseException], ...] = (),
+    ) -> None:
+        """``soft_time_limit_exceptions`` is injected, and the injection is the point.
+
+        The exception that means "this run outlived ``RUN_SOFT_TIME_LIMIT``" is Celery's
+        ``SoftTimeLimitExceeded``, and this package may not import Celery — nothing under
+        ``services`` knows what a broker is, which is what lets these tests run without one.
+        Phase 1's version of this handler lived in the task module instead and was dead code:
+        the exception derives from ``Exception``, so the broad handler below caught it first,
+        and the error code the design names (§5.6) never appeared in a single row.
+
+        So the worker's composition root passes the type in, and the empty default means an
+        executor built anywhere else simply has no such clause — ``except ()`` matches
+        nothing.
+        """
         self._store = store
         self._bus = bus
         self._runtime = runtime
+        self._soft_time_limit_exceptions = soft_time_limit_exceptions
 
     async def execute(self, run_id: str) -> None:
         try:
@@ -149,6 +170,17 @@ class RunExecutor:
             # names that ceiling, which nothing else in the run's row records.
             status, error = RunStatus.EXHAUSTED, _describe(exc)
             logger.warning("run.exhausted", run_id=run_id, agent_id=agent.id)
+        except self._soft_time_limit_exceptions:
+            # Named before the broad clause below, which is the whole reason this exists: the
+            # exception derives from ``Exception``, so the order is what decides whether the
+            # run records ``soft_time_limit_exceeded`` or the exception's type name.
+            #
+            # Not re-raised. The run's row is the answer to "what happened", and it now says
+            # so; letting it out would fail the Celery task as well, which adds nothing and
+            # would stop the chaining task being published for a run that did reach a
+            # terminal state. The hard limit is still there for a task that ignores this.
+            status, error = RunStatus.FAILED, SOFT_TIME_LIMIT_EXCEEDED
+            logger.warning("run.soft_time_limit", run_id=run_id, agent_id=agent.id)
         except asyncio.CancelledError:
             # Recorded *and* re-raised. ``CancelledError`` descends from ``BaseException``,
             # so without this clause a cancelled run would skip every handler and be

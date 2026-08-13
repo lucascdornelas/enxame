@@ -5,23 +5,22 @@ live bus, LangGraph for the runtime, HTTP for the tools, SQLAlchemy for the stor
 executor above it holds none of them; that is what lets its tests drive it with doubles and
 what keeps a change of adapter from reaching the service layer.
 
-**No retry.** The draft declared ``autoretry_for=(ConnectionError,)``, and that builtin is
-what a dropped socket to Postgres or Redis raises — mid-run, which is when a long run is
-most likely to be half finished. A retry is a second execution, and a second execution of a
-run that already produced steps would append a second history and pay the provider for it
-again. What replaces it is the executor's claim: the run has to be *pending* for a delivery
-to take it, so a redelivery — from a retry, from a broker, from ``task_acks_late`` after a
-worker was killed — is refused rather than run twice. A transient connection error now ends
-the run as ``failed``, which is a real cost: the run has to be resubmitted, by a human. It
-buys the guarantee that a run executes at most once, and it is the executor's job to make
-sure the failure is recorded rather than silent.
+**Retry, narrowly, and only because the claim exists.** Phase 1 shipped with no retry policy
+at all: the draft's ``autoretry_for=(ConnectionError,)`` would have re-executed a run that
+was already half finished, appending a second history and paying the provider twice. What
+makes a policy safe now is the same thing that makes ``task_acks_late`` safe — a redelivery
+of a run that is no longer ``pending`` is refused by ``claim`` rather than executed. See
+``RETRY_FOR`` for what the remaining window actually is; it is smaller than the phrase
+"retry with backoff" suggests, and saying so is the point.
 
-**No ``SoftTimeLimitExceeded`` handler.** The draft had one here and it was unreachable:
-the exception derives from ``Exception``, so ``RunExecutor``'s deliberately broad handler
-catches it inside the run and records the run as failed, naming the exception type in the
-error. Catching it a second time out here would only be reached if the executor stopped
-catching it. The hard time limit is different — it kills the process, so nothing runs here
-or anywhere else, and the run is left ``running``.
+**The ``SoftTimeLimitExceeded`` handler moved into the executor, as an injected type.** Phase
+1 had one here and it was unreachable: the exception derives from ``Exception``, so the
+executor's deliberately broad handler caught it first and recorded the exception's type name
+— the error code the design names (§5.6) never appeared in a single row. It is now a
+constructor argument of ``RunExecutor``, passed from here, which keeps Celery out of
+``services`` and puts the clause where the ordering can be controlled. The hard time limit is
+different and unchanged: it kills the process, so nothing runs here or anywhere else, and the
+run is left ``running`` for the tick's sweep to recover.
 
 **The Celery result is not the run's outcome.** The executor records a failed run and
 returns normally, so the task succeeds while the run says it failed. The run's row is the
@@ -39,6 +38,9 @@ from __future__ import annotations
 import asyncio
 
 import structlog
+from celery.exceptions import SoftTimeLimitExceeded
+from redis.exceptions import RedisError
+from sqlalchemy.exc import SQLAlchemyError
 
 from enxame.adapters.http_tool import HttpToolExecutor
 from enxame.adapters.langgraph_runtime import LangGraphRuntime
@@ -54,6 +56,24 @@ logger = structlog.get_logger(__name__)
 
 RUN_TASK_NAME = "enxame.execute_run"
 
+# What a retry is for, stated narrowly because the honest answer is narrower than it looks.
+#
+# ``RunExecutor`` turns *every* failure it observes into a terminal state inside its
+# ``finally``, so a redelivery arriving after the executor ran finds a run that is no longer
+# pending and is refused by ``claim``: it writes nothing and returns. The window a retry
+# actually covers is therefore the failure that happens *before* the executor runs at all —
+# building the session factory, opening the first connection, resolving Redis — where the run
+# is still ``pending`` and a second attempt is a legitimate first execution.
+#
+# That window is narrow and it is also the most likely one: a worker starting while Postgres
+# is still coming up. What makes retrying safe at all is the claim; Phase 1 removed the retry
+# policy precisely because there was none.
+#
+# ``ConnectionError`` — the builtin the draft used — is *not* here, and its absence is the
+# other half of Phase 1's finding: neither asyncpg nor redis-py raises it for a dropped
+# socket, so the policy it declared almost never fired.
+RETRY_FOR = (SQLAlchemyError, RedisError, OSError)
+
 
 async def _run(run_id: str) -> None:
     bus = RedisEventBus()
@@ -62,7 +82,14 @@ async def _run(run_id: str) -> None:
         async with get_session_factory()() as session:
             store = DbRunStore(session)
             executor = RunExecutor(
-                store=store, bus=bus, runtime=LangGraphRuntime(dispatcher=dispatcher)
+                store=store,
+                bus=bus,
+                runtime=LangGraphRuntime(dispatcher=dispatcher),
+                # The one Celery type that crosses into the service layer, and it crosses as
+                # an argument rather than as an import: ``services`` may not know what a
+                # broker is. This is what makes ``soft_time_limit_exceeded`` reachable — see
+                # ``RunExecutor.__init__``.
+                soft_time_limit_exceptions=(SoftTimeLimitExceeded,),
             )
             await executor.execute(run_id)
     finally:
@@ -97,7 +124,17 @@ def enqueue_completion_triggers(run_id: str) -> None:
     fire_completion_triggers.delay(run_id)
 
 
-@celery_app.task(name=RUN_TASK_NAME)
+@celery_app.task(
+    name=RUN_TASK_NAME,
+    # See ``RETRY_FOR`` above for what a retry does and does not buy. ``retry_backoff`` with
+    # jitter because the failures named there are almost always a dependency restarting, and
+    # a worker pool retrying in lockstep is what turns a restart into an outage. The numbers
+    # are the design's (§5.6).
+    autoretry_for=RETRY_FOR,
+    retry_backoff=True,
+    retry_jitter=True,
+    max_retries=3,
+)
 def execute_run(run_id: str) -> None:
     """Execute one run, then let whatever it triggers begin.
 

@@ -181,6 +181,12 @@ AGENT_PAUSED = "agent_paused"
 # records its own outcome, so this word appearing at all means a process died mid-run.
 WORKER_LOST = "worker_lost"
 
+# Why a run ended without an answer: it was still going when ``RUN_SOFT_TIME_LIMIT`` expired.
+# The design names this code (§5.6); until Phase 2 nothing could write it, because the
+# exception that means it derives from ``Exception`` and the executor's broad handler caught
+# it first and recorded the type name instead.
+SOFT_TIME_LIMIT_EXCEEDED = "soft_time_limit_exceeded"
+
 
 class TriggerType(StrEnum):
     CRON = "cron"

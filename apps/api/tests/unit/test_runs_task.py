@@ -61,7 +61,7 @@ def wire(module: ModuleType, monkeypatch: pytest.MonkeyPatch, error: Exception |
     chained: list[str] = []
 
     class RecordingExecutor:
-        def __init__(self, *, store: Any, bus: Any, runtime: Any) -> None:
+        def __init__(self, *, store: Any, bus: Any, runtime: Any, **_: Any) -> None:
             self.bus = bus
 
         async def execute(self, run_id: str) -> None:
@@ -112,16 +112,65 @@ def test_this_module_is_the_one_the_worker_is_told_to_import(task_module: Module
     assert task_module.__name__ in celery_app.conf.include
 
 
-def test_nothing_retries_the_task_by_itself(task_module: ModuleType) -> None:
-    """A retry is a second execution, and a run is not idempotent work.
+def test_the_task_retries_only_what_a_second_attempt_could_fix(
+    task_module: ModuleType,
+) -> None:
+    """A retry is a second execution, and it is safe here for exactly one reason.
 
-    The draft declared ``autoretry_for=(ConnectionError,)`` — the builtin, which is what a
-    dropped socket to Postgres or Redis raises, mid-run, when the run is most likely to be
-    half finished. What protects a redelivered task now is the executor's claim; a retry
-    policy would be a second way in that the claim then has to refuse anyway, turning a
-    transient blip into a run that is silently never completed instead of one that failed.
+    ``RunExecutor`` turns every failure it observes into a terminal state, so a redelivery
+    arriving after the executor ran finds a run that is no longer pending and is refused by
+    ``claim``. What is left for a retry to cover is the failure *before* the executor runs —
+    a worker starting while Postgres is still coming up — where the run is still pending and
+    a second attempt is a legitimate first execution.
+
+    ``ConnectionError``, the builtin the draft used, is deliberately absent: neither asyncpg
+    nor redis-py raises it for a dropped socket, so that policy almost never fired.
     """
-    assert getattr(task_module.execute_run, "autoretry_for", ()) == ()
+    assert task_module.execute_run.autoretry_for == task_module.RETRY_FOR
+    assert ConnectionError not in task_module.RETRY_FOR
+
+
+def test_retries_are_spread_out_rather_than_synchronised(task_module: ModuleType) -> None:
+    """The failures being retried are a dependency restarting, and a worker pool retrying in
+    lockstep is what turns a restart into an outage."""
+    assert task_module.execute_run.retry_backoff is True
+    assert task_module.execute_run.retry_jitter is True
+    assert task_module.execute_run.max_retries == 3
+
+
+def test_the_soft_time_limit_reaches_the_executor_as_an_injected_type(
+    task_module: ModuleType, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Phase 1's handler for it lived here and was unreachable.
+
+    ``SoftTimeLimitExceeded`` derives from ``Exception``, so the executor's broad handler
+    caught it first and recorded the exception's type name — the error code the design names
+    never appeared in a row. It is now passed *into* the executor, which keeps Celery out of
+    ``services`` and puts the clause where its order can be controlled.
+    """
+    from celery.exceptions import SoftTimeLimitExceeded
+
+    built: list[Any] = []
+
+    class RecordingExecutor:
+        def __init__(self, **kwargs: Any) -> None:
+            built.append(kwargs)
+
+        async def execute(self, run_id: str) -> None:
+            return None
+
+    @asynccontextmanager
+    async def fake_session():
+        yield object()
+
+    monkeypatch.setattr(task_module, "RedisEventBus", lambda *a, **k: FakeBus())
+    monkeypatch.setattr(task_module, "get_session_factory", lambda: fake_session)
+    monkeypatch.setattr(task_module, "RunExecutor", RecordingExecutor)
+    monkeypatch.setattr(task_module, "enqueue_completion_triggers", lambda run_id: None)
+
+    task_module.execute_run("run-1")
+
+    assert built[0]["soft_time_limit_exceptions"] == (SoftTimeLimitExceeded,)
 
 
 def test_the_task_runs_the_coroutine_it_wraps(
