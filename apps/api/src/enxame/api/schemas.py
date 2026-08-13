@@ -518,6 +518,14 @@ class RunStepOut(BaseModel):
 class RunOut(BaseModel):
     id: str
     agent_id: str
+    # What started this run and what it came from. Published because a chain that cannot be
+    # read back is not auditable: without ``parent_run_id`` a pipeline of five links is five
+    # loose runs in a list, which is exactly the state somebody is in when they need to work
+    # out what a pipeline did wrong. ``idempotency_key`` is deliberately *not* here — it can
+    # be a value the sender chose, and this model publishes only what a reader needs.
+    trigger_id: str | None = None
+    parent_run_id: str | None = None
+    chain_depth: int = 0
     status: str
     input: str
     output: str | None

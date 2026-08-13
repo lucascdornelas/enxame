@@ -283,6 +283,10 @@ export type RunStep = {
 export type Run = {
   id: string;
   agent_id: string;
+  /** What started it, and what it came from — null for a run somebody clicked. */
+  trigger_id: string | null;
+  parent_run_id: string | null;
+  chain_depth: number;
   status: string;
   input: string;
   output: string | null;

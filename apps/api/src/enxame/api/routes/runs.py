@@ -158,6 +158,13 @@ def _out(row: RunRow, steps: list[RunStepOut] | None = None) -> RunOut:
     return RunOut(
         id=str(row.id),
         agent_id=str(row.agent_id),
+        trigger_id=str(row.trigger_id) if row.trigger_id else None,
+        parent_run_id=str(row.parent_run_id) if row.parent_run_id else None,
+        # ``or 0`` for the reason ``to_agent`` gives about ``provider_params``: the column's
+        # default is applied by the INSERT, so a row that has not been flushed carries
+        # ``None`` here — and Pydantic answers a 500 for it rather than the zero the default
+        # would have produced.
+        chain_depth=row.chain_depth or 0,
         status=row.status,
         input=row.input,
         output=row.output,

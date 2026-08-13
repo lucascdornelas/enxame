@@ -42,6 +42,20 @@ export default async function RunPage(props: PageProps<"/runs/[id]">) {
         </span>
       </div>
 
+      {run.parent_run_id && (
+        // The link back up the chain. Without it a pipeline of five runs is five unrelated
+        // rows in a list, and the list is where somebody looks after it has misbehaved.
+        <p className="mt-2 text-xs text-foreground/60">
+          Link {run.chain_depth} of a chain ·{" "}
+          <Link
+            href={`/runs/${run.parent_run_id}`}
+            className="underline underline-offset-2"
+          >
+            the run that started it
+          </Link>
+        </p>
+      )}
+
       <p className="mt-3 text-sm whitespace-pre-wrap text-foreground/70">{run.input}</p>
 
       {run.error && (
