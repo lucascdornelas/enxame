@@ -1,0 +1,484 @@
+# enxame — Fase 3: Conhecimento, memória e `transform` — Plano de Implementação
+
+> **Para trabalhadores agênticos:** SUB-SKILL OBRIGATÓRIA: use superpowers:subagent-driven-development (recomendado) ou superpowers:executing-plans para implementar este plano tarefa a tarefa. Os passos usam sintaxe de checkbox (`- [ ]`) para rastreamento.
+
+## Contexto
+
+As Fases 1 e 2 entregaram um agente que executa e um agente que executa **sozinho**. O que
+falta para ele ser útil sobre um domínio específico é o que a Fase 3 traz: memória entre
+execuções, documentos que ele possa consultar, e computação determinística sobre dados que
+ele não precisa ler.
+
+Entregas **F3.1 a F3.8** da §8.1 da spec (`docs/superpowers/specs/2026-08-09-enxame-design.md`
+v2.1), referências §4.2.3, §4.5, §5.3, §5.4, §7.3.3.
+
+Sobem junto três dívidas que `docs/2026-08-13-fase-2-verificacao.md` listou como urgentes, pelo
+mesmo critério que levou os `PATCH` na Fase 2 — o código que elas tocam é o código que esta
+fase já vai abrir:
+
+| Item | Por que agora |
+| --- | --- |
+| 8 — custo por execução | `runs.cost_cents` continua sem escritor, e esta fase acrescenta **duas** novas fontes de gasto (embeddings e sumarizador) que ninguém contabilizaria |
+| 3 — validar `model` contra o provedor | O `ProviderSpec` vai ser aberto de qualquer forma para o `cheap_model` do sumarizador |
+| 6 — paginação em `/runs` | O cap global de 50 sem cursor já deixou a lista ilegível na verificação anterior; testar busca semântica gera mais execuções ainda |
+
+**Fora de escopo:** teto mensal de custo e auto-pausa (F4.2), dashboard (F4.4), Langfuse
+(F4.5), `make seed` (F4.6) e subagentes (Fase 5). Este plano escreve `cost_cents`; **não**
+escreve a governança que o consome.
+
+**Tamanho.** É a maior fase do projeto: 14 tarefas contra as 8 da Fase 2. A linha de corte
+natural, se precisar, é depois da Task 6 — `transform`, custo e paginação formam um bloco
+demonstrável por si só.
+
+---
+
+## O que a base já deixou pronto, e o que ela impede
+
+Ler antes de começar. Quatro fatos mudam o desenho:
+
+1. **`pgvector/pgvector:pg16` já é a imagem do Postgres** e o volume `kb_files` já está montado
+   em `/data/files` nos serviços `api` e `worker`. A Fase 1 antecipou isso; falta o
+   `CREATE EXTENSION vector` na migração.
+2. **`jmespath` já é dependência**, usada por `HttpToolExecutor._extract` para `response_path`.
+   O `transform` não traz biblioteca nova.
+3. **`ToolDispatcher` já é despacho por `kind`** (`adapters/tool_dispatch.py`), com o comentário
+   que antecipa `transform` na Fase 3. Registrar mais uma entrada no mapa é literalmente o que
+   falta — nada acima dele aprende sobre o tipo novo.
+4. **`StepType.RETRIEVAL` já existe** em `domain/events.py` e nada o emite.
+
+E três coisas que a base **impede** hoje, cada uma resolvida por uma tarefa abaixo:
+
+- `AgentRuntime.stream(agent, user_input)` **não recebe `run_id`**. O `transform` precisa dele
+  para resolver `source_step`, e a §3.5.3 já descreve a corrotina encapsulando `(tool, run_id)`.
+- **Nenhum executor tem acesso ao banco.** `HttpToolExecutor` é adapter puro. `transform` e a
+  busca semântica precisam ler `run_steps` e `chunks_*`.
+- **O proxy do web corrompe upload binário.** `apps/web/src/app/api/[...proxy]/route.ts` lê o
+  corpo com `await request.text()` e fixa `content-type: application/json`. Um multipart passa
+  por ali sem o boundary e com os bytes decodificados como texto. Não é ajuste fino: o upload
+  simplesmente não funciona.
+
+---
+
+## Quatro decisões que a spec não fecha
+
+Resolver antes de implementar; cada uma muda código.
+
+### D1 — Como o `run_id` chega ao executor
+
+A opção de amarrar o `run_id` no construtor do dispatcher (um dispatcher por execução) parece
+mais barata, mas `POST /tools/{id}/test` constrói um dispatcher **sem execução nenhuma** — e
+um `transform` testado ali só pode usar `data` inline. Amarrar no construtor esconde essa
+diferença atrás de um `None` implícito.
+
+**Recomendação:** um terceiro parâmetro explícito.
+
+```python
+@dataclass(frozen=True)
+class ToolContext:
+    run_id: str | None = None
+
+async def execute(self, tool: Tool, payload: dict, context: ToolContext) -> ExecutionResult
+```
+
+`HttpToolExecutor` ignora. `TransformExecutor` recusa `source_step` quando `run_id is None`,
+com mensagem dizendo que fora de uma execução só há `data` inline. Muda a assinatura de
+`ToolExecutor`, `KindExecutor`, `build_structured_tools`, `build_graph`, `LangGraphRuntime.stream`,
+`AgentRuntime` e os dublês em `tests/fakes.py` — é uma tarefa mecânica larga, e é o preço de
+manter o dispatcher sem estado.
+
+### D2 — Executor com banco: sessão emprestada ou fábrica de sessão
+
+`DbRunStore` empresta a sessão do chamador, e o precedente é bom — mas **não serve aqui**. O
+`ToolNode` do LangGraph executa ferramentas **em paralelo** (a §7.1 já cobre "ferramentas em
+paralelo" como caso de teste), e `AsyncSession` não é segura para uso concorrente: duas chamadas
+`transform` simultâneas na mesma sessão dão `IllegalStateChangeError` de dentro do SQLAlchemy,
+sem nomear nada que leve ao ponto certo.
+
+**Recomendação:** executores com banco recebem a **fábrica** (`async_sessionmaker`) e abrem sessão
+curta por chamada. Escrever isso em comentário no módulo, porque a alternativa parece
+economia e é corrida.
+
+### D3 — O timeout de 1 s da expressão JMESPath (§7.3.3)
+
+`asyncio.wait_for(asyncio.to_thread(jmespath.search, ...), 1.0)` devolve o controle em 1 s e
+**deixa a thread queimando um núcleo para sempre**. Não existe interrupção de código Python
+síncrono sem matar o processo. Com `--concurrency=2` e o pool padrão de threads, algumas
+expressões patológicas esgotam o pool e o worker para de executar ferramenta nenhuma.
+
+| Opção | A favor | Contra |
+| --- | --- | --- |
+| Thread + `wait_for` | Simples; o chamador é liberado | A thread vaza; o teto é o tamanho do pool |
+| `ProcessPoolExecutor` | Realmente matável | Pickle dos dados + startup de processo por chamada |
+| Limitar a **entrada** | Ataca a causa: expressão patológica precisa de coleção grande | Não cobre expressão aninhada sobre coleção pequena |
+
+**Recomendação:** thread + `wait_for` **e** um teto de entrada (`TRANSFORM_MAX_INPUT_BYTES`,
+256 KiB, mesmo número da saída). E escrever no módulo, sem eufemismo, que o 1 s libera o
+chamador e não a CPU — é a diferença entre um limite documentado e um limite imaginado.
+
+### D4 — Catálogo de modelos: recusar ou avisar (item 3)
+
+Um catálogo fixo recusa hoje o modelo que o fornecedor lançou ontem. Mas o modo de falha atual
+já custou duas execuções reais: `provider: anthropic, model: gemini-2.5-pro` é aceito com 201 e
+falha como `404 NOT_FOUND` dentro do worker, minutos depois.
+
+**Recomendação:** `ProviderSpec.models: frozenset[str]`, publicado em `GET /providers`, e o
+formulário vira **select em vez de campo de texto** — o que mata a classe de erro na origem, não
+na validação. A API recusa por nome, listando os conhecidos. Sem escape hatch: o deployment é
+auto-hospedado e acrescentar um modelo é uma linha no registro.
+
+---
+
+# Bloco A — A ferramenta `transform` (F3.7, F3.8)
+
+## Task 1: `run_id` até o executor (D1)
+
+**Arquivos:** `domain/protocols.py`, `adapters/tool_dispatch.py`, `adapters/http_tool.py`,
+`graph/tools.py`, `graph/builder.py`, `adapters/langgraph_runtime.py`,
+`services/run_executor.py`, `tests/fakes.py`
+
+- [ ] **Passo 1: `ToolContext` no domínio, e a assinatura nova em todos os protocolos**
+
+Mecânico e largo. O objetivo é que a suíte inteira continue verde com `HttpToolExecutor`
+ignorando o contexto — nenhum comportamento novo nesta tarefa.
+
+- [ ] **Passo 2: `stream(agent, user_input, run_id)`**
+
+`RunExecutor.execute` já tem o `run_id`; ele só não o passava adiante. Atualizar
+`FakeAgentRuntime` em `tests/fakes.py` junto.
+
+- [ ] **Passo 3: Commit** — `refactor: thread the run id down to the tool executors`
+
+## Task 2: `TransformExecutor` (F3.7)
+
+**Arquivos:** `domain/models.py` (`TransformToolConfig`), `adapters/transform_tool.py`,
+`services/step_reader.py`, `db/repositories.py`
+
+- [ ] **Passo 1: Testes primeiro**, um por linha da tabela da §4.2.3 mais os limites da §7.3.3:
+
+| Caso | Comportamento exigido |
+| --- | --- |
+| `data` inline | Avalia contra `{"data": <origem>}` |
+| `source_step` | Lê `run_steps.payload` do ordinal, na **execução corrente** |
+| Ambos, ou nenhum | Erro de validação — são mutuamente exclusivos |
+| `source_step` de outra execução | Recusado **antes** da avaliação. É fronteira de isolamento |
+| `source_step` sem `run_id` (rota de teste) | Erro acionável dizendo que só `data` serve fora de uma execução |
+| Passo inexistente ou sem payload utilizável | Erro acionável; o agente corrige o ordinal |
+| Saída > `max_output_bytes` | Truncada, com marcação explícita |
+| Entrada > `TRANSFORM_MAX_INPUT_BYTES` | Erro, sem avaliar (D3) |
+| Expressão patológica | Erro por timeout de 1 s (D3) |
+| Expressão inválida | Recusada **no cadastro**, não na primeira execução |
+
+Nenhum desses casos levanta exceção: o contrato do `KindExecutor` é reportar, não levantar (I1).
+
+- [ ] **Passo 2: `input_schema` fixo**
+
+Para `kind='transform'` a plataforma **gera** o schema (§4.2.3) e ignora o que vier no corpo —
+`{source_step: integer, data: any}`. Cuidado: `graph.tools._build_model` faz fallback para `str`
+num tipo desconhecido, e `data` não declara tipo. Verificar que o modelo gerado aceita objeto e
+lista, não só string; se não aceitar, `JSON_TO_PYTHON` precisa de um caminho para "sem tipo".
+
+- [ ] **Passo 3: `StepReader`**, porta estreita no espírito de `RunStore`:
+
+```python
+async def payload_at(self, run_id: str, ordinal: int) -> dict[str, Any] | None
+```
+
+Implementação sobre `RunRepository`, com fábrica de sessão e não sessão (D2). O `WHERE` casa
+`run_id` **e** `ordinal` — a restrição de isolamento é a cláusula da query, não uma checagem
+depois de ler.
+
+- [ ] **Passo 4: Registrar no dispatcher** — `tasks/runs.py` e `api/routes/tools.py`, os dois
+  lugares que constroem `ToolDispatcher`. O de `tools.py` passa `ToolContext()` vazio.
+
+- [ ] **Passo 5: Commit** — `feat: add the transform tool kind`
+
+## Task 3: Formulário sensível ao `kind` (F3.8)
+
+**Arquivos:** `apps/web/src/app/tools/tool-form.tsx`, `src/lib/forms.ts`
+
+O que é testável mora em `src/lib/forms.ts` — é o padrão da casa, e é o que permite testar sem
+jsdom. Campos de `http` e de `transform` não se sobrepõem: um tem URL, headers e auth; o outro
+tem editor de expressão e nada mais. O `input_schema` some do formulário quando o kind é
+`transform`, porque a plataforma o gera.
+
+**Validação da expressão no cadastro** é do backend (`ToolCreate`), não do navegador: é a mesma
+compilação que a Task 2 faz, e duplicá-la em JS criaria duas gramáticas divergentes.
+
+---
+
+# Bloco B — Registro de provedores e custo
+
+## Task 4: Catálogo de modelos e `cheap_model` (item 3, prepara F3.5)
+
+**Arquivos:** `adapters/chat_models.py`, `api/routes/providers.py`, `api/schemas.py`,
+`apps/web/src/app/agents/agent-form.tsx`
+
+`ProviderSpec` ganha dois campos:
+
+```python
+models: frozenset[str]          # o catálogo — D4
+cheap_model: str                # compressão, não raciocínio (§5.3)
+```
+
+Anthropic: `claude-haiku-4-5`. Google: `gemini-2.5-flash`. O sumarizador da Task 13 lê daqui, e
+por isso a memória nunca fica indisponível por o deployment não ter a chave do provedor errado —
+que é exatamente o que a leitura literal da §5.3 (`claude-haiku-4-5` fixo) produziria.
+
+`GET /providers` publica `models`; o formulário vira select (D4). Manter o `configured: bool` do
+`ProviderOut` como está — ele é o motivo de a rota não ter campo capaz de conter uma chave.
+
+## Task 5: Preços e `cost_cents` (item 8, antecipa F4.1)
+
+**Arquivos:** `domain/pricing.py`, `db/repositories.py`, `services/db_run_store.py`,
+`services/run_executor.py`
+
+- [ ] **Passo 1: `domain/pricing.py`** — centavos por milhão de tokens, por modelo. Fórmula da §5.5:
+
+```
+custo = (entrada × taxa_entrada
+       + leitura_cache × taxa_entrada × 0.1
+       + saída × taxa_saída) / 1_000_000
+```
+
+- [ ] **Passo 2: O modelo precisa chegar ao acumulador**
+
+`RunRepository.accumulate_usage(run, event)` não sabe qual modelo gerou os tokens, e carregar o
+agente por evento é uma query por passo. O `RunExecutor` **já tem** o agente — ele o carregou. A
+correção é passar o modelo pela borda que já existe: `store.accumulate_usage(run_id, event, model)`.
+
+- [ ] **Passo 3: Modelo sem preço na tabela**
+
+Custo zero e um `WARNING` nomeando o modelo — nunca uma exceção. Um preço faltando é a tabela
+desatualizada, e derrubar uma execução por causa disso é trocar o trabalho pelo relatório sobre
+ele. O aviso é o que faz alguém atualizar a tabela.
+
+- [ ] **Passo 4:** `RunOut` publica `cost_cents`; a página da execução mostra tokens e custo no
+  rodapé, como a §6.4 descreve.
+
+## Task 6: Paginação com cursor em `/runs` (item 6)
+
+**Arquivos:** `db/repositories.py`, `api/routes/runs.py`, `api/schemas.py`,
+`apps/web/src/lib/runs.ts`, `src/app/page.tsx`
+
+Cursor sobre `(created_at, id)` conforme §4.1, `limit` padrão 50 e máximo 200, `next_cursor` no
+corpo. O par ordenado importa: `created_at` sozinho pula ou repete linhas quando duas execuções
+nascem no mesmo microssegundo — o que um tick que dispara três gatilhos vencidos produz.
+
+O filtro por `agent_id` passa a ser do **banco**, não do cliente. Hoje filtrar no cliente mostra
+zero execuções de um agente assim que houver 50 mais recentes de outros.
+
+---
+
+# Bloco C — Conhecimento (F3.1 a F3.4, F3.6)
+
+## Task 7: Schema de conhecimento (F3.1)
+
+**Arquivos:** `db/models.py`, `alembic/versions/0003_knowledge.py`
+
+`CREATE EXTENSION IF NOT EXISTS vector` primeiro — a imagem carrega o pgvector, o banco ainda
+não tem a extensão criada.
+
+Tabelas `knowledge_bases`, `documents` e `chunks_384` / `chunks_768` / `chunks_1536` conforme
+§4.5, as três geradas pelo mesmo laço de template na migração. A de 768 nasce sem modelo que a
+escreva, e é de propósito: o template torna a terceira gratuita, e a alternativa é uma migração
+por modelo novo. Índice HNSW `vector_cosine_ops` em cada.
+
+Seguir os desvios que a Fase 2 registrou: `TEXT` com `CHECK` em vez de `CREATE TYPE ... AS ENUM`,
+para `document_status`. Duas grafias do mesmo vocabulário num schema é o que aquela decisão
+evitou, e vale igual aqui.
+
+`upgrade` e `downgrade` verificados contra o Postgres do compose.
+
+## Task 8: Protocolo `Embedder` e as duas implementações (F3.3)
+
+**Arquivos:** `domain/protocols.py`, `adapters/embedders.py`, `pyproject.toml`, `Dockerfile`,
+`.env.example`
+
+- [ ] **Passo 1: O protocolo**, no espírito dos que já existem:
+
+```python
+class Embedder(Protocol):
+    dimensions: int
+    async def embed_passages(self, texts: list[str]) -> list[list[float]]: ...
+    async def embed_query(self, text: str) -> list[float]: ...
+```
+
+**Dois métodos e não um, e é o ponto da tarefa.** Os modelos E5 exigem `query: ` na consulta e
+`passage: ` no chunk; omitir degrada a qualidade **em silêncio** e é o erro mais comum com essa
+família (§5.4.2). Com um método só, o prefixo vira responsabilidade do chamador e some na
+primeira refatoração. Com dois, o modelo é a única coisa que sabe da sua própria convenção.
+Coberto por teste nos dois sentidos, como a §7.1 exige.
+
+- [ ] **Passo 2: `fastembed`** — `intfloat/multilingual-e5-small`, 384 dims. Import **dentro** da
+  função construtora, como `ProviderSpec.build` já faz: `onnxruntime` não pode entrar no processo
+  que responde `/health`.
+
+- [ ] **Passo 3: O modelo baixado na build da imagem**, não no primeiro uso. CA1 diz que
+  `docker compose up` sobe sem passo manual — tecnicamente o download automático satisfaz isso, e
+  na prática entrega uma primeira ingestão que trava dois minutos sem dizer por quê, e que falha
+  numa máquina sem rede. Uma linha no `Dockerfile` instanciando o `TextEmbedding` com
+  `FASTEMBED_CACHE_PATH` dentro da imagem resolve os dois.
+
+- [ ] **Passo 4: OpenAI** — `text-embedding-3-small`, 1536 dims, via SDK `openai` direto e **não**
+  `langchain-openai`: o que se precisa é `embed(texts) -> list[list[float]]`, e a abstração do
+  LangChain aqui só traria superfície. `OPENAI_API_KEY` é **opcional** — ausente, a base não pode
+  ser criada com esse provedor e a interface não o oferece, exatamente como `configured_providers`
+  já faz para os modelos de chat.
+
+## Task 9: Ingestão (F3.2)
+
+**Arquivos:** `services/knowledge.py`, `tasks/ingestion.py`, `adapters/local_storage.py`
+
+Task `ingest_document(document_id)`, pipeline da §5.4.1: `processing` → extração → chunking →
+embedding em lotes de 32 → gravação transacional → `ready`.
+
+- Extração: `.txt`/`.md` direto, `.pdf` via `pypdf`, `.docx` via `python-docx`. Tipo não
+  suportado → `failed` com mensagem explícita, no cadastro e não na task.
+- Chunking com `RecursiveCharacterTextSplitter` de `langchain-text-splitters` (P1: adotar
+  encanamento), separadores `["\n\n", "\n", ". ", " "]`, alvo 512 tokens e 64 de sobreposição.
+- `ChunkRepository` resolve a tabela a partir de `embedding_dim`. O `<dim>` entra na query
+  montada a partir do **registro**, jamais de entrada do usuário (§5.4.2).
+- Falha em qualquer etapa → `failed` com o erro na coluna. Reprocessar é reenviar.
+- Limites: 20 MiB por arquivo, 200 documentos por base.
+
+**A ingestão não pode derrubar o worker.** Ela divide fila com `execute_run`; um PDF de 20 MiB
+segurando o worker é uma execução agendada que não roda. Decidir e registrar: fila própria ou a
+mesma. Recomendação: a mesma nesta fase, com o soft time limit próprio da task — separar filas
+é configuração de Celery que só se paga com volume.
+
+## Task 10: Busca semântica e o passo `retrieval` (F3.4)
+
+**Arquivos:** `services/knowledge.py`, `graph/tools.py`, `adapters/langgraph_runtime.py`
+
+- [ ] **Passo 1: A restrição de dimensão única por agente**
+
+Todas as bases anexadas a um agente usam o mesmo modelo de embedding, validado **na associação**
+(§4.5). Sem isso, uma busca multi-base ordena por distâncias de cosseno que não são grandezas
+comparáveis — e produz ranking arbitrário com aparência de correção. É a validação mais
+importante da tarefa e a menos evidente.
+
+- [ ] **Passo 2: A ferramenta sintética**
+
+`search_knowledge_base(query)`, construída pelo runtime a partir das bases anexadas e **não
+persistida** em `tools` (§4.2). Exposta só quando há base anexada. A `description` enumera as
+bases e suas descrições — é o texto que decide se o modelo busca.
+
+`Agent` ganha `knowledge_bases: list[KnowledgeBaseRef]`, e `to_agent` passa a carregá-las. Query
+da §5.4.2 literalmente: `k = 5`, score mínimo `0.3`, e o `filename` no resultado — sem a origem o
+agente não pode citar a fonte.
+
+- [ ] **Passo 3: O passo `retrieval` na timeline**
+
+Aqui está o desenho que a spec não resolve. Uma ferramenta sintética volta como `ToolMessage` como
+qualquer outra, e vira `TOOL_RESULT` — mas a §4.6 quer um passo `retrieval` com
+`{query, hits: [{document, score, excerpt}]}`.
+
+O `ToolMessage` carrega `tool_call_id`, **não** o nome da ferramenta. A tradução precisa lembrar o
+par id→nome do `AIMessage` anterior, que `_translate_ai` já percorre. Quando o resultado casa com
+o nome da ferramenta de busca, emite `RETRIEVAL` com o JSON já parseado em vez de `TOOL_RESULT`.
+
+**O `TOOL_CALL` continua sendo emitido**, e isso é deliberado: `usage` viaja no primeiro evento que
+a mensagem produz (ver o comentário em `_translate_ai`), e suprimir o `tool_call` da busca perderia
+os tokens daquela iteração. A `query` é ecoada pela própria ferramenta no JSON de resultado.
+
+## Task 11: Rotas de conhecimento
+
+**Arquivos:** `api/routes/knowledge.py`, `api/schemas.py`
+
+`GET`/`POST` `/knowledge-bases`, `POST /knowledge-bases/{id}/documents` (multipart, enfileira a
+ingestão), `GET /knowledge-bases/{id}/search` (depuração).
+
+**Troca de modelo de embedding é destrutiva** (§4.5): invalida todos os vetores e exige
+reprocessamento. Tratar como tal — não é um `PATCH` comum.
+
+## Task 12: Upload através do proxy do web, e a tela (F3.6)
+
+**Arquivos:** `apps/web/src/app/api/[...proxy]/route.ts`, `src/app/knowledge-bases/`
+
+- [ ] **Passo 1: Consertar o proxy — sem isso o upload não funciona**
+
+`await request.text()` sobre bytes de PDF os corrompe, e o `content-type` fixo descarta o
+boundary do multipart. Quando o tipo não é JSON: encaminhar `request.arrayBuffer()` e repassar o
+cabeçalho original **verbatim**. Verificar também o teto de corpo do route handler do Next contra
+os 20 MiB da §7.3.4 — o padrão é menor.
+
+Cobrir com teste, ao lado do que já existe em `src/app/api/stream/[runId]/route.test.ts`.
+
+- [ ] **Passo 2: A tela** — lista, upload com progresso, status de ingestão por documento
+  (`pending`/`processing`/`ready`/`failed` com o erro visível) e a busca de depuração.
+
+O status por documento é o que torna a ingestão observável: sem ele, um PDF que falhou na extração
+é indistinguível de um que ainda está processando, e a base responde busca vazia sem explicação.
+
+---
+
+# Bloco D — Memória (F3.5)
+
+## Task 13: `update_agent_memory`
+
+**Arquivos:** `services/memory.py`, `tasks/memory.py`, migração das colunas,
+`api/routes/agents.py`
+
+Colunas de `agents` que a §4.3 pede e não existem: `memory_enabled`, `memory_summary`,
+`memory_summary_runs`, `memory_updated_at`.
+
+| Aspecto | Regra |
+| --- | --- |
+| Modelo | `cheap_model` do provedor **do agente** (Task 4) — compressão, não raciocínio |
+| Elegibilidade | Apenas `succeeded`. Registrar falhas ruidosas degrada as execuções seguintes |
+| Tamanho | Teto de 2000 caracteres, instruído no prompt **e** truncado na gravação |
+| Concorrência | `UPDATE ... WHERE memory_summary_runs = :expected`; em conflito, reenfileira |
+| Custo | Somado a `runs.cost_cents` da execução de origem (Task 5 tornou isso possível) |
+| Falha | Não fatal. Duas tentativas; esgotadas, preserva o sumário anterior e loga `WARNING` |
+| Reinicialização | `PATCH /agents/{id}` com `memory_summary: null` |
+
+**Fora do caminho crítico (I4).** Enfileirada em `tasks/runs.py` ao lado de
+`enqueue_completion_triggers`, depois do estado terminal escrito — mesmo lugar e mesmo motivo. A
+execução já acabou; a memória falhar não pode reabri-la.
+
+**O prompt pede fatos, não narrativa.** Fatos estáveis do domínio, preferências observadas, falhas
+anteriores com sua resolução. Narrativa cronológica envelhece mal e consome o orçamento de
+caracteres — está na §5.3 e precisa estar no prompt.
+
+**Montagem do system prompt (§4.3.1) muda.** `Agent.system_prompt()` hoje concatena objetivo e
+guidance. Passa a ser: objetivo, guidance, descrição das bases (estáveis, ponto de cache), depois
+`memory_summary` e contexto do gatilho (variáveis por execução). A ordem é definida pelo cache de
+prompt e inverter custa o prefixo cacheado em toda execução.
+
+---
+
+## Task 14: Verificação da fase
+
+1. Suíte unitária verde, sem tocar em provedor nem em rede
+2. Suíte de integração com Postgres e Redis de pé
+3. `alembic upgrade head` e `downgrade -1` nas migrações novas
+4. `ruff check`, `ruff format --check`, `tsc --noEmit`, `eslint`, `next build`
+5. **Ponta a ponta, que é o que prova a fase:**
+   - cadastrar `transform`, testá-la pela rota de teste com `data` inline, depois num agente real
+     com `source_step` apontando para o resultado de uma chamada HTTP anterior — e confirmar que
+     os dados **não** voltaram ao contexto;
+   - subir dois documentos numa base `fastembed`, ver o status ir a `ready`, buscar pela tela de
+     depuração, e então ver o agente chamar `search_knowledge_base` sozinho com o passo
+     `retrieval` renderizado com scores e nome do documento;
+   - rodar o mesmo agente duas vezes e confirmar que a segunda execução carrega o sumário da
+     primeira;
+   - conferir `cost_cents` preenchido, incluindo o custo do sumarizador atribuído à execução de
+     origem;
+   - `/runs` com mais de 50 execuções, e a paginação alcançando as antigas.
+6. Registrar o resultado em `docs/2026-08-13-fase-3-verificacao.md`, como as fases anteriores
+
+---
+
+## Riscos
+
+| Risco | Mitigação |
+| --- | --- |
+| Prefixos E5 omitidos degradam a busca em silêncio | Dois métodos no protocolo `Embedder`, teste nos dois sentidos (Task 8) |
+| Sessão compartilhada entre ferramentas paralelas | Fábrica de sessão por chamada, decidido em D2 e escrito no módulo |
+| Timeout de expressão que não interrompe nada | Assumido explicitamente em D3, com teto de entrada como defesa real |
+| `onnxruntime` no processo da API | Import dentro da função, como `ProviderSpec.build` já faz |
+| Primeira ingestão travando por download de modelo | Modelo baixado na build da imagem (Task 8, passo 3) |
+| Ingestão pesada bloqueando execuções agendadas | Soft time limit próprio; fila separada fica registrada como saída se aparecer |
+| Bases com modelos diferentes no mesmo agente | Validado na associação — ranking arbitrário com aparência de correção é o pior modo de falha desta fase |
+| Catálogo de modelos envelhecendo | `GET /providers` publica; formulário vira select; acrescentar é uma linha |
+| Escopo de 14 tarefas | Linha de corte após a Task 6: `transform` + custo + paginação já é demonstrável |
