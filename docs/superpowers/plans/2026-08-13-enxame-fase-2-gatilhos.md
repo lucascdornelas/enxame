@@ -6,7 +6,9 @@
 
 **Referência:** `docs/superpowers/specs/2026-08-09-enxame-design.md` (v2.1), §3.6, §4.4, §6.3. Entregas **F2.1, F2.2, F2.3, F2.5 e F2.6** da §8.1.
 
-**Escopo — o que NÃO entra:** o gatilho `agent_completion` (F2.4, encadeamento entre agentes) fica para depois. A coluna `source_agent_id`, o `on_status` e as guardas de ciclo **não** são implementados aqui, mas o `trigger_type` já nasce com o valor no enum e a tabela já nasce com as colunas nuláveis — acrescentar um tipo depois deve ser uma migração de dados vazia, não uma reescrita. Bases de conhecimento (Fase 3), custo e governança (Fase 4) e subagentes (Fase 5) seguem fora.
+**Três tipos de gatilho entram:** `cron` (agenda), `webhook` (serviço externo) e `agent_completion` (a conclusão de um agente dispara outro — F2.4, §5.2.1). O `manual` já existe desde a Fase 1.
+
+**Escopo — o que NÃO entra:** bases de conhecimento (Fase 3), custo e governança (Fase 4) e subagentes (Fase 5). O teto de custo mensal, que a spec cita como barreira final contra ciclos de encadeamento, é da Fase 4 — então nesta fase a barreira é só o `MAX_CHAIN_DEPTH`, e isso precisa estar escrito em algum lugar que o operador leia.
 
 ---
 
@@ -173,7 +175,58 @@ O token **nunca** aparece em listagem. Ele é mostrado uma vez, na criação e n
 
 ---
 
-## Task 6: Retentativa e soft time limit (F2.5)
+## Task 6: Gatilho `agent_completion` — encadeamento (F2.4)
+
+**Arquivos:** `services/chaining.py`, `tasks/chaining.py`, migração das colunas de cadeia
+
+O terceiro tipo, e o mais delicado: é o único que **um agente dispara sozinho**, sem nada externo mediando. Todo mecanismo que impede um encadeamento de rodar para sempre está aqui.
+
+- [ ] **Passo 1: Colunas de cadeia**
+
+```sql
+ALTER TABLE runs ADD COLUMN parent_run_id UUID REFERENCES runs(id) ON DELETE SET NULL;
+ALTER TABLE runs ADD COLUMN chain_depth INT NOT NULL DEFAULT 0;
+```
+
+`parent_run_id` é o que torna a cadeia auditável de ponta a ponta — sem ele, um pipeline de cinco elos é cinco execuções soltas na lista.
+
+- [ ] **Passo 2: Fora do caminho crítico (invariante I4)**
+
+Ao término de uma execução, enfileirar `fire_completion_triggers(run_id)` — **uma task própria, depois do estado terminal escrito**. Não pode acontecer dentro do `finally` do `RunExecutor`: aquele bloco existe para garantir que nenhuma execução fique em `running`, e pendurar nele uma consulta a gatilhos e N enfileiramentos é transformar a garantia do I3 em algo que depende de encadeamento funcionar.
+
+- [ ] **Passo 3: Seleção e disparo**
+
+Gatilhos com `type='agent_completion'`, `source_agent_id` igual ao agente da execução, e `on_status` contendo o status final. Repare que `on_status` é um array e o default é `{succeeded}` — encadear a partir de uma falha é legítimo (um agente de notificação de erro) e precisa ser exprimível.
+
+O `input_template` acessa a execução de origem, não um payload:
+
+```
+{{ source.output }}   {{ source.run_id }}   {{ source.status }}
+```
+
+- [ ] **Passo 4: As guardas, e um teste por guarda**
+
+| Guarda | Comportamento |
+| --- | --- |
+| `chain_depth >= MAX_CHAIN_DEPTH` | O encadeamento cessa; a execução registra `chain_depth_exceeded`. **Não é falha da execução atual** — ela terminou bem, o que não aconteceu foi o próximo elo |
+| Ciclo detectado no cadastro | **Aviso, não bloqueio.** Um agente que reprocessa até a validação passar é um ciclo intencional e legítimo; o requisito é que nenhum ciclo exista sem teto |
+| Agente de destino pausado | A execução encadeada nasce `failed` com `agent_paused`, para que a cadeia permaneça **visível**. Silenciar o elo esconde o pipeline quebrado |
+
+- [ ] **Passo 5: Idempotência do elo — a spec não fecha isto**
+
+`fire_completion_triggers` é uma task Celery com `task_acks_late`, então **pode ser reentregue**, e uma reentrega criaria um segundo elo para cada gatilho. O índice único `(trigger_id, idempotency_key)` já existe para o webhook e serve aqui sem nada novo: **a chave é o `run_id` de origem**. O mesmo par (gatilho, execução de origem) produz um elo e só um, quantas vezes a task for entregue.
+
+Isto não está na spec e é a diferença entre um pipeline confiável e um que duplica trabalho quando um worker morre na hora errada.
+
+- [ ] **Passo 6: Commit**
+
+```
+feat: fire a chained run when an agent completes
+```
+
+---
+
+## Task 7: Retentativa e soft time limit (F2.5)
 
 Auditar o que existe antes de escrever: a Fase 1 **removeu** o `autoretry_for=(ConnectionError,)` porque `execute_run` não é idempotente e um retry reexecutava uma execução pela metade — e porque `ConnectionError` builtin não pega queda de socket de Postgres nem de Redis, então o retry quase nunca disparava. Com o `claim` no lugar, uma reentrega é recusada em vez de duplicar; é isso que torna a retentativa segura agora, e a task precisa dizer isso.
 
@@ -181,12 +234,15 @@ O tratamento de `SoftTimeLimitExceeded` da Fase 1 é **código morto**: a exceç
 
 ---
 
-## Task 7: Tela `/triggers` (F2.6)
+## Task 8: Tela `/triggers` (F2.6)
 
 - Formulário por tipo — os campos de cron e de webhook não se sobrepõem
 - **Preview de cron**: as próximas 5 ocorrências no timezone escolhido, calculadas pelo backend. Uma expressão cron é escrita errado com frequência e em silêncio; o preview é a única coisa que transforma isso em erro visível antes do primeiro disparo
 - A URL do webhook copiável, mostrada uma vez
 - Estado do gatilho: `next_run_at`, `last_run_at`, e link para as execuções que ele gerou
+- **Visualização da cadeia** para `agent_completion`: qual agente dispara qual, e o aviso
+  quando o cadastro fecha um ciclo. Uma cadeia que só existe como linhas numa tabela é
+  ilegível exatamente quando alguém precisa entendê-la — depois que ela fez algo errado
 
 Ofertar só o que funciona, como o seletor de provedor faz: um gatilho de um agente pausado deve dizer isso no cadastro.
 
@@ -210,3 +266,5 @@ Ofertar só o que funciona, como o seletor de provedor faz: um gatilho de um age
 | Token vazado por log ou proxy | Não registrar o caminho; rota de regeneração |
 | Payload externo no prompt do modelo | Injeção de prompt é inerente ao recurso; payload bruto no histórico para auditoria |
 | Tick sobreposto disparando em duplicidade | `FOR UPDATE SKIP LOCKED`, com teste de integração concorrente |
+| Encadeamento em ciclo consumindo orçamento | `MAX_CHAIN_DEPTH` é a **única** barreira nesta fase — o teto de custo mensal é da Fase 4. Aviso de ciclo no cadastro, e o limite visível na interface |
+| Reentrega de `fire_completion_triggers` duplicando elos | Idempotência com o `run_id` de origem como chave |
