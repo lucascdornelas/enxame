@@ -13,16 +13,17 @@
  * the sentence is composed in one place rather than in each form — three forms wording the
  * same refusal three ways is the other half of the same problem.
  *
- * This module is also where the tools screen's behaviour lives, rather than in the
- * component that renders it. Not for tidiness: the test runner is configured for plain
- * modules under `src`, so logic reachable without a renderer is logic that gets tested,
- * and the alternative — pulling in a DOM environment and a rendering library to reach four
+ * This module is also where the forms' behaviour lives, rather than in the components that
+ * render them. Not for tidiness: the test runner is configured for plain modules under
+ * `src`, so logic reachable without a renderer is logic that gets tested, and the
+ * alternative — pulling in a DOM environment and a rendering library to reach a handful of
  * pure functions through a form element — buys assertions about markup that no one asked
- * for. What is left in the component is the part that would only ever be asserted by
- * rendering it anyway.
+ * for. What is left in the components is the part that would only ever be asserted by
+ * rendering it anyway: which of the two answers below the agent form shows is decided here,
+ * how it is worded and where it sits is not.
  */
 
-import { ApiError, type ToolCreate } from "./api";
+import { ApiError, type Provider, type ProviderCatalogue, type ToolCreate } from "./api";
 
 /** Why a submission did not go through — and, the point of the type, whose problem it is. */
 export type Failure =
@@ -177,4 +178,124 @@ function blankFor(type: unknown): unknown {
       // anything it does not recognise, so a string is what the run would have expected.
       return "";
   }
+}
+
+/**
+ * Where the agent form can start — or, as the other arm, why it cannot start at all.
+ *
+ * A union rather than a list with an `available` flag beside it, because the difference is
+ * not a detail of the same screen: with no key anywhere, every field the form could render
+ * would be collecting values for a request the API answers 422 to, and `usable: false` is
+ * what stops a component reaching `provider` when there is no honest value for it. The
+ * compiler enforces the branch that a boolean would only suggest.
+ */
+export type ProviderChoice =
+  | {
+      usable: true;
+      /** Pickable: this deployment holds a key for each of these. */
+      configured: Provider[];
+      /** Supported, keyless, and shown anyway — see `unconfiguredLabel` for why. */
+      unconfigured: Provider[];
+      /** What the provider box starts on. */
+      provider: string;
+      /** What the model box starts on. */
+      model: string;
+    }
+  | {
+      usable: false;
+      /** Every variable that would make the form usable, for whoever edits `.env`. */
+      needs: string[];
+    };
+
+/**
+ * The catalogue as the form has to read it.
+ *
+ * The order of `items` is the API's, which sorts them so a select box does not reorder
+ * itself between releases; re-sorting here would be a second opinion about the same
+ * question. `needs` is sorted, and separately, because it is read while editing a file
+ * rather than while looking at this list.
+ */
+export function providerChoice(catalogue: ProviderCatalogue): ProviderChoice {
+  const configured = catalogue.items.filter((provider) => provider.configured);
+  if (configured.length === 0) {
+    return { usable: false, needs: catalogue.items.map((entry) => entry.key_env_var).sort() };
+  }
+
+  // The deployment's stated default can itself be unconfigured — `DEFAULT_PROVIDER` and the
+  // key variables are separate lines in `.env`, and nothing makes them agree — so it is
+  // honoured only when it is available. Starting on it regardless would open the form on
+  // the one choice guaranteed to be refused, which is the failure this whole route exists
+  // to prevent; falling back to the first configured entry starts on one that works.
+  const start = configured.find((entry) => entry.name === catalogue.default_provider) ?? configured[0];
+
+  return {
+    usable: true,
+    configured,
+    unconfigured: catalogue.items.filter((provider) => !provider.configured),
+    provider: start.name,
+    model: defaultModelFor(catalogue, start.name),
+  };
+}
+
+/**
+ * The model to offer for a provider.
+ *
+ * The deployment's `default_model` wins, but only for the provider it was set alongside:
+ * `DEFAULT_MODEL` is that provider's model, and carrying it over to the other one hands
+ * Anthropic a Gemini identifier — accepted at creation, since the API stores `model` as a
+ * free string, and discovered as a failed run. For any other provider the registry's own
+ * `default_model` is the only value known to belong to it.
+ */
+export function defaultModelFor(catalogue: ProviderCatalogue, provider: string): string {
+  if (provider === catalogue.default_provider) return catalogue.default_model;
+  // The `??` is for a name that is in no catalogue at all, which the select box cannot
+  // produce; the deployment's default is a poor answer but a shorter path than propagating
+  // an undefined into a form field.
+  return (
+    catalogue.items.find((entry) => entry.name === provider)?.default_model ??
+    catalogue.default_model
+  );
+}
+
+/** Whether a model string is one this form could have put in the box itself. */
+function isOffered(catalogue: ProviderCatalogue, model: string): boolean {
+  return (
+    model === catalogue.default_model ||
+    catalogue.items.some((provider) => provider.default_model === model)
+  );
+}
+
+/**
+ * What the model box should hold after the operator picks `provider`.
+ *
+ * The rule is that the box follows the provider until the operator overrules it, and what
+ * counts as overruling is decided from the value rather than from a `touched` flag beside
+ * it. The flag was the first shape and it is wrong in the case that matters: it treats a
+ * default the operator merely retyped as their own, so switching provider then keeps a
+ * model identifier the new provider has never heard of — the exact mistake this rule is
+ * meant to correct. Reading the value has one cost, that hand-typing another provider's
+ * default is not recognised as deliberate, and that is a value the form is right to
+ * replace anyway.
+ */
+export function modelForProvider(
+  catalogue: ProviderCatalogue,
+  provider: string,
+  current: string,
+): string {
+  // Whitespace only is not a choice, and `required` on the input does not catch it.
+  const typed = current.trim();
+  if (typed !== "" && !isOffered(catalogue, typed)) return current;
+  return defaultModelFor(catalogue, provider);
+}
+
+/**
+ * How an unpickable provider reads in the list.
+ *
+ * Listed rather than filtered out, which is the API's decision as much as this one: it
+ * returns the unconfigured entries instead of hiding them. A shorter select is a screen on
+ * which "why can I not pick Anthropic?" has no answer anywhere in the product, and the
+ * answer is one line in a file — so the option stays, disabled, carrying the variable.
+ */
+export function unconfiguredLabel(provider: Provider): string {
+  return `${provider.name} — needs ${provider.key_env_var}`;
 }

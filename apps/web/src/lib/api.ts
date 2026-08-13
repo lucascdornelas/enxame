@@ -164,6 +164,29 @@ export type ToolTestResult = {
   status_code: number | null;
 };
 
+/**
+ * One provider, as much of it as the API is willing to describe.
+ *
+ * There is no field here that could hold a key, and that is deliberate on both sides: the
+ * interface needs to know *whether* this deployment can call a provider, never with what.
+ * `key_env_var` is not key material — it is a constant in the API's source, the same string
+ * `.env.example` documents — and it is here so that "anthropic is unavailable" can be said
+ * together with what would make it available.
+ */
+export type Provider = {
+  name: string;
+  configured: boolean;
+  key_env_var: string;
+  default_model: string;
+};
+
+/** The catalogue, plus what a fresh agent form should start on. */
+export type ProviderCatalogue = {
+  default_provider: string;
+  default_model: string;
+  items: Provider[];
+};
+
 export type Agent = {
   id: string;
   name: string;
@@ -220,6 +243,18 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ input }),
     }),
+
+  /**
+   * What this deployment can be asked to call.
+   *
+   * The one list here that is not unwrapped to its `items`, because the envelope is half the
+   * answer. `AgentCreate` defaults `provider` and `model` to literals in the API's own
+   * source, which a deployment that set `DEFAULT_PROVIDER` to the other supported one does
+   * not use — so a form that dropped `default_provider` would have to either hard-code a
+   * guess or omit the field and let the guess be made for it, and a deployment holding only
+   * the key the literal does not name earns a 422 on every submission either way.
+   */
+  listProviders: () => request<ProviderCatalogue>("/providers"),
 
   listAgents: () => request<{ items: Agent[] }>("/agents").then((r) => r.items),
   createAgent: (body: AgentCreate) =>

@@ -136,6 +136,68 @@ describe("requests", () => {
     await expect(api.listTools()).resolves.toEqual([{ id: "t1" }]);
   });
 
+  test("the provider catalogue is kept whole, envelope and all", async () => {
+    // Not `.items`, unlike every other list. `default_provider` is how the form learns which
+    // provider this deployment actually starts on, and a client that unwrapped the envelope
+    // would leave the form to hard-code the API's source-level literal instead.
+    const catalogue = {
+      default_provider: "google",
+      default_model: "gemini-2.5-pro",
+      items: [
+        {
+          name: "anthropic",
+          configured: false,
+          key_env_var: "ANTHROPIC_API_KEY",
+          default_model: "claude-opus-5",
+        },
+        {
+          name: "google",
+          configured: true,
+          key_env_var: "GOOGLE_API_KEY",
+          default_model: "gemini-2.5-pro",
+        },
+      ],
+    };
+    const spy = respondWith(json(catalogue));
+
+    await expect(api.listProviders()).resolves.toEqual(catalogue);
+
+    expect(spy.mock.calls[0][0]).toBe("http://localhost:8000/api/v1/providers");
+  });
+
+  test("the provider catalogue is a plain GET, with no key asked for anywhere", async () => {
+    const spy = respondWith(json({ default_provider: "google", default_model: "m", items: [] }));
+
+    await api.listProviders();
+
+    const [url, init] = spy.mock.calls[0];
+    // The whole point of the route is that a key is never in flight: no query string can ask
+    // for one, and no body can carry one back.
+    expect(url).toBe("http://localhost:8000/api/v1/providers");
+    expect(init?.method).toBeUndefined();
+    expect(init?.body).toBeUndefined();
+  });
+
+  test("an agent is created with the provider and model the form chose", async () => {
+    const spy = respondWith(json({ id: "1" }, 201));
+
+    await api.createAgent({
+      name: "a",
+      objective: "o",
+      provider: "anthropic",
+      model: "claude-opus-5",
+    });
+
+    expect(spy.mock.calls[0][1]?.body).toBe(
+      JSON.stringify({
+        name: "a",
+        objective: "o",
+        provider: "anthropic",
+        model: "claude-opus-5",
+      }),
+    );
+  });
+
   test("a 204 resolves without trying to parse an empty body", async () => {
     respondWith(new Response(null, { status: 204 }));
 

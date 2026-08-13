@@ -1,7 +1,7 @@
 import Link from "next/link";
 
 import { ApiFailure } from "@/components/api-failure";
-import { api, type Agent, type Tool } from "@/lib/api";
+import { api, type Agent, type ProviderCatalogue, type Tool } from "@/lib/api";
 
 import { AgentForm } from "./agent-form";
 
@@ -12,10 +12,21 @@ export const dynamic = "force-dynamic";
 export default async function AgentsPage() {
   let agents: Agent[];
   let tools: Tool[];
+  let providers: ProviderCatalogue;
   try {
-    // In parallel: the form needs the catalogue to offer checkboxes, and the list needs it
-    // to turn each agent's `tool_ids` into names. One round trip either way.
-    [agents, tools] = await Promise.all([api.listAgents(), api.listTools()]);
+    // In parallel: the form needs the tool catalogue to offer checkboxes, the list needs it
+    // to turn each agent's `tool_ids` into names, and the form needs the providers to offer
+    // only the ones this deployment holds a key for. One round trip either way.
+    //
+    // Fetched here rather than in the client component: `/providers` is a plain read that a
+    // server component can make before the page is sent, and doing it in an effect would
+    // render a provider box with nothing in it first — which is a select an operator can
+    // reach and change before it knows what the choices are.
+    [agents, tools, providers] = await Promise.all([
+      api.listAgents(),
+      api.listTools(),
+      api.listProviders(),
+    ]);
   } catch (thrown) {
     return <ApiFailure title="Agents" error={thrown} />;
   }
@@ -29,7 +40,10 @@ export default async function AgentsPage() {
         the system prompt.
       </p>
 
-      <AgentForm tools={tools.map((tool) => ({ id: tool.id, name: tool.name }))} />
+      <AgentForm
+        tools={tools.map((tool) => ({ id: tool.id, name: tool.name }))}
+        providers={providers}
+      />
 
       <ul className="mt-8 space-y-3">
         {agents.map((agent) => (
@@ -44,7 +58,13 @@ export default async function AgentsPage() {
                   {agent.status}
                 </span>
               )}
-              <span className="ml-auto font-mono text-xs text-foreground/60">{agent.model}</span>
+              {/* The provider is shown beside the model now that there is more than one of
+                  them: `model` is a free string on the API's side, so an agent can carry an
+                  identifier that names no provider at all, and the pair is what says which
+                  client a run will build. */}
+              <span className="ml-auto font-mono text-xs text-foreground/60">
+                {agent.provider}/{agent.model}
+              </span>
             </div>
 
             <p className="mt-2 text-sm whitespace-pre-wrap text-foreground/70">{agent.objective}</p>

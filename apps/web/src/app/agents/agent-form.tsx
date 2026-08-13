@@ -3,23 +3,79 @@
 import { useRouter } from "next/navigation";
 import { useId, useState, type FormEvent } from "react";
 
-import { api } from "@/lib/api";
-import { describeFailure, failureFrom } from "@/lib/forms";
+import { api, type ProviderCatalogue } from "@/lib/api";
+import {
+  defaultModelFor,
+  describeFailure,
+  failureFrom,
+  modelForProvider,
+  providerChoice,
+  unconfiguredLabel,
+  type ProviderChoice,
+} from "@/lib/forms";
+
+type Tools = { id: string; name: string }[];
+
+/** The arm of `ProviderChoice` that has something to render a form from. */
+type UsableChoice = Extract<ProviderChoice, { usable: true }>;
 
 /**
- * Register an agent.
+ * Register an agent — or explain why this deployment cannot yet register one.
+ *
+ * The split into two components is the `usable` branch made structural. The fields below
+ * are meaningless without a provider to send them with, and a component that rendered them
+ * anyway would hold a `provider` state with no honest value in it; putting the hooks on the
+ * far side of the branch means the unusable case has no form state to be wrong about.
+ */
+export function AgentForm({ tools, providers }: { tools: Tools; providers: ProviderCatalogue }) {
+  const choice = providerChoice(providers);
+
+  if (!choice.usable) {
+    return (
+      <div
+        role="status"
+        className="rounded border border-amber-500/40 bg-amber-500/10 p-4 text-sm"
+      >
+        <p className="font-medium">No provider is configured in this deployment.</p>
+        <p className="mt-2 text-foreground/70">
+          An agent is a model to call, so nothing created here could run: the API refuses a
+          provider whose key it does not hold, and it refuses it at this form rather than at
+          the first run.{" "}
+          {choice.needs.length > 0
+            ? `Set ${choice.needs.join(" or ")} and restart the API.`
+            : "The API reports no supported providers at all, which is a fault on its side."}
+        </p>
+      </div>
+    );
+  }
+
+  return <AgentDraft tools={tools} catalogue={providers} choice={choice} />;
+}
+
+/**
+ * The form itself.
  *
  * Through `api.createAgent` for the same reason the tool form goes through the client: the
- * two refusals this form earns — 409 for a name already taken, 422 naming a `tool_id` that
- * is not registered — are sentences the API already wrote, and a hand-rolled `fetch` would
- * show them as the JSON they arrived in.
+ * refusals this form earns — 409 for a name already taken, 422 naming a `tool_id` that is
+ * not registered — are sentences the API already wrote, and a hand-rolled `fetch` would show
+ * them as the JSON they arrived in.
  */
-export function AgentForm({ tools }: { tools: { id: string; name: string }[] }) {
+function AgentDraft({
+  tools,
+  catalogue,
+  choice,
+}: {
+  tools: Tools;
+  catalogue: ProviderCatalogue;
+  choice: UsableChoice;
+}) {
   const router = useRouter();
   const fieldId = useId();
 
   const [name, setName] = useState("");
   const [objective, setObjective] = useState("");
+  const [provider, setProvider] = useState(choice.provider);
+  const [model, setModel] = useState(choice.model);
   const [selected, setSelected] = useState<string[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
@@ -28,6 +84,14 @@ export function AgentForm({ tools }: { tools: { id: string; name: string }[] }) 
     setSelected((current) =>
       current.includes(id) ? current.filter((other) => other !== id) : [...current, id],
     );
+  }
+
+  function chooseProvider(next: string) {
+    setProvider(next);
+    // The model box follows the provider, on the rule in `modelForProvider` rather than on
+    // one written here: leaving the previous provider's identifier in the box is a 201
+    // followed by a run that fails on a model the new provider has never heard of.
+    setModel((current) => modelForProvider(catalogue, next, current));
   }
 
   async function submit(event: FormEvent) {
@@ -45,10 +109,21 @@ export function AgentForm({ tools }: { tools: { id: string; name: string }[] }) 
       await api.createAgent({
         name: name.trim(),
         objective: objective.trim(),
+        // Sent rather than omitted even when they match what the operator was shown. The
+        // API's own defaults are literals in its source, not this deployment's settings, so
+        // omitting the pair asks for whichever provider that literal names — which need not
+        // be one this deployment has a key for.
+        provider,
+        // A box holding only spaces passes `required` and would be stored as a model no
+        // provider offers; the default the operator was already looking at is the closer
+        // answer to what they meant.
+        model: model.trim() || defaultModelFor(catalogue, provider),
         tool_ids: selected,
       });
       setName("");
       setObjective("");
+      setProvider(choice.provider);
+      setModel(choice.model);
       setSelected([]);
       router.refresh();
     } catch (thrown) {
@@ -90,6 +165,56 @@ export function AgentForm({ tools }: { tools: { id: string; name: string }[] }) 
         />
       </div>
 
+      <div className="grid gap-3 sm:grid-cols-2">
+        <div>
+          <label htmlFor={`${fieldId}-provider`} className="block text-sm font-medium">
+            Provider
+          </label>
+          <select
+            id={`${fieldId}-provider`}
+            className="mt-1 w-full rounded border border-foreground/20 bg-transparent p-2"
+            value={provider}
+            onChange={(event) => chooseProvider(event.target.value)}
+          >
+            {choice.configured.map((entry) => (
+              <option key={entry.name} value={entry.name}>
+                {entry.name}
+              </option>
+            ))}
+            {/* Disabled rather than absent: the API lists these on purpose, and an operator
+                who cannot find Anthropic in a shorter list has nowhere to read why. */}
+            {choice.unconfigured.map((entry) => (
+              <option key={entry.name} value={entry.name} disabled>
+                {unconfiguredLabel(entry)}
+              </option>
+            ))}
+          </select>
+          {choice.unconfigured.length > 0 && (
+            <p className="mt-1 text-xs text-foreground/60">
+              A greyed-out provider has no key in this deployment. Set the variable it names
+              and restart the API to make it selectable.
+            </p>
+          )}
+        </div>
+
+        <div>
+          <label htmlFor={`${fieldId}-model`} className="block text-sm font-medium">
+            Model
+          </label>
+          <input
+            id={`${fieldId}-model`}
+            className="mt-1 w-full rounded border border-foreground/20 bg-transparent p-2 font-mono text-sm"
+            value={model}
+            onChange={(event) => setModel(event.target.value)}
+            required
+          />
+          <p className="mt-1 text-xs text-foreground/60">
+            Changing the provider moves this to that provider&apos;s default. A model you
+            typed yourself is kept.
+          </p>
+        </div>
+      </div>
+
       <fieldset className="space-y-1">
         <legend className="text-sm font-medium">Tools</legend>
         {tools.length === 0 && (
@@ -110,7 +235,9 @@ export function AgentForm({ tools }: { tools: { id: string; name: string }[] }) 
       </fieldset>
 
       <p className="text-xs text-foreground/60">
-        Provider, model and iteration limit take the API&apos;s defaults in this phase.
+        The iteration limit still takes the API&apos;s default in this phase. Provider
+        parameters are not offered here either; each provider accepts its own set, so they
+        are not one field.
       </p>
 
       {error && (

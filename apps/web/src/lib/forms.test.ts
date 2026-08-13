@@ -10,15 +10,20 @@
 
 import { describe, expect, test } from "vitest";
 
-import { ApiError } from "./api";
+import { ApiError, type Provider, type ProviderCatalogue } from "./api";
 import {
   blankInputFor,
+  defaultModelFor,
   describeFailure,
   failureFrom,
+  modelForProvider,
   parseJsonObject,
+  providerChoice,
   toolFromDraft,
+  unconfiguredLabel,
   type Failure,
   type Parsed,
+  type ProviderChoice,
   type ToolDraft,
 } from "./forms";
 
@@ -201,5 +206,172 @@ describe("the test box's starting value", () => {
     expect(blankInputFor({ type: "object" })).toBe("{}");
     expect(blankInputFor({ properties: [] })).toBe("{}");
     expect(blankInputFor({ properties: null })).toBe("{}");
+  });
+});
+
+/** One entry of the catalogue, defaulted to the shape `GET /providers` actually returns. */
+function anthropic(configured: boolean): Provider {
+  return {
+    name: "anthropic",
+    configured,
+    key_env_var: "ANTHROPIC_API_KEY",
+    default_model: "claude-opus-5",
+  };
+}
+
+function google(configured: boolean): Provider {
+  return {
+    name: "google",
+    configured,
+    key_env_var: "GOOGLE_API_KEY",
+    default_model: "gemini-2.5-pro",
+  };
+}
+
+/**
+ * A catalogue in the API's own order (`sorted(PROVIDERS)`), with both keys present.
+ *
+ * Overrides rather than arguments, so each test spoils exactly one thing — the same shape
+ * the tool draft above uses.
+ */
+function catalogue(overrides: Partial<ProviderCatalogue> = {}): ProviderCatalogue {
+  return {
+    default_provider: "google",
+    default_model: "gemini-2.5-pro",
+    items: [anthropic(true), google(true)],
+    ...overrides,
+  };
+}
+
+/** The usable arm, and a check that the choice was usable at all. */
+function usable(choice: ProviderChoice): Extract<ProviderChoice, { usable: true }> {
+  if (!choice.usable) throw new Error(`expected a usable choice, needs ${choice.needs.join(", ")}`);
+  return choice;
+}
+
+function names(providers: Provider[]): string[] {
+  return providers.map((provider) => provider.name);
+}
+
+describe("where the agent form starts", () => {
+  test("it opens on the provider and model this deployment says it defaults to", () => {
+    const choice = usable(providerChoice(catalogue()));
+
+    expect(choice.provider).toBe("google");
+    expect(choice.model).toBe("gemini-2.5-pro");
+  });
+
+  test("only a provider with a key is offered, and the other one is still listed", () => {
+    const choice = usable(providerChoice(catalogue({ items: [anthropic(false), google(true)] })));
+
+    // Whole lists, not `toContain`: an implementation that offered both would satisfy a
+    // containment check on the configured one, and offering a keyless provider is the one
+    // mistake this function exists to prevent.
+    expect(names(choice.configured)).toEqual(["google"]);
+    expect(names(choice.unconfigured)).toEqual(["anthropic"]);
+  });
+
+  test("the API's order is kept, so the select box does not reorder itself", () => {
+    const choice = usable(providerChoice(catalogue({ items: [google(true), anthropic(true)] })));
+
+    expect(names(choice.configured)).toEqual(["google", "anthropic"]);
+  });
+
+  test("a default provider with no key is not what the form opens on", () => {
+    // `DEFAULT_PROVIDER=anthropic` with only `GOOGLE_API_KEY` set: honouring it would open
+    // the form on the one choice `AgentCreate` is guaranteed to answer 422 for.
+    const choice = usable(
+      providerChoice(
+        catalogue({
+          default_provider: "anthropic",
+          default_model: "claude-opus-5",
+          items: [anthropic(false), google(true)],
+        }),
+      ),
+    );
+
+    expect(choice.provider).toBe("google");
+    // And the model follows the provider it landed on, rather than staying on the default
+    // model of the provider it refused to start with.
+    expect(choice.model).toBe("gemini-2.5-pro");
+  });
+
+  test("with no key anywhere there is no form, and every variable is named", () => {
+    // Deliberately not in the API's order: this list is read while editing `.env`, so it is
+    // sorted on its own terms rather than left in whatever order the catalogue arrived in.
+    const choice = providerChoice(catalogue({ items: [google(false), anthropic(false)] }));
+
+    expect(choice).toEqual({
+      usable: false,
+      needs: ["ANTHROPIC_API_KEY", "GOOGLE_API_KEY"],
+    });
+  });
+
+  test("a catalogue with no providers at all is unusable rather than an exception", () => {
+    expect(providerChoice(catalogue({ items: [] }))).toEqual({ usable: false, needs: [] });
+  });
+});
+
+describe("the model a provider defaults to", () => {
+  test("the deployment's own default wins for the provider it was set with", () => {
+    // `DEFAULT_MODEL` naming something other than the registry's default for that provider
+    // is the whole reason the envelope carries it.
+    const deployment = catalogue({ default_model: "gemini-2.5-flash" });
+
+    expect(defaultModelFor(deployment, "google")).toBe("gemini-2.5-flash");
+  });
+
+  test("the deployment's default is never carried to the other provider", () => {
+    const deployment = catalogue({ default_model: "gemini-2.5-flash" });
+
+    // `gemini-2.5-flash` would be stored without complaint — `model` is a free string on
+    // the API's side — and discovered as a failed run.
+    expect(defaultModelFor(deployment, "anthropic")).toBe("claude-opus-5");
+  });
+
+  test("a name in no catalogue falls back rather than producing undefined", () => {
+    expect(defaultModelFor(catalogue(), "openai")).toBe("gemini-2.5-pro");
+  });
+});
+
+describe("the model box following the provider", () => {
+  test("a default the form put there is replaced by the new provider's", () => {
+    expect(modelForProvider(catalogue(), "anthropic", "gemini-2.5-pro")).toBe("claude-opus-5");
+  });
+
+  test("a model the operator typed is kept", () => {
+    expect(modelForProvider(catalogue(), "anthropic", "claude-haiku-4-5")).toBe("claude-haiku-4-5");
+  });
+
+  test("an empty box takes the default rather than staying empty", () => {
+    expect(modelForProvider(catalogue(), "anthropic", "")).toBe("claude-opus-5");
+  });
+
+  test("a box holding only spaces is not a choice either", () => {
+    // `required` on the input accepts it, and it would be stored as a model no provider
+    // offers.
+    expect(modelForProvider(catalogue(), "google", "   ")).toBe("gemini-2.5-pro");
+  });
+
+  test("the deployment's default counts as the form's, not as the operator's", () => {
+    // It is what the box was opened on, so switching provider has to move it — even though
+    // no provider entry lists it as its own default.
+    const deployment = catalogue({ default_model: "gemini-2.5-flash" });
+
+    expect(modelForProvider(deployment, "anthropic", "gemini-2.5-flash")).toBe("claude-opus-5");
+  });
+
+  test("re-picking the provider already selected leaves a typed model alone", () => {
+    expect(modelForProvider(catalogue(), "google", "gemini-3-pro-preview")).toBe(
+      "gemini-3-pro-preview",
+    );
+  });
+});
+
+describe("naming a provider that cannot be picked", () => {
+  test("the label carries the variable that would enable it", () => {
+    // The whole string: "anthropic" alone is a substring of every wording this could take,
+    // including one that dropped the variable and left the operator nowhere to go.
+    expect(unconfiguredLabel(anthropic(false))).toBe("anthropic — needs ANTHROPIC_API_KEY");
   });
 });
