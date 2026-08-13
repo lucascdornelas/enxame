@@ -44,7 +44,7 @@ from enxame.adapters.http_tool import HttpToolExecutor
 from enxame.adapters.langgraph_runtime import LangGraphRuntime
 from enxame.adapters.redis_bus import RedisEventBus
 from enxame.adapters.tool_dispatch import ToolDispatcher
-from enxame.db.base import get_session_factory
+from enxame.db.base import dispose_engine, get_session_factory
 from enxame.domain.models import ToolKind
 from enxame.services.db_run_store import DbRunStore
 from enxame.services.run_executor import RunExecutor
@@ -70,6 +70,19 @@ async def _run(run_id: str) -> None:
         # session; closing it in a ``finally`` is what keeps a failed run from leaking a
         # connection on every retry a worker sees.
         await bus.close()
+        # And the pool, for a reason that only shows on the *second* run a worker process
+        # handles. ``execute_run`` calls ``asyncio.run``, which builds a fresh event loop per
+        # task, while ``db.base`` caches the engine in a module global — so the pool outlives
+        # the loop its connections were opened on, and the next task borrows a connection
+        # whose transport belongs to a loop that is closed. It surfaces as
+        # ``RuntimeError: got Future attached to a different loop``, from inside asyncio,
+        # naming nothing that would lead a reader to a database pool.
+        #
+        # Disposed here rather than made loop-aware in ``db.base``, because the global is
+        # right for the two processes that keep one loop for their lifetime — the API and
+        # anything under uvicorn. It is this caller that is unusual, and this is where the
+        # unusual part is paid for.
+        await dispose_engine()
 
 
 @celery_app.task(name=RUN_TASK_NAME)
