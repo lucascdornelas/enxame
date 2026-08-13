@@ -15,7 +15,13 @@ from __future__ import annotations
 import pytest
 
 from enxame.config import Settings
-from enxame.tasks.celery_app import HARD_TIME_LIMIT_MARGIN_SECONDS, _config, build_celery_app
+from enxame.tasks.beat import TICK_TASK_NAME
+from enxame.tasks.celery_app import (
+    HARD_TIME_LIMIT_MARGIN_SECONDS,
+    TICK_INTERVAL_SECONDS,
+    _config,
+    build_celery_app,
+)
 
 REDIS_URL = "redis://redis:6379/0"
 
@@ -99,7 +105,32 @@ def test_the_worker_is_told_which_module_defines_its_tasks() -> None:
     fresh app: with ``include`` the registry holds ``enxame.execute_run`` after
     ``import_default_modules``; with autodiscovery it holds nothing.
     """
-    assert _config(make_settings())["include"] == ["enxame.tasks.runs"]
+    assert _config(make_settings())["include"] == ["enxame.tasks.runs", "enxame.tasks.beat"]
+
+
+def test_the_beat_publishes_the_tick_and_nothing_else() -> None:
+    """Celery Beat reads a static schedule; this platform's schedules are rows.
+
+    One entry, for ever (D7, §3.6). A second one here would be a schedule that only exists
+    after a deploy, which is precisely what ``tick`` reading the table exists to avoid.
+    """
+    schedule = _config(make_settings())["beat_schedule"]
+
+    assert list(schedule) == ["tick"]
+    assert schedule["tick"]["task"] == TICK_TASK_NAME
+    assert schedule["tick"]["schedule"] == float(TICK_INTERVAL_SECONDS)
+
+
+def test_a_backlog_of_ticks_is_dropped_rather_than_run() -> None:
+    """Every tick does the same thing — look at what is due *now*.
+
+    So a beat that was down for an hour must not publish sixty of them: the first one to run
+    catches up every schedule the others would have fired, and the other fifty-nine are
+    fifty-nine sweeps of the runs table for nothing.
+    """
+    schedule = _config(make_settings())["beat_schedule"]
+
+    assert schedule["tick"]["options"]["expires"] == float(TICK_INTERVAL_SECONDS)
 
 
 def test_a_run_is_acknowledged_only_after_the_worker_is_through_it() -> None:

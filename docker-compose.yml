@@ -76,6 +76,24 @@ services:
       redis: {condition: service_healthy}
       migrate: {condition: service_completed_successfully}
 
+  # One process, one entry in its schedule: it publishes `tick` every 60 seconds and nothing
+  # else (§3.6). Everything a `tick` does is read from the database, because the schedules are
+  # rows an operator creates through the interface and a beat reads static configuration.
+  #
+  # Exactly one replica. A second beat is a second publisher of the same entry, and the two
+  # would fire every due schedule twice — `tick` itself is protected against overlap by
+  # `FOR UPDATE SKIP LOCKED`, but that is a guard against a slow tick, not a licence to run
+  # two beats.
+  beat:
+    build: ./apps/api
+    env_file: [.env]
+    command: ["celery", "-A", "enxame.tasks.celery_app", "beat", "--loglevel=INFO"]
+    restart: unless-stopped
+    depends_on:
+      postgres: {condition: service_healthy}
+      redis: {condition: service_healthy}
+      migrate: {condition: service_completed_successfully}
+
   web:
     build: ./apps/web
     # No `env_file`, unlike every service above. This one needs exactly one variable, and
@@ -94,8 +112,6 @@ services:
     # works.
     depends_on:
       api: {condition: service_healthy}
-
-# The `beat` service arrives in Phase 2 with the `tick` task.
 
 volumes:
   pgdata:

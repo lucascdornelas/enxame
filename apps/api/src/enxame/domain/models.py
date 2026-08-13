@@ -176,6 +176,11 @@ class RunStatus(StrEnum):
 # three already import.
 AGENT_PAUSED = "agent_paused"
 
+# Why a run that was running has been ended by somebody other than the worker that owned it:
+# that worker is gone. Written by the tick's sweep and by nothing else — a live worker always
+# records its own outcome, so this word appearing at all means a process died mid-run.
+WORKER_LOST = "worker_lost"
+
 
 class TriggerType(StrEnum):
     CRON = "cron"

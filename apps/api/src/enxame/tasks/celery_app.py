@@ -54,14 +54,45 @@ from enxame.config import Settings, get_settings
 # to record why the run ended, before the process is killed outright.
 HARD_TIME_LIMIT_MARGIN_SECONDS = 60
 
-# Imported by the worker at startup, which is the only thing that puts the run task in its
-# registry. Not imported here: that module imports this one.
-TASK_MODULES = ["enxame.tasks.runs"]
+# Imported by the worker at startup, which is the only thing that puts the tasks in its
+# registry. Not imported here: those modules import this one.
+TASK_MODULES = ["enxame.tasks.runs", "enxame.tasks.beat"]
+
+# How often the beat publishes ``tick``. The tick's own work is bounded by what is due, so
+# this is the resolution of every schedule in the system: a cron expression naming a minute
+# fires within a minute of it, and nothing finer than that is expressible.
+TICK_INTERVAL_SECONDS = 60
+
+
+def _beat_schedule() -> dict[str, Any]:
+    """The beat's entire schedule: one entry, for ever.
+
+    Celery Beat reads a *static* schedule from configuration, and this platform's schedules
+    are rows an operator creates at runtime through a form — so the beat cannot know about
+    them (D7, §3.6). It publishes ``tick``, and ``tick`` reads the table. A second entry here
+    would be a schedule that only exists after a deploy, which is the thing this design
+    exists to avoid.
+
+    The task is named by string rather than imported: this module is imported *by*
+    ``tasks.beat``, and importing it back would be a cycle.
+    """
+    return {
+        "tick": {
+            "task": "enxame.tick",
+            "schedule": float(TICK_INTERVAL_SECONDS),
+            # Dropped rather than queued if the beat was down and several are owed. They all
+            # do the same thing — look at what is due now — so a backlog of ticks is a
+            # backlog of identical work, and the schedules they would have fired are caught
+            # up by the first one that runs.
+            "options": {"expires": float(TICK_INTERVAL_SECONDS)},
+        }
+    }
 
 
 def _config(settings: Settings) -> dict[str, Any]:
     return {
         "include": TASK_MODULES,
+        "beat_schedule": _beat_schedule(),
         "broker_url": settings.redis_url,
         "result_backend": settings.redis_url,
         "task_serializer": "json",

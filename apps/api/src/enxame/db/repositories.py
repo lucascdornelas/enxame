@@ -23,7 +23,15 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from enxame.db.models import AgentRow, AgentToolRow, RunRow, RunStepRow, ToolRow, TriggerRow
 from enxame.domain.events import AgentEvent
-from enxame.domain.models import Agent, RunStatus, Tool, ToolKind, Trigger, TriggerType
+from enxame.domain.models import (
+    WORKER_LOST,
+    Agent,
+    RunStatus,
+    Tool,
+    ToolKind,
+    Trigger,
+    TriggerType,
+)
 
 RUN_LIST_LIMIT = 50
 
@@ -120,6 +128,59 @@ class TriggerRepository:
             select(TriggerRow).where(TriggerRow.webhook_token == token)
         )
         return result.scalars().first()
+
+    async def claim_due(self, now: datetime) -> list[TriggerRow]:
+        """Every cron trigger that is due, locked against any other tick reading them.
+
+        ``FOR UPDATE SKIP LOCKED`` and not a plain select. Two ticks can overlap — the beat
+        publishes one a minute and a tick that takes longer than that is a tick still
+        running when the next arrives — and both would otherwise read the same due rows and
+        fire each of them twice. ``SKIP LOCKED`` rather than plain ``FOR UPDATE`` because the
+        second tick has nothing to wait for: the rows the first one holds are being dealt
+        with, and blocking would only make the overlap longer.
+
+        The lock lives until the caller's transaction ends, which is why the caller moves
+        ``next_run_at`` forward and commits *before* firing anything — see
+        ``services.trigger_scheduler.run_due_schedules``.
+        """
+        result = await self._session.execute(
+            select(TriggerRow)
+            .where(
+                TriggerRow.type == str(TriggerType.CRON),
+                TriggerRow.enabled.is_(True),
+                TriggerRow.next_run_at <= now,
+            )
+            .with_for_update(skip_locked=True)
+        )
+        return list(result.scalars())
+
+    async def completion_triggers_for(self, agent_id: uuid.UUID, status: str) -> list[TriggerRow]:
+        """The enabled links that this agent finishing in this status should follow.
+
+        ``on_status`` is an array and the containment test is done in the database rather
+        than in Python: the alternative reads every completion trigger in the table on every
+        finished run.
+        """
+        result = await self._session.execute(
+            select(TriggerRow).where(
+                TriggerRow.type == str(TriggerType.AGENT_COMPLETION),
+                TriggerRow.enabled.is_(True),
+                TriggerRow.source_agent_id == agent_id,
+                TriggerRow.on_status.contains([status]),
+            )
+        )
+        return list(result.scalars())
+
+    async def mark_fired(
+        self, row: TriggerRow, *, fired_at: datetime, next_run_at: datetime
+    ) -> None:
+        row.last_run_at = fired_at
+        row.next_run_at = next_run_at
+        await self._session.flush()
+
+    async def disable(self, row: TriggerRow) -> None:
+        row.enabled = False
+        await self._session.flush()
 
     async def create(self, **fields: Any) -> TriggerRow:
         """Insert a trigger from named columns. See ``ToolRepository.create`` on ``fields``."""
@@ -294,6 +355,29 @@ def _claim_update(run_id: uuid.UUID) -> Update:
     )
 
 
+def _sweep_update(cutoff: datetime) -> Update:
+    """The statement that ends runs whose worker is never coming back.
+
+    This is the other half of ``_claim_update``, and it is the half Phase 1 did not have. A
+    worker killed mid-run leaves its run in ``running`` with nothing left to write to it —
+    the process that would have recorded the failure is the one that died — and because
+    ``claim`` only matches a *pending* run, every redelivery of that task is then refused.
+    Refusing is right; it is what stops a run being executed and paid for twice. But without
+    this sweep the run is refused for ever, and the row is the closest thing this system has
+    to corrupted data.
+
+    ``failed`` with ``worker_lost`` rather than ``cancelled``, as the design says (§5.6):
+    nobody cancelled it. The cutoff is the caller's, computed from ``RUN_SOFT_TIME_LIMIT``,
+    and it has to be generous — a run swept while it is still going would be marked failed
+    under a worker that then goes on to write a real terminal state over the top.
+    """
+    return (
+        update(RunRow)
+        .where(RunRow.status == str(RunStatus.RUNNING), RunRow.started_at < cutoff)
+        .values(status=str(RunStatus.FAILED), error=WORKER_LOST, finished_at=datetime.now(UTC))
+    )
+
+
 def _abandon_update(run_id: uuid.UUID, error: str) -> Update:
     """The statement that ends a run nobody was told to execute — conditional, like the claim.
 
@@ -386,6 +470,15 @@ class RunRepository:
         """
         result = await self._session.execute(_claim_update(run_id))
         return result.rowcount == 1
+
+    async def sweep_orphans(self, cutoff: datetime) -> int:
+        """End every run left ``running`` since before ``cutoff``, answering how many.
+
+        The count is returned so the tick can log it: a sweep that finds runs is a worker
+        having died, which is worth knowing about even though the recovery is automatic.
+        """
+        result = await self._session.execute(_sweep_update(cutoff))
+        return result.rowcount
 
     async def abandon(self, run_id: uuid.UUID, error: str) -> bool:
         """Fail a run that never reached a worker, reporting whether this caller did it.
