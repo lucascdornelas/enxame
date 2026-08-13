@@ -64,11 +64,13 @@ O `Trigger` do domínio é onde as restrições condicionais por tipo viram mens
 - `cron` sem `timezone`, ou com timezone que não existe na IANA, é recusado
 - `webhook` nasce com token; o token **não** é aceito do usuário
 - um `input_template` é obrigatório em ambos
-- `agent_completion` é recusado nesta versão, nomeando o tipo (mesmo padrão de `UnsupportedProviderError`)
+- `agent_completion` exige `source_agent_id`; sem ele é recusado. `on_status` tem default
+  `{succeeded}` e não pode ser lista vazia — um gatilho que nunca dispara é quase sempre
+  um engano, e é mais barato recusar no cadastro do que investigar depois
 
 - [ ] **Passo 2: Tabela e migração**
 
-Seguir §4.4 literalmente, incluindo `source_agent_id`, `on_status` e `next_run_at` — nuláveis, sem uso nesta fase. As restrições condicionais são `CHECK` no banco **e** validação Pydantic na API: o banco é a garantia, a API é a mensagem.
+Seguir §4.4 literalmente. `source_agent_id` e `on_status` são usados pela Task 6; `next_run_at` e `last_run_at`, pela Task 2. As restrições condicionais são `CHECK` no banco **e** validação Pydantic na API: o banco é a garantia, a API é a mensagem.
 
 Duas colunas novas em `runs`, que a Fase 1 não criou:
 
