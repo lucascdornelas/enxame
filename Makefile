@@ -1,6 +1,6 @@
 # Shortcuts for the compose stack. `make up` needs a `.env`: copy `.env.example` and fill in
 # at least one of ANTHROPIC_API_KEY and GOOGLE_API_KEY.
-.PHONY: up down logs migrate test test-integration test-all lint
+.PHONY: up down logs migrate test test-integration test-all lint web check check-all
 
 up:
 	docker compose up --build -d
@@ -37,3 +37,23 @@ test-all: test test-integration
 
 lint:
 	cd apps/api && uv run ruff check . && uv run ruff format --check .
+
+# The web half of the gate, in the order that fails cheapest first: the unit tests before
+# the type check, and `next build` last because it is the slowest by a wide margin and
+# almost never the first thing to break.
+web:
+	cd apps/web && npm test && npx tsc --noEmit && npm run lint && npm run build
+
+# One command for everything that runs without a server, which is the point of it existing.
+# Six commands across two directories was the previous answer, and a checkpoint that costs
+# six commands is a checkpoint that gets skipped — the gate has to be cheaper than the
+# temptation to trust the last one.
+#
+# `test-integration` is deliberately *not* here, for the same reason `addopts` deselects
+# those tests by default: this has to stay runnable on a machine with no Postgres. A gate
+# that goes red for want of infrastructure is a gate whose red nobody reads.
+check: test lint web
+
+# The full gate, for the block boundaries and before anything is called finished. Needs the
+# compose stack up: `make up` first.
+check-all: check test-integration
