@@ -5234,9 +5234,27 @@ git commit -m "feat: detalhe do agente e timeline de execução em tempo real"
 
 ## Task 24: Verificação final da fase
 
-> **Inventário do que nunca foi executado** (fechado ao fim da Task 23). Docker não estava
-> disponível em nenhuma das tasks 20–23, então tudo abaixo está escrito, tipado e
-> compilado — e nunca rodou. Esta task existe para confrontar exatamente esta lista.
+> **RESULTADO DA VERIFICAÇÃO** (13/08, com Docker de pé). O inventário abaixo foi escrito
+> ao fim da Task 23, quando nada havia rodado. Confrontado item a item:
+>
+> - ✅ **`make up` roda.** As cinco imagens sobem; `depends_on` respeita a ordem
+>   postgres → migrate (sai) → api (healthy) → web. `curl localhost:8000/health` →
+>   `{"postgres":true,"redis":true}` (CA1).
+> - ✅ **Os 26 testes de integração passam**, e passam **repetidamente** — dois defeitos
+>   reais foram descobertos aqui e corrigidos: o engine em global de módulo compartilhado
+>   entre event loops do pytest, e nomes fixos num banco que persiste.
+> - ✅ **As páginas renderizam contra uma API viva** — `/`, `/tools` e `/agents` respondem
+>   200, o proxy BFF `/api/tools` alcança a API e devolve dados reais, e o painel de "nenhum
+>   provedor configurado" aparece corretamente quando não há chave.
+> - ✅ **O worker registra `enxame.execute_run`** e fica `ready` — a correção do
+>   `autodiscover_tasks` da Task 16 confirmada contra um broker de verdade.
+> - ❌ **O passo 6 continua pendente**: nenhuma chamada real a provedor jamais aconteceu.
+>   CA3 (criar pela interface) e CA4 (timeline ao vivo com `tool_call` e `tool_result`)
+>   dependem dele. É a única coisa que falta para a fase fechar.
+> - ⏸️ Segue sem cobertura: harness de componente (sem jsdom/RTL), reconexão do
+>   `EventSource` após queda, e os quatro `StepType` que nada emite.
+
+> **Inventário original** (escrito ao fim da Task 23, antes de qualquer execução):
 >
 > 1. **`make up` nunca rodou.** Nenhuma imagem foi construída: nem a da API, nem a do
 >    `web`. O Dockerfile do frontend, o usuário não-root, o `.next/standalone`, o binding
