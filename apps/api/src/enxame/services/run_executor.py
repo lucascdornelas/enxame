@@ -156,7 +156,7 @@ class RunExecutor:
         error: str | None = "the run ended without reporting an outcome"
 
         try:
-            async for event in self._runtime.stream(agent, user_input):
+            async for event in self._runtime.stream(agent, user_input, run_id):
                 # The stored step's ordinal travels with the published event. A copy rather
                 # than an assignment: the event belongs to the runtime that yielded it, and
                 # the store has already read the version without it — mutating it here would

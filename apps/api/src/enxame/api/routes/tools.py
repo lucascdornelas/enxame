@@ -29,6 +29,7 @@ from enxame.api.schemas import (
 from enxame.db.models import ToolRow
 from enxame.db.repositories import ToolRepository, to_tool
 from enxame.domain.models import ToolKind
+from enxame.domain.protocols import ToolContext
 
 router = APIRouter(prefix="/tools", tags=["tools"])
 
@@ -141,13 +142,18 @@ async def test_tool(
     A failed call is a 200 carrying ``is_error``, not an HTTP failure: the dispatcher's
     contract is that it reports rather than raises, and the operator asked what happens
     when this tool is called — "it answers 500" is the answer, not an error in answering.
+
+    The context is the empty one, and this is the only caller entitled to it: there is no
+    run here. A ``transform`` tested through this route can therefore only be given inline
+    data — ``source_step`` has no history to point into — and it says so rather than
+    resolving against some other run's steps.
     """
     row = await ToolRepository(session).get(tool_id)
     if row is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, detail=TOOL_NOT_FOUND)
 
     dispatcher = ToolDispatcher(executors={ToolKind.HTTP: HttpToolExecutor()})
-    result = await dispatcher.execute(to_tool(row), payload.input)
+    result = await dispatcher.execute(to_tool(row), payload.input, ToolContext())
     return ToolTestResponse(
         content=result.content, is_error=result.is_error, status_code=result.status_code
     )

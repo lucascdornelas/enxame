@@ -299,8 +299,10 @@ async def test_testing_a_tool_hands_the_dispatcher_the_translated_row(
         def __init__(self, executors: dict[Any, Any]) -> None:
             seen.append(executors)
 
-        async def execute(self, tool: Any, payload: dict[str, Any]) -> ExecutionResult:
-            seen.append((tool, payload))
+        async def execute(
+            self, tool: Any, payload: dict[str, Any], context: Any
+        ) -> ExecutionResult:
+            seen.append((tool, payload, context))
             return ExecutionResult(content="order 42 is shipped", is_error=False, status_code=200)
 
     monkeypatch.setattr(routes, "ToolDispatcher", FakeDispatcher)
@@ -311,7 +313,7 @@ async def test_testing_a_tool_hands_the_dispatcher_the_translated_row(
             f"/api/v1/tools/{TOOL_ID}/test", json={"input": {"order_id": "42"}}
         )
 
-    tool, sent = seen[1]
+    tool, sent, context = seen[1]
     assert response.json() == {
         "content": "order 42 is shipped",
         "is_error": False,
@@ -326,6 +328,11 @@ async def test_testing_a_tool_hands_the_dispatcher_the_translated_row(
     assert tool.id == str(TOOL_ID)
     assert tool.config == CONFIG
     assert sent == {"order_id": "42"}
+    # No run id, because there is no run: this route calls a tool on its own. It is the
+    # only caller in the system entitled to the empty context, and pinning it here is what
+    # stops a later edit from inventing one — a fabricated id would let a ``transform``
+    # tested from this page read another run's steps.
+    assert context.run_id is None
 
 
 async def test_a_tool_that_failed_is_still_a_successful_test(
@@ -343,7 +350,9 @@ async def test_a_tool_that_failed_is_still_a_successful_test(
         def __init__(self, executors: dict[Any, Any]) -> None:
             pass
 
-        async def execute(self, tool: Any, payload: dict[str, Any]) -> ExecutionResult:
+        async def execute(
+            self, tool: Any, payload: dict[str, Any], context: Any
+        ) -> ExecutionResult:
             return ExecutionResult(content="The tool responded 500", is_error=True, status_code=500)
 
     monkeypatch.setattr(routes, "ToolDispatcher", FailingDispatcher)

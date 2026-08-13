@@ -20,9 +20,12 @@ from langgraph.errors import GraphRecursionError
 
 from enxame.adapters.http_tool import ExecutionResult
 from enxame.domain.models import Agent, Tool, ToolKind
+from enxame.domain.protocols import ToolContext
 from enxame.graph.builder import IterationLimitExceeded, build_graph
 from enxame.graph.tools import ERROR_PREFIX
 from tests.fakes import FakeChatModel
+
+CONTEXT = ToolContext(run_id="0192f0c0-0000-7000-8000-0000000000fe")
 
 SCHEMA: dict[str, Any] = {
     "type": "object",
@@ -38,9 +41,13 @@ class StubDispatcher:
         self.content = content
         self.is_error = is_error
         self.calls: list[tuple[str, dict[str, Any]]] = []
+        self.contexts: list[ToolContext] = []
 
-    async def execute(self, tool: Tool, payload: dict[str, Any]) -> ExecutionResult:
+    async def execute(
+        self, tool: Tool, payload: dict[str, Any], context: ToolContext
+    ) -> ExecutionResult:
         self.calls.append((tool.name, payload))
+        self.contexts.append(context)
         return ExecutionResult(content=self.content, is_error=self.is_error, status_code=200)
 
 
@@ -82,7 +89,7 @@ async def run(graph: Any, text: str = "where is my order 42?") -> dict[str, Any]
 async def test_an_agent_without_tools_answers_directly() -> None:
     """One pass through the model and out; there is no tools node to route to."""
     model = FakeChatModel(responses=[AIMessage(content="Your order was delivered.")])
-    graph = build_graph(make_agent(with_tool=False), model, StubDispatcher())
+    graph = build_graph(make_agent(with_tool=False), model, StubDispatcher(), CONTEXT)
 
     state = await run(graph)
 
@@ -100,7 +107,7 @@ async def test_a_tool_call_is_executed_and_the_model_answers_from_its_result() -
         responses=[tool_call_message(), AIMessage(content="Delivered on the 3rd.")]
     )
     dispatcher = StubDispatcher()
-    graph = build_graph(make_agent(), model, dispatcher)
+    graph = build_graph(make_agent(), model, dispatcher, CONTEXT)
 
     state = await run(graph)
 
@@ -124,7 +131,7 @@ async def test_every_tool_call_in_one_reply_is_executed() -> None:
     )
     model = FakeChatModel(responses=[parallel, AIMessage(content="Both were delivered.")])
     dispatcher = StubDispatcher()
-    graph = build_graph(make_agent(), model, dispatcher)
+    graph = build_graph(make_agent(), model, dispatcher, CONTEXT)
 
     await run(graph)
 
@@ -142,7 +149,7 @@ async def test_a_failed_tool_reaches_the_model_marked_as_a_failure() -> None:
         responses=[tool_call_message(), AIMessage(content="I could not reach the order system.")]
     )
     dispatcher = StubDispatcher(content="service unavailable", is_error=True)
-    graph = build_graph(make_agent(), model, dispatcher)
+    graph = build_graph(make_agent(), model, dispatcher, CONTEXT)
 
     state = await run(graph)
 
@@ -159,7 +166,7 @@ async def test_the_system_prompt_leads_every_call_not_only_the_first() -> None:
     reads a tool result — driven by an agent with no objective and no guidance.
     """
     model = FakeChatModel(responses=[tool_call_message(), AIMessage(content="Done.")])
-    graph = build_graph(make_agent(), model, StubDispatcher())
+    graph = build_graph(make_agent(), model, StubDispatcher(), CONTEXT)
 
     await run(graph)
 
@@ -172,7 +179,7 @@ async def test_the_system_prompt_leads_every_call_not_only_the_first() -> None:
 async def test_the_tools_are_bound_to_the_model() -> None:
     """An unbound tool is invisible: the model cannot call what it was never offered."""
     model = FakeChatModel(responses=[AIMessage(content="Done.")])
-    graph = build_graph(make_agent(), model, StubDispatcher())
+    graph = build_graph(make_agent(), model, StubDispatcher(), CONTEXT)
 
     await run(graph)
 
@@ -188,7 +195,7 @@ async def test_a_model_that_only_asks_for_tools_hits_the_iteration_ceiling() -> 
     one short of.
     """
     model = FakeChatModel(responses=[tool_call_message()])
-    graph = build_graph(make_agent(max_iterations=3), model, StubDispatcher())
+    graph = build_graph(make_agent(max_iterations=3), model, StubDispatcher(), CONTEXT)
 
     with pytest.raises(IterationLimitExceeded):
         await run(graph)
@@ -205,7 +212,7 @@ async def test_the_ceiling_still_fires_at_the_default_iteration_count() -> None:
     executor records as ``failed`` rather than ``exhausted``.
     """
     model = FakeChatModel(responses=[tool_call_message()])
-    graph = build_graph(make_agent(), model, StubDispatcher())
+    graph = build_graph(make_agent(), model, StubDispatcher(), CONTEXT)
 
     with pytest.raises(IterationLimitExceeded):
         await run(graph)
@@ -220,7 +227,7 @@ async def test_the_graph_stops_itself_when_the_counter_cannot_reach_the_ceiling(
     production, thousands of paid ones — before anything stopped it.
     """
     model = FakeChatModel(responses=[tool_call_message()])
-    graph = build_graph(make_agent(max_iterations=3), model, StubDispatcher())
+    graph = build_graph(make_agent(max_iterations=3), model, StubDispatcher(), CONTEXT)
 
     with pytest.raises(GraphRecursionError):
         await graph.ainvoke({"messages": [HumanMessage(content="hi")], "iteration": -100})

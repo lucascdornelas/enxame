@@ -20,6 +20,7 @@ from enxame.adapters.templating import (
 )
 from enxame.config import get_settings
 from enxame.domain.models import AuthType, HttpToolConfig, Tool, ToolKind
+from enxame.domain.protocols import ToolContext
 
 TRUNCATION_NOTICE = "\n\n[response truncated for exceeding the size limit]"
 
@@ -80,8 +81,16 @@ class HttpToolExecutor:
             settings.tool_allow_private_ips if allow_private is None else allow_private
         )
 
-    async def execute(self, tool: Tool, payload: dict[str, Any]) -> ExecutionResult:
-        """Call ``tool`` with ``payload`` and return the outcome, never raising."""
+    async def execute(
+        self, tool: Tool, payload: dict[str, Any], context: ToolContext
+    ) -> ExecutionResult:
+        """Call ``tool`` with ``payload`` and return the outcome, never raising.
+
+        ``context`` is accepted and ignored. An HTTP call is the same call whichever run
+        asked for it, and the parameter is here because the dispatcher reaches every kind
+        through one signature — dropping it from this executor alone would make the
+        protocol something each implementation negotiates separately.
+        """
         try:
             return await self._execute(tool, payload)
         except Exception as exc:  # noqa: BLE001 - the invariant is the reason this exists

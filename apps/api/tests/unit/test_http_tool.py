@@ -27,8 +27,14 @@ import respx
 
 from enxame.adapters.http_tool import ExecutionResult, HttpToolExecutor
 from enxame.domain.models import Tool, ToolKind
+from enxame.domain.protocols import ToolContext
 
 SCHEMA = {"type": "object", "properties": {"id": {"type": "string"}}, "required": ["id"]}
+
+# One value for every call in this file, because none of them is about it: an HTTP call is
+# the same call whichever run asked for it, and this executor accepts the context only so
+# that the dispatcher can reach every kind through one signature.
+CONTEXT = ToolContext(run_id="0192f0c0-0000-7000-8000-0000000000fc")
 
 PUBLIC_IP = "93.184.216.34"
 PRIVATE_IP = "10.0.0.5"
@@ -84,7 +90,7 @@ async def test_successful_call_returns_the_body() -> None:
     with respx.mock(assert_all_called=False) as router:
         route = router.route().mock(return_value=httpx.Response(200, text="order-42"))
 
-        result = await executor().execute(make_tool(), {"id": "42"})
+        result = await executor().execute(make_tool(), {"id": "42"}, CONTEXT)
 
     assert result == ExecutionResult(content="order-42", is_error=False, status_code=200)
     assert route.call_count == 1
@@ -95,7 +101,9 @@ async def test_response_path_extracts_the_fragment() -> None:
     with respx.mock(assert_all_called=False) as router:
         router.route().mock(return_value=httpx.Response(200, json={"data": {"items": [1, 2, 3]}}))
 
-        result = await executor().execute(make_tool(response_path="data.items"), {"id": "42"})
+        result = await executor().execute(
+            make_tool(response_path="data.items"), {"id": "42"}, CONTEXT
+        )
 
     assert result.is_error is False
     assert json.loads(result.content) == [1, 2, 3]
@@ -105,7 +113,7 @@ async def test_server_error_becomes_an_error_result_not_an_exception() -> None:
     with respx.mock(assert_all_called=False) as router:
         router.route().mock(return_value=httpx.Response(503, text="upstream down"))
 
-        result = await executor().execute(make_tool(), {"id": "42"})
+        result = await executor().execute(make_tool(), {"id": "42"}, CONTEXT)
 
     assert result.is_error is True
     assert result.status_code == 503
@@ -117,7 +125,7 @@ async def test_timeout_becomes_an_error_result() -> None:
     with respx.mock(assert_all_called=False) as router:
         router.route().mock(side_effect=httpx.ReadTimeout("read timed out"))
 
-        result = await executor().execute(make_tool(), {"id": "42"})
+        result = await executor().execute(make_tool(), {"id": "42"}, CONTEXT)
 
     assert result.is_error is True
     assert result.status_code is None
@@ -131,7 +139,7 @@ async def test_redirect_is_not_followed() -> None:
             return_value=httpx.Response(302, headers={"Location": "http://169.254.169.254/"})
         )
 
-        result = await executor().execute(make_tool(), {"id": "42"})
+        result = await executor().execute(make_tool(), {"id": "42"}, CONTEXT)
 
     assert result.is_error is True
     assert result.status_code == 302
@@ -143,7 +151,7 @@ async def test_oversized_response_is_truncated() -> None:
     with respx.mock(assert_all_called=False) as router:
         router.route().mock(return_value=httpx.Response(200, text="x" * 500))
 
-        result = await executor(max_response_bytes=100).execute(make_tool(), {"id": "42"})
+        result = await executor(max_response_bytes=100).execute(make_tool(), {"id": "42"}, CONTEXT)
 
     assert result.is_error is False
     assert result.content.startswith("x" * 100)
@@ -186,7 +194,7 @@ async def test_reading_stops_once_the_limit_is_crossed() -> None:
     with respx.mock(assert_all_called=False) as router:
         router.route().mock(return_value=httpx.Response(200, content=body))
 
-        result = await executor(max_response_bytes=2500).execute(make_tool(), {"id": "42"})
+        result = await executor(max_response_bytes=2500).execute(make_tool(), {"id": "42"}, CONTEXT)
 
     assert body.emitted == 3
     assert result.is_error is False
@@ -205,7 +213,7 @@ async def test_a_redirect_is_refused_without_reading_its_body() -> None:
             )
         )
 
-        result = await executor().execute(make_tool(), {"id": "42"})
+        result = await executor().execute(make_tool(), {"id": "42"}, CONTEXT)
 
     assert result.is_error is True
     assert result.status_code == 302
@@ -234,7 +242,7 @@ async def test_a_tool_cannot_ask_for_more_time_than_the_ceiling() -> None:
     with respx.mock(assert_all_called=False) as router:
         route = router.route().mock(return_value=httpx.Response(200, text="ok"))
 
-        result = await executor(max_timeout=30).execute(tool, {"id": "42"})
+        result = await executor(max_timeout=30).execute(tool, {"id": "42"}, CONTEXT)
 
     assert result.is_error is False
     assert effective_timeout(route) == 30
@@ -247,7 +255,7 @@ async def test_a_tool_may_ask_for_less_than_the_ceiling() -> None:
     with respx.mock(assert_all_called=False) as router:
         route = router.route().mock(return_value=httpx.Response(200, text="ok"))
 
-        result = await executor(max_timeout=30).execute(tool, {"id": "42"})
+        result = await executor(max_timeout=30).execute(tool, {"id": "42"}, CONTEXT)
 
     assert result.is_error is False
     assert effective_timeout(route) == 5
@@ -261,7 +269,7 @@ async def test_the_ceiling_comes_from_the_settings(monkeypatch: pytest.MonkeyPat
     with respx.mock(assert_all_called=False) as router:
         route = router.route().mock(return_value=httpx.Response(200, text="ok"))
 
-        result = await executor().execute(tool, {"id": "42"})
+        result = await executor().execute(tool, {"id": "42"}, CONTEXT)
 
     assert result.is_error is False
     assert effective_timeout(route) == 7
@@ -272,7 +280,7 @@ async def test_private_address_is_blocked_before_any_request() -> None:
         route = router.route()
 
         result = await HttpToolExecutor(resolver=private_resolver).execute(
-            make_tool(), {"id": "42"}
+            make_tool(), {"id": "42"}, CONTEXT
         )
 
     assert result.is_error is True
@@ -286,7 +294,7 @@ async def test_missing_placeholder_becomes_an_error_result() -> None:
     with respx.mock(assert_all_called=False) as router:
         route = router.route()
 
-        result = await executor().execute(make_tool(), {"wrong_key": "42"})
+        result = await executor().execute(make_tool(), {"wrong_key": "42"}, CONTEXT)
 
     assert result.is_error is True
     assert "Input error" in result.content
@@ -307,7 +315,7 @@ async def test_request_is_sent_to_the_validated_address_keeping_the_hostname() -
     with respx.mock(assert_all_called=False) as router:
         route = router.route().mock(return_value=httpx.Response(200, text="ok"))
 
-        await executor().execute(make_tool(), {"id": "42"})
+        await executor().execute(make_tool(), {"id": "42"}, CONTEXT)
 
     request = route.calls.last.request
     assert request.url.host == PUBLIC_IP
@@ -331,7 +339,7 @@ async def test_the_hostname_is_resolved_exactly_once() -> None:
         route = router.route().mock(return_value=httpx.Response(200, text="ok"))
 
         result = await HttpToolExecutor(resolver=counting_resolver).execute(
-            make_tool(), {"id": "42"}
+            make_tool(), {"id": "42"}, CONTEXT
         )
 
     assert result.is_error is False
@@ -349,7 +357,7 @@ async def test_bearer_secret_reaches_the_request(monkeypatch: pytest.MonkeyPatch
     with respx.mock(assert_all_called=False) as router:
         route = router.route().mock(return_value=httpx.Response(200, text="ok"))
 
-        result = await executor().execute(tool, {"id": "42"})
+        result = await executor().execute(tool, {"id": "42"}, CONTEXT)
 
     assert result.is_error is False
     assert route.calls.last.request.headers["authorization"] == "Bearer s3cr3t-token"
@@ -362,7 +370,7 @@ async def test_header_secret_reaches_the_named_header(monkeypatch: pytest.Monkey
     with respx.mock(assert_all_called=False) as router:
         route = router.route().mock(return_value=httpx.Response(200, text="ok"))
 
-        result = await executor().execute(tool, {"id": "42"})
+        result = await executor().execute(tool, {"id": "42"}, CONTEXT)
 
     assert result.is_error is False
     assert route.calls.last.request.headers["x-api-key"] == "s3cr3t-token"
@@ -379,7 +387,7 @@ async def test_query_secret_reaches_the_query_string(monkeypatch: pytest.MonkeyP
     with respx.mock(assert_all_called=False) as router:
         route = router.route().mock(return_value=httpx.Response(200, text="ok"))
 
-        result = await executor().execute(tool, {"id": "42"})
+        result = await executor().execute(tool, {"id": "42"}, CONTEXT)
 
     assert result.is_error is False
     request = route.calls.last.request
@@ -393,7 +401,7 @@ async def test_missing_secret_becomes_an_error_result() -> None:
     with respx.mock(assert_all_called=False) as router:
         route = router.route()
 
-        result = await executor().execute(tool, {"id": "42"})
+        result = await executor().execute(tool, {"id": "42"}, CONTEXT)
 
     assert result.is_error is True
     assert "Authentication error" in result.content
@@ -414,7 +422,7 @@ async def test_a_tool_cannot_read_a_secret_outside_the_tool_namespace() -> None:
     with respx.mock(assert_all_called=False) as router:
         route = router.route()
 
-        result = await executor().execute(tool, {"id": "42"})
+        result = await executor().execute(tool, {"id": "42"}, CONTEXT)
 
     assert result.is_error is True
     assert "TOOL_SECRET_" in result.content
@@ -436,7 +444,9 @@ async def test_crlf_from_the_payload_becomes_an_error_result() -> None:
     with respx.mock(assert_all_called=False) as router:
         route = router.route()
 
-        result = await executor().execute(tool, {"id": "42", "trace": "abc\r\nX-Admin: true"})
+        result = await executor().execute(
+            tool, {"id": "42", "trace": "abc\r\nX-Admin: true"}, CONTEXT
+        )
 
     assert result.is_error is True
     assert "Invalid header" in result.content
@@ -450,7 +460,9 @@ async def test_response_path_without_a_match_returns_null() -> None:
     with respx.mock(assert_all_called=False) as router:
         router.route().mock(return_value=httpx.Response(200, json={"data": {}}))
 
-        result = await executor().execute(make_tool(response_path="data.absent"), {"id": "42"})
+        result = await executor().execute(
+            make_tool(response_path="data.absent"), {"id": "42"}, CONTEXT
+        )
 
     assert result.is_error is False
     assert result.content == "null"
@@ -460,7 +472,9 @@ async def test_non_json_response_with_a_response_path_falls_back_to_the_body() -
     with respx.mock(assert_all_called=False) as router:
         router.route().mock(return_value=httpx.Response(200, text="plain text, not json"))
 
-        result = await executor().execute(make_tool(response_path="data.items"), {"id": "42"})
+        result = await executor().execute(
+            make_tool(response_path="data.items"), {"id": "42"}, CONTEXT
+        )
 
     assert result.is_error is False
     assert result.content == "plain text, not json"
@@ -470,7 +484,7 @@ async def test_unparseable_response_path_falls_back_to_the_body() -> None:
     with respx.mock(assert_all_called=False) as router:
         router.route().mock(return_value=httpx.Response(200, json={"data": 1}))
 
-        result = await executor().execute(make_tool(response_path="data["), {"id": "42"})
+        result = await executor().execute(make_tool(response_path="data["), {"id": "42"}, CONTEXT)
 
     assert result.is_error is False
     assert json.loads(result.content) == {"data": 1}
@@ -489,7 +503,7 @@ async def test_post_body_template_reaches_the_server() -> None:
     with respx.mock(assert_all_called=False) as router:
         route = router.route().mock(return_value=httpx.Response(201, text="created"))
 
-        result = await executor().execute(tool, {"id": "42"})
+        result = await executor().execute(tool, {"id": "42"}, CONTEXT)
 
     assert result.is_error is False
     assert result.status_code == 201
@@ -509,7 +523,7 @@ async def test_connection_failure_becomes_an_error_result() -> None:
     with respx.mock(assert_all_called=False) as router:
         router.route().mock(side_effect=httpx.ConnectError("connection refused"))
 
-        result = await executor().execute(make_tool(), {"id": "42"})
+        result = await executor().execute(make_tool(), {"id": "42"}, CONTEXT)
 
     assert result.is_error is True
     assert "Network failure" in result.content
@@ -525,7 +539,7 @@ async def test_an_unexpected_transport_error_still_becomes_a_result() -> None:
     with respx.mock(assert_all_called=False) as router:
         router.route().mock(side_effect=RuntimeError("something nobody predicted"))
 
-        result = await executor().execute(make_tool(), {"id": "42"})
+        result = await executor().execute(make_tool(), {"id": "42"}, CONTEXT)
 
     assert result.is_error is True
     assert "something nobody predicted" in result.content
@@ -537,7 +551,7 @@ async def test_a_tool_of_another_kind_becomes_an_error_result() -> None:
     # not handle, and that must not raise.
     object.__setattr__(tool, "kind", ToolKind.TRANSFORM)
 
-    result = await executor().execute(tool, {"id": "42"})
+    result = await executor().execute(tool, {"id": "42"}, CONTEXT)
 
     assert result.is_error is True
     assert "not http" in result.content
@@ -547,7 +561,7 @@ async def test_a_config_that_is_not_a_valid_http_tool_becomes_an_error_result() 
     tool = make_tool()
     tool.config["method"] = "TRACE"
 
-    result = await executor().execute(tool, {"id": "42"})
+    result = await executor().execute(tool, {"id": "42"}, CONTEXT)
 
     assert result.is_error is True
     assert "Invalid configuration" in result.content

@@ -23,6 +23,7 @@ from pydantic import BaseModel, Field, create_model
 
 from enxame.adapters.tool_dispatch import KindExecutor
 from enxame.domain.models import Tool
+from enxame.domain.protocols import ToolContext
 
 JSON_TO_PYTHON: dict[str, type] = {
     "string": str,
@@ -130,16 +131,24 @@ def _build_model(model_name: str, schema: dict[str, Any]) -> type[BaseModel]:
     return create_model(model_name, **fields)
 
 
-def build_structured_tools(tools: list[Tool], dispatcher: KindExecutor) -> list[StructuredTool]:
+def build_structured_tools(
+    tools: list[Tool], dispatcher: KindExecutor, context: ToolContext
+) -> list[StructuredTool]:
     """Bind each domain tool to ``dispatcher`` and expose it as a callable tool.
 
     ``dispatcher`` is typed by the executor protocol the adapters layer already defines,
     so anything the dispatcher accepts is accepted here — including the dispatcher
     itself, which satisfies the same shape it demands of its executors.
+
+    ``context`` is fixed when the tools are built, not read when they are called, and
+    that is the correct lifetime: a graph is compiled per run, so the run a tool belongs
+    to is known before the model has said anything. Closing over it here also means no
+    part of the calling convention the model sees carries a run id — the model chooses
+    arguments, never which run it is in.
     """
     return [
         StructuredTool.from_function(
-            coroutine=_runner_for(tool, dispatcher),
+            coroutine=_runner_for(tool, dispatcher, context),
             name=tool.name,
             description=tool.description,
             args_schema=args_model_for(tool),
@@ -148,7 +157,9 @@ def build_structured_tools(tools: list[Tool], dispatcher: KindExecutor) -> list[
     ]
 
 
-def _runner_for(tool: Tool, dispatcher: KindExecutor) -> Callable[..., Awaitable[str]]:
+def _runner_for(
+    tool: Tool, dispatcher: KindExecutor, context: ToolContext
+) -> Callable[..., Awaitable[str]]:
     """Close over one tool, deliberately.
 
     Defining the coroutine inline in the loop above would capture the loop variable
@@ -158,7 +169,7 @@ def _runner_for(tool: Tool, dispatcher: KindExecutor) -> Callable[..., Awaitable
     """
 
     async def run(**kwargs: Any) -> str:
-        result = await dispatcher.execute(tool, _supplied(kwargs))
+        result = await dispatcher.execute(tool, _supplied(kwargs), context)
         return ERROR_PREFIX + result.content if result.is_error else result.content
 
     return run

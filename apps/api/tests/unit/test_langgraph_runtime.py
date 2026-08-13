@@ -26,6 +26,8 @@ from enxame.graph.tools import ERROR_PREFIX
 from tests.fakes import FakeChatModel
 from tests.unit.test_graph_builder import StubDispatcher, make_agent
 
+RUN_ID = "0192f0c0-0000-7000-8000-0000000000fb"
+
 USAGE: dict[str, Any] = {
     "input_tokens": 100,
     "output_tokens": 20,
@@ -60,8 +62,12 @@ def runtime_for(
     return LangGraphRuntime(chat_model=model, dispatcher=dispatcher or StubDispatcher())
 
 
-async def collect(runtime: LangGraphRuntime, agent: Agent | None = None) -> list[AgentEvent]:
-    return [event async for event in runtime.stream(agent or make_agent(), "where is order 42?")]
+async def collect(
+    runtime: LangGraphRuntime, agent: Agent | None = None, run_id: str = RUN_ID
+) -> list[AgentEvent]:
+    return [
+        event async for event in runtime.stream(agent or make_agent(), "where is order 42?", run_id)
+    ]
 
 
 async def test_a_reply_becomes_text_then_its_tool_call_then_the_result() -> None:
@@ -163,6 +169,47 @@ async def test_final_output_does_not_survive_into_the_next_run() -> None:
 
     await collect(runtime)
     assert runtime.final_output == ""
+
+
+async def test_the_run_id_reaches_the_dispatcher_through_the_graph() -> None:
+    """The whole point of the threading, asserted where it lands.
+
+    Every seam below this one has its own test, but none of them says the id an executor
+    receives is the id the executor's *caller* was given. This is the only place both
+    ends are visible at once.
+    """
+    dispatcher = StubDispatcher()
+    runtime = runtime_for(calls_tool(), AIMessage(content="Delivered."), dispatcher=dispatcher)
+
+    await collect(runtime, run_id="run-abc")
+
+    assert [context.run_id for context in dispatcher.contexts] == ["run-abc"]
+
+
+async def test_a_second_run_does_not_reuse_the_first_run_s_id() -> None:
+    """A runtime outlives one run, and the id is per run.
+
+    Held on the instance instead of taken per call, this would be the failure that costs
+    the most and shows the least: a ``transform`` in the second run resolving
+    ``source_step`` against the first run's steps, returning data that looks entirely
+    plausible. The same hazard as the stale ``final_output`` above, one layer deeper.
+    """
+    dispatcher = StubDispatcher()
+    # Four scripted replies, two per run. ``FakeChatModel`` repeats its last reply once the
+    # script runs out, so a two-reply script would have the second run answering straight
+    # away — and a test that never reaches a tool cannot say which id a tool was given.
+    runtime = runtime_for(
+        calls_tool(),
+        AIMessage(content="Delivered."),
+        calls_tool(),
+        AIMessage(content="Delivered again."),
+        dispatcher=dispatcher,
+    )
+
+    await collect(runtime, run_id="run-first")
+    await collect(runtime, run_id="run-second")
+
+    assert [context.run_id for context in dispatcher.contexts] == ["run-first", "run-second"]
 
 
 async def test_a_tool_that_reported_failure_is_recorded_as_an_error() -> None:

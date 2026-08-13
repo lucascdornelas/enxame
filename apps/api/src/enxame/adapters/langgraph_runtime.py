@@ -23,6 +23,7 @@ from enxame.adapters.chat_models import build_chat_model
 from enxame.adapters.tool_dispatch import KindExecutor
 from enxame.domain.events import AgentEvent, StepType, Usage
 from enxame.domain.models import Agent
+from enxame.domain.protocols import ToolContext
 from enxame.graph.builder import build_graph
 from enxame.graph.tools import ERROR_PREFIX
 
@@ -86,14 +87,22 @@ class LangGraphRuntime:
         which was never true.
         """
 
-    async def stream(self, agent: Agent, user_input: str) -> AsyncIterator[AgentEvent]:
+    async def stream(self, agent: Agent, user_input: str, run_id: str) -> AsyncIterator[AgentEvent]:
+        """Run the agent's graph for one run, yielding what happened as it happens.
+
+        ``run_id`` is taken as an argument rather than held on the instance for the same
+        reason ``_final_output`` is cleared below: a runtime outlives one run. Stored, it
+        would be a second piece of per-run state to reset, and the one that goes wrong
+        silently — a stale id does not produce a wrong answer, it lets a ``transform``
+        read the previous run's steps.
+        """
         # Cleared per run, not per instance: a runtime outlives one run, and a second run
         # whose model produces no text would otherwise report the first run's answer as
         # its own — a plausible sentence attributed to a run that never said it.
         self._final_output = ""
 
         model = self._chat_model or build_chat_model(agent)
-        graph = build_graph(agent, model, self._dispatcher)
+        graph = build_graph(agent, model, self._dispatcher, ToolContext(run_id=run_id))
 
         iteration = 0
         initial: dict[str, Any] = {

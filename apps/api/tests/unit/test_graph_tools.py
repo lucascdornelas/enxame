@@ -18,7 +18,10 @@ from typing import Any
 
 from enxame.adapters.http_tool import ExecutionResult
 from enxame.domain.models import Tool, ToolKind
+from enxame.domain.protocols import ToolContext
 from enxame.graph.tools import args_model_for, build_structured_tools, schema_cache_key
+
+CONTEXT = ToolContext(run_id="0192f0c0-0000-7000-8000-0000000000ff")
 
 SCHEMA: dict[str, Any] = {
     "type": "object",
@@ -35,16 +38,22 @@ class StubDispatcher:
 
     def __init__(self) -> None:
         self.calls: list[tuple[str, dict[str, Any]]] = []
+        self.contexts: list[ToolContext] = []
 
-    async def execute(self, tool: Tool, payload: dict[str, Any]) -> ExecutionResult:
+    async def execute(
+        self, tool: Tool, payload: dict[str, Any], context: ToolContext
+    ) -> ExecutionResult:
         self.calls.append((tool.name, payload))
+        self.contexts.append(context)
         return ExecutionResult(content="result", is_error=False, status_code=200)
 
 
 class FailingDispatcher:
     """A dispatcher whose result is error-marked but whose text does not say so."""
 
-    async def execute(self, tool: Tool, payload: dict[str, Any]) -> ExecutionResult:
+    async def execute(
+        self, tool: Tool, payload: dict[str, Any], context: ToolContext
+    ) -> ExecutionResult:
         return ExecutionResult(content="it failed badly", is_error=True, status_code=500)
 
 
@@ -63,7 +72,7 @@ def make_tool(name: str = "get_order", **overrides: Any) -> Tool:
 
 def test_builds_one_structured_tool_per_domain_tool() -> None:
     """Order and names are preserved: the model addresses tools by the registered name."""
-    tools = build_structured_tools([make_tool("a"), make_tool("b")], StubDispatcher())
+    tools = build_structured_tools([make_tool("a"), make_tool("b")], StubDispatcher(), CONTEXT)
 
     assert [tool.name for tool in tools] == ["a", "b"]
 
@@ -74,7 +83,7 @@ def test_the_description_is_preserved_for_the_model() -> None:
     Rewriting or trimming it here would silently change tool selection behaviour for
     every agent, from a layer nobody looks at when a tool stops being chosen.
     """
-    tool = build_structured_tools([make_tool()], StubDispatcher())[0]
+    tool = build_structured_tools([make_tool()], StubDispatcher(), CONTEXT)[0]
 
     assert "order number" in tool.description
 
@@ -85,7 +94,7 @@ def test_the_arguments_model_reflects_required_and_optional_fields() -> None:
     The reverse is just as bad: an optional field turned required makes the model
     invent a value rather than leave it out.
     """
-    tool = build_structured_tools([make_tool()], StubDispatcher())[0]
+    tool = build_structured_tools([make_tool()], StubDispatcher(), CONTEXT)[0]
 
     fields = tool.args_schema.model_fields
     assert set(fields) == {"order_id", "detailed"}
@@ -134,12 +143,28 @@ def test_the_field_description_reaches_the_model() -> None:
 async def test_an_invocation_reaches_the_dispatcher() -> None:
     """The arguments arrive untouched, and the tool's output is what the model reads."""
     dispatcher = StubDispatcher()
-    tool = build_structured_tools([make_tool()], dispatcher)[0]
+    tool = build_structured_tools([make_tool()], dispatcher, CONTEXT)[0]
 
     output = await tool.ainvoke({"order_id": "42"})
 
     assert output == "result"
     assert dispatcher.calls == [("get_order", {"order_id": "42"})]
+
+
+async def test_the_context_reaches_the_dispatcher() -> None:
+    """Which run a call belongs to travels with the call, not with the executor.
+
+    ``transform`` resolves ``source_step`` against this run and refuses any other, so a
+    context that arrived empty — or worse, carried the previous run's id — would turn a
+    boundary of isolation into a suggestion. Asserted at this boundary because it is the
+    one place the id is attached to a call the model makes.
+    """
+    dispatcher = StubDispatcher()
+    tool = build_structured_tools([make_tool()], dispatcher, CONTEXT)[0]
+
+    await tool.ainvoke({"order_id": "42"})
+
+    assert dispatcher.contexts == [CONTEXT]
 
 
 async def test_each_structured_tool_calls_its_own_domain_tool() -> None:
@@ -151,7 +176,7 @@ async def test_each_structured_tool_calls_its_own_domain_tool() -> None:
     """
     dispatcher = StubDispatcher()
     first, second = build_structured_tools(
-        [make_tool("first_tool"), make_tool("second_tool")], dispatcher
+        [make_tool("first_tool"), make_tool("second_tool")], dispatcher, CONTEXT
     )
 
     await first.ainvoke({"order_id": "1"})
@@ -171,7 +196,7 @@ async def test_an_omitted_optional_argument_is_not_sent_as_a_null() -> None:
     in the run step and hand executors a key the model never chose to set.
     """
     dispatcher = StubDispatcher()
-    tool = build_structured_tools([make_tool()], dispatcher)[0]
+    tool = build_structured_tools([make_tool()], dispatcher, CONTEXT)[0]
 
     await tool.ainvoke({"order_id": "42"})
 
@@ -181,7 +206,7 @@ async def test_an_omitted_optional_argument_is_not_sent_as_a_null() -> None:
 async def test_a_supplied_false_argument_is_still_sent() -> None:
     """``false`` is an answer, and dropping it would flip the tool's behaviour."""
     dispatcher = StubDispatcher()
-    tool = build_structured_tools([make_tool()], dispatcher)[0]
+    tool = build_structured_tools([make_tool()], dispatcher, CONTEXT)[0]
 
     await tool.ainvoke({"order_id": "42", "detailed": False})
 
@@ -194,7 +219,7 @@ async def test_a_tool_error_comes_back_as_text_instead_of_raising() -> None:
     Raising here would tear down a run because someone else's API answered 500, when the
     model is perfectly able to read the failure and try something else.
     """
-    tool = build_structured_tools([make_tool()], FailingDispatcher())[0]
+    tool = build_structured_tools([make_tool()], FailingDispatcher(), CONTEXT)[0]
 
     output = await tool.ainvoke({"order_id": "42"})
 
@@ -207,10 +232,10 @@ async def test_an_error_result_is_marked_as_an_error_in_the_text() -> None:
     ``is_error`` never reaches the model — only this string does — so dropping the flag
     would leave the model treating "it failed badly" as the result it asked for.
     """
-    marked = await build_structured_tools([make_tool()], FailingDispatcher())[0].ainvoke(
+    marked = await build_structured_tools([make_tool()], FailingDispatcher(), CONTEXT)[0].ainvoke(
         {"order_id": "42"}
     )
-    plain = await build_structured_tools([make_tool()], StubDispatcher())[0].ainvoke(
+    plain = await build_structured_tools([make_tool()], StubDispatcher(), CONTEXT)[0].ainvoke(
         {"order_id": "42"}
     )
 

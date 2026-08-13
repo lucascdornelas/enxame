@@ -136,17 +136,27 @@ auto-hospedado e acrescentar um modelo é uma linha no registro.
 `graph/tools.py`, `graph/builder.py`, `adapters/langgraph_runtime.py`,
 `services/run_executor.py`, `tests/fakes.py`
 
-- [ ] **Passo 1: `ToolContext` no domínio, e a assinatura nova em todos os protocolos**
+- [x] **Passo 1: `ToolContext` no domínio, e a assinatura nova em todos os protocolos**
 
 Mecânico e largo. O objetivo é que a suíte inteira continue verde com `HttpToolExecutor`
 ignorando o contexto — nenhum comportamento novo nesta tarefa.
 
-- [ ] **Passo 2: `stream(agent, user_input, run_id)`**
+Ficou em `domain/protocols.py`, e não em `models.py`: é o tipo de um parâmetro que o
+protocolo declara ali mesmo, e `models.py` guarda o que é persistido ou validado a partir
+de entrada do usuário, que isto não é. O parâmetro é **obrigatório**, sem default — não há
+verificador estático neste projeto, então um default seria a única coisa que ninguém pegaria.
+
+- [x] **Passo 2: `stream(agent, user_input, run_id)`**
 
 `RunExecutor.execute` já tem o `run_id`; ele só não o passava adiante. Atualizar
 `FakeAgentRuntime` em `tests/fakes.py` junto.
 
-- [ ] **Passo 3: Commit** — `refactor: thread the run id down to the tool executors`
+O `run_id` é **argumento**, não estado da instância: um runtime sobrevive a uma execução, e
+um id guardado seria o segundo estado por execução a zerar — o que falha em silêncio, porque
+um id velho não produz resposta errada, produz um `transform` lendo os passos da execução
+anterior. Coberto por teste.
+
+- [x] **Passo 3: Commit** — `refactor: thread the run id down to the tool executors`
 
 ## Task 2: `TransformExecutor` (F3.7)
 

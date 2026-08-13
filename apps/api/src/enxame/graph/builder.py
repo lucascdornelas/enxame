@@ -22,6 +22,7 @@ from langgraph.prebuilt import ToolNode
 
 from enxame.adapters.tool_dispatch import KindExecutor
 from enxame.domain.models import Agent
+from enxame.domain.protocols import ToolContext
 from enxame.graph.state import AgentState
 from enxame.graph.tools import build_structured_tools
 
@@ -36,10 +37,16 @@ class IterationLimitExceeded(Exception):
 
 
 def build_graph(
-    agent: Agent, chat_model: BaseChatModel, dispatcher: KindExecutor
+    agent: Agent, chat_model: BaseChatModel, dispatcher: KindExecutor, context: ToolContext
 ) -> CompiledStateGraph:
-    """Compile the agent's graph."""
-    structured_tools = build_structured_tools(agent.tools, dispatcher)
+    """Compile the agent's graph.
+
+    ``context`` joins the agent and the model as something fixed at build time, which is
+    what the module docstring above already claims of everything here: a graph is a pure
+    function of what it was built from. A run id read at call time instead would be the
+    one thing in this graph that is not.
+    """
+    structured_tools = build_structured_tools(agent.tools, dispatcher, context)
     model = chat_model.bind_tools(structured_tools) if structured_tools else chat_model
     system = SystemMessage(content=agent.system_prompt())
 

@@ -6,6 +6,7 @@ from typing import Any, Protocol
 
 from enxame.adapters.http_tool import ExecutionResult
 from enxame.domain.models import Tool, ToolKind
+from enxame.domain.protocols import ToolContext
 
 
 class KindExecutor(Protocol):
@@ -14,9 +15,15 @@ class KindExecutor(Protocol):
     The contract includes not raising: an executor reports failure by returning an
     error-marked result, so the dispatcher never has to decide what an exception from
     one kind means for the run as a whole.
+
+    ``context`` is passed to every kind, whether or not the kind reads it — see
+    ``domain.protocols.ToolContext`` for why it rides on the call rather than on the
+    executor.
     """
 
-    async def execute(self, tool: Tool, payload: dict[str, Any]) -> ExecutionResult: ...
+    async def execute(
+        self, tool: Tool, payload: dict[str, Any], context: ToolContext
+    ) -> ExecutionResult: ...
 
 
 class ToolDispatcher:
@@ -30,7 +37,9 @@ class ToolDispatcher:
     def __init__(self, executors: dict[ToolKind, KindExecutor]) -> None:
         self._executors = executors
 
-    async def execute(self, tool: Tool, payload: dict[str, Any]) -> ExecutionResult:
+    async def execute(
+        self, tool: Tool, payload: dict[str, Any], context: ToolContext
+    ) -> ExecutionResult:
         # Checked first, and deliberately: a disabled tool of an unsupported kind is
         # still a tool someone switched off, and that is the fact worth reporting.
         if not tool.enabled:
@@ -46,4 +55,4 @@ class ToolDispatcher:
                 is_error=True,
             )
 
-        return await executor.execute(tool, payload)
+        return await executor.execute(tool, payload, context)

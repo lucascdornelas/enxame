@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from collections.abc import AsyncIterator
 from contextlib import AbstractAsyncContextManager
+from dataclasses import dataclass
 from typing import Any, Protocol, runtime_checkable
 
 from enxame.domain.events import AgentEvent
@@ -14,14 +15,41 @@ class ExecutedTool(Protocol):
     status_code: int | None
 
 
+@dataclass(frozen=True, slots=True)
+class ToolContext:
+    """Which run a tool call belongs to.
+
+    The one non-Protocol in this module, and it is here because it is the type of a
+    parameter the protocol below declares — a signature and the types in it are read
+    together or not at all.
+
+    Every executor receives it, including the HTTP one that never reads it. The dispatcher
+    calls every kind through a single signature, so the parameter belongs to the contract
+    rather than to the executors that happen to need it. What needs it is ``transform``,
+    which resolves ``source_step`` against *this* run and refuses every other one (spec
+    §4.2.3): the field is a boundary of isolation, not a convenience.
+
+    ``run_id`` is ``None`` in exactly one situation — ``POST /tools/{id}/test`` runs a tool
+    with no run around it — and the parameter carrying this is deliberately **not**
+    defaulted at the call sites. A default would let a caller inside a run forget to say so
+    and get the no-run behaviour, and this repository runs no static type checker that
+    would notice. Requiring the argument makes each caller state which of the two
+    situations it is in.
+    """
+
+    run_id: str | None = None
+
+
 @runtime_checkable
 class ToolExecutor(Protocol):
-    async def execute(self, tool: Tool, payload: dict[str, Any]) -> ExecutedTool: ...
+    async def execute(
+        self, tool: Tool, payload: dict[str, Any], context: ToolContext
+    ) -> ExecutedTool: ...
 
 
 @runtime_checkable
 class AgentRuntime(Protocol):
-    def stream(self, agent: Agent, user_input: str) -> AsyncIterator[AgentEvent]: ...
+    def stream(self, agent: Agent, user_input: str, run_id: str) -> AsyncIterator[AgentEvent]: ...
 
     @property
     def final_output(self) -> str: ...

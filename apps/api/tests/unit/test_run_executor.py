@@ -129,7 +129,7 @@ class BlockingAgentRuntime:
         self.started = asyncio.Event()
         self.final_output = "an answer no cancelled run produced"
 
-    async def stream(self, agent: Any, user_input: str) -> AsyncIterator[AgentEvent]:
+    async def stream(self, agent: Any, user_input: str, run_id: str) -> AsyncIterator[AgentEvent]:
         self.started.set()
         await asyncio.Event().wait()
         yield  # pragma: no cover  makes this an async generator function
@@ -272,6 +272,22 @@ async def test_finishes_succeeded_with_final_output() -> None:
     assert store.status is RunStatus.SUCCEEDED
     assert store.output == "It was delivered on the 3rd."
     assert store.error is None
+
+
+async def test_the_runtime_is_told_which_run_it_is_executing() -> None:
+    """The executor is the only thing that knows, so it is the only thing that can say.
+
+    Everything downstream — the graph, the dispatcher, ``transform`` resolving
+    ``source_step`` — reads the id from here. Passed wrong, or not passed at all, a tool
+    would read a different run's steps and answer from them without anything looking odd.
+    """
+    store, bus = make_pair()
+    runtime = FakeAgentRuntime(sample_events())
+    executor = RunExecutor(store=store, bus=bus, runtime=runtime)
+
+    await executor.execute("run-1")
+
+    assert runtime.streamed == [("where is order 42?", "run-1")]
 
 
 async def test_a_run_this_delivery_did_not_win_is_not_executed() -> None:

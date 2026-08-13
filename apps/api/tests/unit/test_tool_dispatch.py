@@ -14,8 +14,10 @@ from typing import Any
 from enxame.adapters.http_tool import ExecutionResult
 from enxame.adapters.tool_dispatch import ToolDispatcher
 from enxame.domain.models import Tool, ToolKind
+from enxame.domain.protocols import ToolContext
 
 SCHEMA: dict[str, Any] = {"type": "object", "properties": {}, "required": []}
+CONTEXT = ToolContext(run_id="0192f0c0-0000-7000-8000-0000000000fd")
 
 
 class RecordingExecutor:
@@ -23,9 +25,13 @@ class RecordingExecutor:
 
     def __init__(self) -> None:
         self.calls: list[tuple[str, dict[str, Any]]] = []
+        self.contexts: list[ToolContext] = []
 
-    async def execute(self, tool: Tool, payload: dict[str, Any]) -> ExecutionResult:
+    async def execute(
+        self, tool: Tool, payload: dict[str, Any], context: ToolContext
+    ) -> ExecutionResult:
         self.calls.append((tool.name, payload))
+        self.contexts.append(context)
         return ExecutionResult(content="ok", is_error=False, status_code=200)
 
 
@@ -45,11 +51,26 @@ async def test_http_kind_reaches_the_http_executor() -> None:
     http = RecordingExecutor()
     dispatcher = ToolDispatcher(executors={ToolKind.HTTP: http})
 
-    result = await dispatcher.execute(http_tool(), {"a": 1})
+    result = await dispatcher.execute(http_tool(), {"a": 1}, CONTEXT)
 
     assert result.content == "ok"
     assert result.is_error is False
     assert http.calls == [("t", {"a": 1})]
+
+
+async def test_the_context_is_forwarded_to_the_executor_unchanged() -> None:
+    """The dispatcher routes; it does not decide what a call belongs to.
+
+    Worth its own test because the dispatcher is the only thing between the graph and an
+    executor, and a context it dropped or rebuilt would leave ``transform`` resolving
+    ``source_step`` against nothing — with every other assertion in this file still green.
+    """
+    http = RecordingExecutor()
+    dispatcher = ToolDispatcher(executors={ToolKind.HTTP: http})
+
+    await dispatcher.execute(http_tool(), {}, CONTEXT)
+
+    assert http.contexts == [CONTEXT]
 
 
 async def test_an_unregistered_kind_is_reported_as_a_tool_error() -> None:
@@ -60,7 +81,7 @@ async def test_an_unregistered_kind_is_reported_as_a_tool_error() -> None:
     """
     dispatcher = ToolDispatcher(executors={})
 
-    result = await dispatcher.execute(http_tool(), {})
+    result = await dispatcher.execute(http_tool(), {}, CONTEXT)
 
     assert result.is_error is True
     assert "http" in result.content
@@ -73,7 +94,7 @@ async def test_a_disabled_tool_is_refused_without_reaching_its_executor() -> Non
     tool = http_tool()
     tool.enabled = False
 
-    result = await dispatcher.execute(tool, {})
+    result = await dispatcher.execute(tool, {}, CONTEXT)
 
     assert result.is_error is True
     assert tool.name in result.content
@@ -90,7 +111,7 @@ async def test_the_disabled_check_precedes_the_kind_lookup() -> None:
     tool = http_tool()
     tool.enabled = False
 
-    result = await dispatcher.execute(tool, {})
+    result = await dispatcher.execute(tool, {}, CONTEXT)
 
     assert result.is_error is True
     assert "disabled" in result.content
