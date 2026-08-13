@@ -18,6 +18,7 @@ before the first request.
 from __future__ import annotations
 
 import logging
+import re
 
 import structlog
 from fastapi import FastAPI
@@ -26,7 +27,7 @@ from sqlalchemy import text
 
 from enxame.adapters.chat_models import PROVIDERS, configured_providers
 from enxame.adapters.redis_bus import RedisEventBus
-from enxame.api.routes import agents, providers, runs, tools
+from enxame.api.routes import agents, hooks, providers, runs, tools
 from enxame.config import get_settings
 from enxame.db.base import get_engine
 
@@ -35,8 +36,51 @@ API_PREFIX = "/api/v1"
 logger = structlog.get_logger(__name__)
 
 
+class RedactHookTokens(logging.Filter):
+    """Replace a webhook token in any log record with a placeholder.
+
+    ``POST /hooks/{token}`` carries the credential in its path, which is the design's
+    decision (§4.4) and the reason this class exists. uvicorn's access logger writes the full
+    path of every request, so without this the token is in the deployment's logs from the
+    first delivery — and from there in whatever ships them, in the reverse proxy's own log,
+    and in front of anyone with read access to either. Rotating it (``POST
+    /triggers/{id}/token``) is the other half; this is the half that stops the leak.
+
+    Installed on the root logger rather than only on ``uvicorn.access``, because the point is
+    to cover handlers nobody has thought about yet — a proxy middleware, a future request
+    log, an exception whose message happens to contain the URL. A filter on the *logger*
+    rather than on a handler so it applies before formatting, where the path is still an
+    argument this can rewrite.
+    """
+
+    # Everything up to the next slash, question mark or whitespace. A token is urlsafe base64
+    # and contains none of them, so this cannot swallow a path segment that follows.
+    PATH = re.compile(r"(/hooks/)[^/\s?\"']+")
+    PLACEHOLDER = r"\1{token}"
+
+    def _redact(self, value: object) -> object:
+        return self.PATH.sub(self.PLACEHOLDER, value) if isinstance(value, str) else value
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        record.msg = self._redact(record.msg)
+        if isinstance(record.args, tuple):
+            record.args = tuple(self._redact(arg) for arg in record.args)
+        elif isinstance(record.args, dict):
+            record.args = {key: self._redact(arg) for key, arg in record.args.items()}
+        # Always ``True``: this filter edits records, it does not drop them. A redaction that
+        # silently discarded a line would hide the requests it was meant to make safe to log.
+        return True
+
+
 def configure_logging() -> None:
     logging.basicConfig(level=get_settings().log_level)
+    redaction = RedactHookTokens()
+    logging.getLogger().addFilter(redaction)
+    # Named explicitly as well as at the root: uvicorn's access logger is created with
+    # ``propagate`` left on but has its own handler, and a filter attached to the root logger
+    # is consulted only for records that reach it. This is the one that actually writes the
+    # path on every request.
+    logging.getLogger("uvicorn.access").addFilter(redaction)
     structlog.configure(
         processors=[
             structlog.contextvars.merge_contextvars,
@@ -127,6 +171,9 @@ def create_app() -> FastAPI:
     app.include_router(agents.router, prefix=API_PREFIX)
     app.include_router(runs.router, prefix=API_PREFIX)
     app.include_router(providers.router, prefix=API_PREFIX)
+    # Deliberately without the prefix (§6.4). This path is pasted into somebody else's system
+    # and is not part of the interface's versioned API — see ``routes.hooks``.
+    app.include_router(hooks.router)
 
     @app.get("/health")
     async def health() -> dict[str, bool]:

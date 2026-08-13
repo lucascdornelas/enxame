@@ -95,7 +95,35 @@ class FireOutcome:
     refusal: str | None = None
 
 
-def _note(trigger: TriggerRow, context: dict[str, Any], missing: list[str]) -> AgentEvent:
+@dataclass(frozen=True)
+class _TriggerFacts:
+    """Everything ``fire`` needs off the trigger row, read once before any write.
+
+    Not tidiness. The duplicate-key path calls ``session.rollback()``, which expires every
+    instance in the session — so reading ``trigger.id`` afterwards makes SQLAlchemy reload
+    the row, and a lazy load from async code raises ``MissingGreenlet`` from deep inside the
+    library, naming nothing that leads back here. Found by the integration test for a resent
+    webhook, which is the only place that path runs.
+    """
+
+    id: uuid.UUID
+    agent_id: uuid.UUID
+    name: str
+    type: str
+    input_template: str
+
+    @classmethod
+    def of(cls, trigger: TriggerRow) -> _TriggerFacts:
+        return cls(
+            id=trigger.id,
+            agent_id=trigger.agent_id,
+            name=trigger.name,
+            type=trigger.type,
+            input_template=trigger.input_template,
+        )
+
+
+def _note(trigger: _TriggerFacts, context: dict[str, Any], missing: list[str]) -> AgentEvent:
     """The step that makes a triggered run auditable.
 
     Written before anything the agent does, and it carries the payload exactly as it
@@ -143,12 +171,14 @@ async def fire(
     a webhook or a manual fire, ``source`` for a chained link. Nothing here inspects it; the
     templating resolves what it finds and reports what it did not.
     """
-    agent = await AgentRepository(session).get_row(trigger.agent_id)
+    facts = _TriggerFacts.of(trigger)
+
+    agent = await AgentRepository(session).get_row(facts.agent_id)
     if agent is None:
         # Possible even though the foreign key is ``ON DELETE CASCADE``: the trigger row can
         # be read and the agent deleted before this line. Refused rather than raised — the
         # trigger is about to be cascaded away too.
-        logger.warning("trigger.agent_missing", trigger_id=str(trigger.id))
+        logger.warning("trigger.agent_missing", trigger_id=str(facts.id))
         return FireOutcome(run=None, created=False, refusal=AGENT_NOT_FOUND)
 
     # ``!= "active"`` rather than ``== "paused"``, matching the two gates Phase 1 already
@@ -157,30 +187,30 @@ async def fire(
     if agent.status != "active" and paused_agent is PausedAgent.REFUSE:
         return FireOutcome(run=None, created=False, refusal=AGENT_NOT_ACTIVE)
 
-    text, missing = render_trigger_input(trigger.input_template, context)
+    text, missing = render_trigger_input(facts.input_template, context)
     runs = RunRepository(session)
 
     if agent.status != "active":
         run = await runs.create(
-            trigger.agent_id,
+            facts.agent_id,
             text,
             status="failed",
             error=AGENT_NOT_ACTIVE,
-            trigger_id=trigger.id,
+            trigger_id=facts.id,
             idempotency_key=idempotency_key,
             parent_run_id=parent_run_id,
             chain_depth=chain_depth,
         )
-        await runs.add_step(run.id, _note(trigger, context, missing))
+        await runs.add_step(run.id, _note(facts, context, missing))
         await session.commit()
-        logger.info("trigger.fired_into_paused_agent", trigger_id=str(trigger.id))
+        logger.info("trigger.fired_into_paused_agent", trigger_id=str(facts.id))
         return FireOutcome(run=run, created=True)
 
     try:
         run = await runs.create(
-            trigger.agent_id,
+            facts.agent_id,
             text,
-            trigger_id=trigger.id,
+            trigger_id=facts.id,
             idempotency_key=idempotency_key,
             parent_run_id=parent_run_id,
             chain_depth=chain_depth,
@@ -194,23 +224,21 @@ async def fire(
         # PostgreSQL fails every further statement in an aborted transaction, so the
         # rollback is what makes the read below possible at all.
         await session.rollback()
-        existing = await runs.find_by_idempotency(trigger.id, idempotency_key)
+        existing = await runs.find_by_idempotency(facts.id, idempotency_key)
         if existing is None:
             # The conflicting row was deleted between the insert and this read. Rare enough
             # to be a surprise and reported as one, rather than answered with a null run the
             # caller would have to have anticipated.
             logger.warning(
                 "trigger.idempotent_run_vanished",
-                trigger_id=str(trigger.id),
+                trigger_id=str(facts.id),
                 idempotency_key=idempotency_key,
             )
             return FireOutcome(run=None, created=False, refusal=RUN_NOT_CREATED)
-        logger.info(
-            "trigger.duplicate_delivery", trigger_id=str(trigger.id), run_id=str(existing.id)
-        )
+        logger.info("trigger.duplicate_delivery", trigger_id=str(facts.id), run_id=str(existing.id))
         return FireOutcome(run=existing, created=False)
 
-    await runs.add_step(run.id, _note(trigger, context, missing))
+    await runs.add_step(run.id, _note(facts, context, missing))
     # Committed before the publish. See the module docstring: the ordering is the guarantee.
     await session.commit()
     run_id = str(run.id)
@@ -223,14 +251,14 @@ async def fire(
         # run nobody was told about.
         if await runs.abandon(run.id, RUN_NOT_QUEUED):
             await session.commit()
-            logger.error("trigger.enqueue_failed", trigger_id=str(trigger.id), run_id=run_id)
+            logger.error("trigger.enqueue_failed", trigger_id=str(facts.id), run_id=run_id)
             return FireOutcome(run=run, created=True, refusal=RUN_NOT_QUEUED)
         # It was no longer pending, so the message did reach the broker and a worker has the
         # run — the call raised on something that happened afterwards.
         await session.commit()
         logger.warning(
             "trigger.enqueue_raised_after_publish",
-            trigger_id=str(trigger.id),
+            trigger_id=str(facts.id),
             run_id=run_id,
             error=str(exc),
         )
