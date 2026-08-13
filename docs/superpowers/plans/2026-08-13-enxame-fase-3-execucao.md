@@ -48,7 +48,7 @@ da Fase 3, mergeando as três fases de uma vez.
 
 Antes de qualquer código.
 
-- [ ] **Passo 1: Branch e o plano commitado**
+- [x] **Passo 1: Branch e o plano commitado**
 
 ```
 git checkout -b feat/fase-3            # a partir de ebec8e5, topo de feat/fase-2
@@ -61,7 +61,7 @@ O plano entra **antes** da primeira tarefa, e não junto dela: é o documento qu
 tarefas seguintes editam ao marcar seus checkboxes, e um plano que chega no meio não tem
 como registrar o começo.
 
-- [ ] **Passo 2: `make check`**
+- [x] **Passo 2: `make check`**
 
 Hoje um checkpoint são seis comandos em dois diretórios, e um checkpoint caro é um
 checkpoint que não acontece. Dois alvos novos no `Makefile`, ao lado dos que já existem:
@@ -76,6 +76,21 @@ que fez `addopts` desselecionar os testes de integração por padrão, e pela me
 suíte vermelha por ausência de infraestrutura é uma suíte cujo vermelho ninguém lê.
 
 Commit: `chore: add a single gate for the full check suite`
+
+> **`make` não está instalado na máquina de desenvolvimento.** Descoberto ao rodar o portão
+> pela primeira vez, e vale para **todos** os alvos — `make test` e `make lint` já eram
+> igualmente inalcançáveis aqui antes desta fase. Os alvos ficam porque são a convenção do
+> repositório e funcionam em qualquer ambiente com `make`; nesta máquina o portão se roda
+> pelos comandos que os alvos encapsulam:
+>
+> ```
+> cd apps/api && uv run pytest -q
+> cd apps/api && uv run ruff check . && uv run ruff format --check .
+> cd apps/web && npm test && npx tsc --noEmit && npm run lint && npm run build
+> ```
+>
+> Linha de base verificada em `6ffb3f3`: 562 unitários, 109 no web, ruff e tsc limpos,
+> `next build` completo.
 
 ---
 
