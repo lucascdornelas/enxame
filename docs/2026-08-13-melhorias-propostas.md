@@ -2,6 +2,12 @@
 
 **Data:** 13/08/2026, ao fim da Fase 1 e com o plano da Fase 2 escrito.
 
+> **Estado, depois da Fase 2** (`2026-08-13-fase-2-verificacao.md`): os itens **1**
+> (varredura de órfãs) e **2** (rotas `PATCH`) estão feitos. Os itens **6** (paginação) e
+> **8** (custo por execução) ganharam a urgência que este documento previa — o primeiro cron
+> entrou em produção e a verificação esbarrou na cota do provedor. O item **3** apareceu de
+> novo no log dessa verificação. O resto continua como está escrito abaixo.
+
 Lista de trabalho candidato, ordenada pelo quanto muda o projeto — não pelo esforço. Não é
 um plano: nada aqui foi decidido, e cada item traz o porquê para que a decisão possa ser
 tomada depois sem reconstruir o raciocínio.
