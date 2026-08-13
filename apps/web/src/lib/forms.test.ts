@@ -34,13 +34,26 @@ import {
 /** A draft that would be accepted, so each test can spoil exactly one thing about it. */
 function draft(overrides: Partial<ToolDraft> = {}): ToolDraft {
   return {
+    kind: "http",
     name: "weather",
     description: "Reads the current temperature for a city.",
     inputSchema: '{"type":"object","properties":{"city":{"type":"string"}}}',
     config: '{"method":"GET","url_template":"https://example.test/{city}"}',
+    expression: "",
     enabled: true,
     ...overrides,
   };
+}
+
+/** The same, for the other kind: the two share a draft and share almost no fields. */
+function transformDraft(overrides: Partial<ToolDraft> = {}): ToolDraft {
+  return draft({
+    kind: "transform",
+    name: "summarise_orders",
+    description: "Aggregates a list of orders. Use it after fetching them.",
+    expression: "data[?status == 'late'] | length(@)",
+    ...overrides,
+  });
 }
 
 function accepted<T>(result: Parsed<T>): T {
@@ -135,6 +148,48 @@ describe("building a tool from a draft", () => {
   });
 });
 
+describe("building a transform tool from a draft", () => {
+  test("the body carries the expression and no input schema at all", () => {
+    expect(accepted(toolFromDraft(transformDraft()))).toEqual({
+      kind: "transform",
+      name: "summarise_orders",
+      description: "Aggregates a list of orders. Use it after fetching them.",
+      config: { expression: "data[?status == 'late'] | length(@)" },
+      enabled: true,
+    });
+  });
+
+  test("input_schema is absent rather than empty", () => {
+    // The platform generates it (§4.2.3), and the two arguments *are* the calling
+    // convention. Sending `{}` would be this form having an opinion about a contract it
+    // does not own — and `validate_input_schema` would refuse it, which reads to the
+    // operator as their registration being wrong.
+    expect("input_schema" in accepted(toolFromDraft(transformDraft()))).toBe(false);
+  });
+
+  test("the JSON boxes of the other kind are not read, however broken they are", () => {
+    // The two kinds share one draft because they share one form, and the boxes the chosen
+    // kind does not render keep whatever they last held. Parsing them anyway would refuse a
+    // transform for a malformed HTTP config the operator cannot even see.
+    const built = toolFromDraft(transformDraft({ inputSchema: "{", config: "{oops}" }));
+
+    expect(accepted(built).config).toEqual({ expression: "data[?status == 'late'] | length(@)" });
+  });
+
+  test("an empty expression is a field failure, named for the box on the screen", () => {
+    expect(blamedField(toolFromDraft(transformDraft({ expression: "   " })))).toBe("expression");
+  });
+
+  test("an invalid expression is left to the API, which is the only one that compiles it", () => {
+    // Deliberately accepted here. Restating JMESPath's grammar in the browser would be a
+    // second grammar to keep in step with the real one, and the two would disagree exactly
+    // where it matters — on the expressions near the edge of what the parser accepts.
+    expect(accepted(toolFromDraft(transformDraft({ expression: "data[?" }))).config).toEqual({
+      expression: "data[?",
+    });
+  });
+});
+
 describe("sorting a thrown value", () => {
   test("an ApiError is the server refusing, with its status kept", () => {
     expect(failureFrom(new ApiError(409, "a tool with that name already exists"))).toEqual({
@@ -210,6 +265,25 @@ describe("the test box's starting value", () => {
     expect(blankInputFor({ type: "object" })).toBe("{}");
     expect(blankInputFor({ properties: [] })).toBe("{}");
     expect(blankInputFor({ properties: null })).toBe("{}");
+  });
+
+  test("a transform starts on inline data, never on a source_step", () => {
+    // Offering both is offering the one combination the executor always refuses: they are
+    // mutually exclusive. And `source_step` can never work from this page — the test route
+    // runs the tool with no run around it, so there is no history to point into. Starting
+    // on an array because that is the shape most expressions are written against, and an
+    // empty one still proves the expression parses.
+    const blank = JSON.parse(
+      blankInputFor(
+        {
+          type: "object",
+          properties: { source_step: { type: "integer" }, data: {} },
+        },
+        "transform",
+      ),
+    );
+
+    expect(blank).toEqual({ data: [] });
   });
 });
 

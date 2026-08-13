@@ -18,10 +18,12 @@ import { blankInputFor, describeFailure, failureFrom, parseJsonObject } from "@/
  */
 export function ToolActions({
   id,
+  kind,
   name,
   inputSchema,
 }: {
   id: string;
+  kind: string;
   name: string;
   inputSchema: Record<string, unknown>;
 }) {
@@ -32,7 +34,7 @@ export function ToolActions({
   // From the schema, computed once: the operator wrote it, then submitted the form that
   // showed it, and asking them to retype the property names to try the tool is asking them
   // to guess at their own registration.
-  const [input, setInput] = useState(() => blankInputFor(inputSchema));
+  const [input, setInput] = useState(() => blankInputFor(inputSchema, kind));
   const [result, setResult] = useState<ToolTestResult | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);

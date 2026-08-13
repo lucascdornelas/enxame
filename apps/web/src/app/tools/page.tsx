@@ -74,7 +74,12 @@ export default async function ToolsPage() {
               </div>
             </details>
 
-            <ToolActions id={tool.id} name={tool.name} inputSchema={tool.input_schema} />
+            <ToolActions
+              id={tool.id}
+              kind={tool.kind}
+              name={tool.name}
+              inputSchema={tool.input_schema}
+            />
           </li>
         ))}
       </ul>

@@ -229,7 +229,7 @@ desembrulhado e parseado. E um passo cuja chamada **falhou** é recusado em vez 
 seu conteúdo é uma mensagem de erro, e uma agregação sobre mensagem de erro devolve `null`, que o
 modelo lê como "não havia nenhum" — resposta errada com cara de certa.
 
-## Task 3: Formulário sensível ao `kind` (F3.8)
+## Task 3: Formulário sensível ao `kind` (F3.8) — **feito**
 
 **Arquivos:** `apps/web/src/app/tools/tool-form.tsx`, `src/lib/forms.ts`
 
@@ -240,6 +240,21 @@ tem editor de expressão e nada mais. O `input_schema` some do formulário quand
 
 **Validação da expressão no cadastro** é do backend (`ToolCreate`), não do navegador: é a mesma
 compilação que a Task 2 faz, e duplicá-la em JS criaria duas gramáticas divergentes.
+
+- [x] `ToolDraft` ganhou `kind` e `expression`; um rascunho para os dois tipos, como o
+  `TriggerDraft` já faz para três. `toolFromDraft` lê **só** os campos do tipo escolhido — as
+  caixas JSON que o `transform` não renderiza guardam o que quer que tivessem, e parseá-las
+  recusaria um `transform` por um config HTTP malformado que o operador nem vê.
+- [x] O corpo de um `transform` **omite** `input_schema` em vez de mandar `{}`: um objeto vazio
+  seria recusado por `validate_input_schema`, o que o operador leria como cadastro errado dele.
+- [x] A expressão inválida viaja e volta como 422 do servidor, por decisão — ver acima.
+
+**Um defeito que esta tarefa achou e consertou, fora do previsto:** a caixa **Testar** de um
+`transform` nascia num estado de erro permanente. `blankInputFor` preenchia todas as propriedades
+do schema, e as duas do `transform` são **mutuamente exclusivas** — o padrão gerado era
+`{"source_step": 0, "data": ""}`, exatamente a combinação que o executor sempre recusa. Pior:
+`source_step` nunca pode funcionar naquela página, porque a rota de teste roda a ferramenta sem
+execução em volta. Agora começa em `{"data": []}`.
 
 ---
 

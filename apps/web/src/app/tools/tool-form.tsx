@@ -4,7 +4,7 @@ import { useRouter } from "next/navigation";
 import { useId, useState, type FormEvent } from "react";
 
 import { api } from "@/lib/api";
-import { describeFailure, failureFrom, toolFromDraft } from "@/lib/forms";
+import { describeFailure, failureFrom, toolFromDraft, type ToolKind } from "@/lib/forms";
 
 const EXAMPLE_SCHEMA = JSON.stringify(
   { type: "object", properties: { city: { type: "string" } }, required: ["city"] },
@@ -17,6 +17,8 @@ const EXAMPLE_CONFIG = JSON.stringify(
   null,
   2,
 );
+
+const EXAMPLE_EXPRESSION = "data[?status == 'late'] | {count: length(@), total: sum(@[].value)}";
 
 /**
  * Register a tool.
@@ -31,10 +33,12 @@ export function ToolForm() {
   const router = useRouter();
   const fieldId = useId();
 
+  const [kind, setKind] = useState<ToolKind>("http");
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
   const [inputSchema, setInputSchema] = useState(EXAMPLE_SCHEMA);
   const [config, setConfig] = useState(EXAMPLE_CONFIG);
+  const [expression, setExpression] = useState(EXAMPLE_EXPRESSION);
   const [enabled, setEnabled] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
@@ -47,7 +51,7 @@ export function ToolForm() {
     // 409 for a name the operator submitted once, which reads as the name being taken.
     if (pending) return;
 
-    const built = toolFromDraft({ name, description, inputSchema, config, enabled });
+    const built = toolFromDraft({ kind, name, description, inputSchema, config, expression, enabled });
     if (!built.ok) {
       setError(describeFailure(built.failure));
       return;
@@ -73,6 +77,30 @@ export function ToolForm() {
 
   return (
     <form onSubmit={submit} className="space-y-3 rounded border border-foreground/15 p-4">
+      <div>
+        <label htmlFor={`${fieldId}-kind`} className="block text-sm font-medium">
+          Kind
+        </label>
+        <p className="text-xs text-foreground/60">
+          {kind === "http"
+            ? "Calls an external service over HTTPS."
+            : "Reshapes data already in this run, without calling anything."}
+        </p>
+        {/* First, and it decides the rest of the form: the two kinds share a name, a
+            description and a switch, and share nothing else. Rendering both sets of fields
+            and disabling one would leave an operator filling in boxes that are not part of
+            the registration they are making. */}
+        <select
+          id={`${fieldId}-kind`}
+          className="mt-1 w-full rounded border border-foreground/20 bg-transparent p-2"
+          value={kind}
+          onChange={(event) => setKind(event.target.value as ToolKind)}
+        >
+          <option value="http">http — call a service</option>
+          <option value="transform">transform — reshape data</option>
+        </select>
+      </div>
+
       <div>
         {/* Real labels rather than placeholders throughout: a placeholder disappears at the
             first keystroke and is not what a screen reader announces as the field's name. */}
@@ -111,37 +139,67 @@ export function ToolForm() {
         />
       </div>
 
-      <div>
-        <label htmlFor={`${fieldId}-schema`} className="block text-sm font-medium">
-          input_schema (JSON Schema)
-        </label>
-        <textarea
-          id={`${fieldId}-schema`}
-          className="mt-1 w-full rounded border border-foreground/20 bg-transparent p-2 font-mono text-xs"
-          value={inputSchema}
-          onChange={(event) => setInputSchema(event.target.value)}
-          rows={8}
-          spellCheck={false}
-        />
-      </div>
+      {kind === "http" ? (
+        <>
+          <div>
+            <label htmlFor={`${fieldId}-schema`} className="block text-sm font-medium">
+              input_schema (JSON Schema)
+            </label>
+            <textarea
+              id={`${fieldId}-schema`}
+              className="mt-1 w-full rounded border border-foreground/20 bg-transparent p-2 font-mono text-xs"
+              value={inputSchema}
+              onChange={(event) => setInputSchema(event.target.value)}
+              rows={8}
+              spellCheck={false}
+            />
+          </div>
 
-      <div>
-        <label htmlFor={`${fieldId}-config`} className="block text-sm font-medium">
-          config
-        </label>
-        <p className="text-xs text-foreground/60">
-          The HTTP call: method, url_template, and optionally headers, body_template, auth,
-          response_path. The URL must be https.
-        </p>
-        <textarea
-          id={`${fieldId}-config`}
-          className="mt-1 w-full rounded border border-foreground/20 bg-transparent p-2 font-mono text-xs"
-          value={config}
-          onChange={(event) => setConfig(event.target.value)}
-          rows={6}
-          spellCheck={false}
-        />
-      </div>
+          <div>
+            <label htmlFor={`${fieldId}-config`} className="block text-sm font-medium">
+              config
+            </label>
+            <p className="text-xs text-foreground/60">
+              The HTTP call: method, url_template, and optionally headers, body_template, auth,
+              response_path. The URL must be https.
+            </p>
+            <textarea
+              id={`${fieldId}-config`}
+              className="mt-1 w-full rounded border border-foreground/20 bg-transparent p-2 font-mono text-xs"
+              value={config}
+              onChange={(event) => setConfig(event.target.value)}
+              rows={6}
+              spellCheck={false}
+            />
+          </div>
+        </>
+      ) : (
+        <div>
+          <label htmlFor={`${fieldId}-expression`} className="block text-sm font-medium">
+            expression (JMESPath)
+          </label>
+          {/* No input_schema box, and that absence is the design: the platform generates the
+              calling convention for this kind, so there is nothing here to write. */}
+          <p className="text-xs text-foreground/60">
+            Evaluated against <code>{"{\"data\": …}"}</code>. The agent chooses <em>what</em>{" "}
+            to transform — an earlier step of the run, by its number, or values inline — and
+            this expression is <em>how</em>, fixed for every call.
+          </p>
+          <textarea
+            id={`${fieldId}-expression`}
+            className="mt-1 w-full rounded border border-foreground/20 bg-transparent p-2 font-mono text-xs"
+            value={expression}
+            onChange={(event) => setExpression(event.target.value)}
+            rows={4}
+            spellCheck={false}
+            required
+          />
+          <p className="mt-1 text-xs text-foreground/60">
+            Checked when you submit — the server compiles it with the same library that will
+            evaluate it, so an expression accepted here is one that runs.
+          </p>
+        </div>
+      )}
 
       <label className="flex items-center gap-2 text-sm">
         <input
