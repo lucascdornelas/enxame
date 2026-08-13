@@ -11,6 +11,9 @@ __pycache__/
 .ruff_cache/
 .coverage
 htmlcov/
+# Test output redirected to a file while chasing a hang. Ignored rather than remembered:
+# one of these was committed by accident already, and the habit is easier to block here.
+*.log
 
 # Node
 node_modules/
