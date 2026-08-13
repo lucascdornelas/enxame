@@ -33,6 +33,10 @@ export const STEP_LABEL: Record<string, string> = {
   delegation: "Delegation",
   delegation_result: "Delegation result",
   error: "Error",
+  // Written *about* a run rather than by it: what a trigger fired it with, a placeholder
+  // that resolved to nothing, a chain that stopped at the depth limit. Not labelled as an
+  // error, because none of them failed.
+  note: "Note",
 };
 
 /**

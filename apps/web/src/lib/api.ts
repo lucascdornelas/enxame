@@ -211,6 +211,67 @@ export type AgentCreate = {
   tool_ids?: string[];
 };
 
+export type TriggerType = "cron" | "webhook" | "manual" | "agent_completion";
+
+/**
+ * A trigger as the API is willing to describe it.
+ *
+ * There is no `webhook_token` here, and that is deliberate on both sides: the token is the
+ * whole authentication on a public endpoint, so the interface needs to know *whether* one
+ * exists, never what it is. It is handed over exactly twice — by the create response and by
+ * a regeneration — and this type is what the list and the detail read.
+ */
+export type Trigger = {
+  id: string;
+  name: string;
+  type: TriggerType;
+  agent_id: string;
+  input_template: string;
+  cron_expression: string | null;
+  timezone: string | null;
+  source_agent_id: string | null;
+  on_status: string[] | null;
+  enabled: boolean;
+  has_webhook_token: boolean;
+  next_run_at: string | null;
+  last_run_at: string | null;
+  created_at: string;
+};
+
+/**
+ * The create response: the trigger, plus the two things said only once.
+ *
+ * `cycle_warning` is a warning and not a refusal. An agent that reprocesses until a check
+ * passes is a deliberate loop; what the design requires is that no loop is unbounded, and
+ * `MAX_CHAIN_DEPTH` is the only thing providing that in this phase — so the sentence is the
+ * moment the operator finds out, while they are still looking at the form that built it.
+ */
+export type TriggerCreated = Trigger & {
+  webhook_token: string | null;
+  cycle_warning: string | null;
+};
+
+export type TriggerCreate = {
+  name: string;
+  type: TriggerType;
+  agent_id: string;
+  input_template: string;
+  cron_expression?: string | null;
+  timezone?: string | null;
+  source_agent_id?: string | null;
+  on_status?: string[] | null;
+  enabled?: boolean;
+};
+
+export type TriggerPatch = {
+  name?: string;
+  input_template?: string;
+  cron_expression?: string | null;
+  timezone?: string | null;
+  on_status?: string[] | null;
+  enabled?: boolean;
+};
+
 export type RunStep = {
   ordinal: number;
   iteration: number;
@@ -271,6 +332,37 @@ export const api = {
    * fifty newer runs exist elsewhere — and shows it as an empty history rather than as a
    * truncation. `agent_id` moves the cap to where it is meant to apply.
    */
+  listTriggers: (agentId?: string) =>
+    request<{ items: Trigger[] }>(
+      agentId ? `/triggers?agent_id=${encodeURIComponent(agentId)}` : "/triggers",
+    ).then((r) => r.items),
+  createTrigger: (body: TriggerCreate) =>
+    request<TriggerCreated>("/triggers", { method: "POST", body: JSON.stringify(body) }),
+  patchTrigger: (id: string, body: TriggerPatch) =>
+    request<Trigger>(`/triggers/${id}`, { method: "PATCH", body: JSON.stringify(body) }),
+  deleteTrigger: (id: string) => request<void>(`/triggers/${id}`, { method: "DELETE" }),
+  fireTrigger: (id: string, payload: Record<string, unknown>) =>
+    request<{ run_id: string; status: string }>(`/triggers/${id}/fire`, {
+      method: "POST",
+      body: JSON.stringify({ payload }),
+    }),
+  /** Issue a new token and invalidate the old one. Every sender on the old URL breaks. */
+  regenerateTriggerToken: (id: string) =>
+    request<{ webhook_token: string }>(`/triggers/${id}/token`, { method: "POST" }),
+  /**
+   * The next occurrences of an expression, computed by the backend.
+   *
+   * By the backend and not here, and that is the point of the route existing: a preview
+   * computed in the browser would be a second implementation of the schedule, and the one
+   * failure it could not catch is the one that matters — a preview agreeing with the
+   * operator's expectation and disagreeing with the scheduler.
+   */
+  previewCron: (cronExpression: string, timezone: string) =>
+    request<{ occurrences: string[] }>("/triggers/preview", {
+      method: "POST",
+      body: JSON.stringify({ cron_expression: cronExpression, timezone }),
+    }),
+
   listRuns: (agentId?: string) =>
     request<{ items: Run[] }>(
       agentId ? `/runs?agent_id=${encodeURIComponent(agentId)}` : "/runs",

@@ -23,7 +23,15 @@
  * how it is worded and where it sits is not.
  */
 
-import { ApiError, type Provider, type ProviderCatalogue, type ToolCreate } from "./api";
+import {
+  ApiError,
+  type Provider,
+  type ProviderCatalogue,
+  type ToolCreate,
+  type Trigger,
+  type TriggerCreate,
+  type TriggerType,
+} from "./api";
 
 /** Why a submission did not go through — and, the point of the type, whose problem it is. */
 export type Failure =
@@ -298,4 +306,140 @@ export function modelForProvider(
  */
 export function unconfiguredLabel(provider: Provider): string {
   return `${provider.name} — needs ${provider.key_env_var}`;
+}
+
+/**
+ * A trigger registration as the form holds it: one shape covering three types of trigger.
+ *
+ * One draft rather than three because the form is one form — the operator picks a type and
+ * the fields that do not apply are not rendered. What keeps that honest is
+ * `triggerFromDraft` below, which drops the fields the chosen type has no use for instead of
+ * sending them as empty strings.
+ */
+export type TriggerDraft = {
+  name: string;
+  type: TriggerType;
+  agentId: string;
+  inputTemplate: string;
+  cronExpression: string;
+  timezone: string;
+  sourceAgentId: string;
+  onStatus: string[];
+  enabled: boolean;
+};
+
+/** The statuses a completion trigger may listen for, in the order the form offers them. */
+export const CHAINABLE_STATUSES = ["succeeded", "failed", "exhausted", "cancelled"];
+
+/**
+ * The draft as a request body, or the first field that stopped it.
+ *
+ * Pure, like `toolFromDraft`, and for the same reason: the parsing happens before any
+ * request exists, so "you left the expression empty" and "the server refused this" cannot
+ * arrive through the same channel.
+ *
+ * The per-type rules are the API's own, restated here only so the answer arrives without a
+ * round trip — the API and the database both enforce them, and this is the one of the three
+ * that can point at the box.
+ */
+export function triggerFromDraft(draft: TriggerDraft): Parsed<TriggerCreate> {
+  const name = draft.name.trim();
+  if (name === "") {
+    return { ok: false, failure: { source: "field", field: "name", problem: "is required" } };
+  }
+  const inputTemplate = draft.inputTemplate.trim();
+  if (inputTemplate === "") {
+    return {
+      ok: false,
+      failure: {
+        source: "field",
+        field: "input_template",
+        problem: "is required — it is what the agent is asked to do",
+      },
+    };
+  }
+  if (draft.agentId === "") {
+    return { ok: false, failure: { source: "field", field: "agent", problem: "is required" } };
+  }
+
+  const body: TriggerCreate = {
+    name,
+    type: draft.type,
+    agent_id: draft.agentId,
+    input_template: inputTemplate,
+    enabled: draft.enabled,
+  };
+
+  if (draft.type === "cron") {
+    if (draft.cronExpression.trim() === "") {
+      return {
+        ok: false,
+        failure: { source: "field", field: "cron_expression", problem: "is required for a schedule" },
+      };
+    }
+    if (draft.timezone.trim() === "") {
+      return {
+        ok: false,
+        failure: {
+          source: "field",
+          field: "timezone",
+          problem: "is required for a schedule — 08:00 in which zone?",
+        },
+      };
+    }
+    body.cron_expression = draft.cronExpression.trim();
+    body.timezone = draft.timezone.trim();
+  }
+
+  if (draft.type === "agent_completion") {
+    if (draft.sourceAgentId === "") {
+      return {
+        ok: false,
+        failure: {
+          source: "field",
+          field: "source_agent_id",
+          problem: "is required — a chained trigger needs an agent to follow",
+        },
+      };
+    }
+    if (draft.onStatus.length === 0) {
+      return {
+        ok: false,
+        failure: {
+          source: "field",
+          field: "on_status",
+          problem: "must name at least one status, or the trigger can never fire",
+        },
+      };
+    }
+    body.source_agent_id = draft.sourceAgentId;
+    body.on_status = draft.onStatus;
+  }
+
+  return { ok: true, value: body };
+}
+
+/**
+ * The URL a sender should be configured with, built once and never rebuilt.
+ *
+ * Composed in the browser from the page's own origin rather than returned by the API,
+ * because the API does not know what hostname reached it — behind a reverse proxy the
+ * request it sees and the URL an external system must call are different strings. What the
+ * API supplies is the token; the origin is the one thing this side knows better.
+ */
+export function webhookUrl(origin: string, token: string): string {
+  return `${origin.replace(/\/$/, "")}/hooks/${token}`;
+}
+
+/**
+ * A trigger's next fire, as a sentence rather than a timestamp.
+ *
+ * Disabled beats scheduled: a disabled trigger keeps whatever `next_run_at` it had, and
+ * showing that time is a promise the tick will not keep — it selects on `enabled`.
+ */
+export function nextRunLabel(trigger: Trigger): string {
+  if (!trigger.enabled) return "disabled";
+  if (trigger.type !== "cron") return "on delivery";
+  if (trigger.next_run_at === null) return "not scheduled";
+  return trigger.next_run_at;
 }

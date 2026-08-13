@@ -8,9 +8,9 @@
  * field still contains the reason, and a raw API body still contains the detail.
  */
 
-import { describe, expect, test } from "vitest";
+import { describe, expect, it, test } from "vitest";
 
-import { ApiError, type Provider, type ProviderCatalogue } from "./api";
+import { ApiError, type Provider, type ProviderCatalogue, type Trigger } from "./api";
 import {
   blankInputFor,
   defaultModelFor,
@@ -18,13 +18,17 @@ import {
   failureFrom,
   modelForProvider,
   parseJsonObject,
+  nextRunLabel,
   providerChoice,
   toolFromDraft,
+  triggerFromDraft,
   unconfiguredLabel,
+  webhookUrl,
   type Failure,
   type Parsed,
   type ProviderChoice,
   type ToolDraft,
+  type TriggerDraft,
 } from "./forms";
 
 /** A draft that would be accepted, so each test can spoil exactly one thing about it. */
@@ -373,5 +377,156 @@ describe("naming a provider that cannot be picked", () => {
     // The whole string: "anthropic" alone is a substring of every wording this could take,
     // including one that dropped the variable and left the operator nowhere to go.
     expect(unconfiguredLabel(anthropic(false))).toBe("anthropic — needs ANTHROPIC_API_KEY");
+  });
+});
+
+describe("triggerFromDraft", () => {
+  const base: TriggerDraft = {
+    name: "daily report",
+    type: "cron",
+    agentId: "a1",
+    inputTemplate: "Summarise yesterday.",
+    cronExpression: "0 8 * * *",
+    timezone: "America/Sao_Paulo",
+    sourceAgentId: "",
+    onStatus: ["succeeded"],
+    enabled: true,
+  };
+
+  it("builds a schedule with its expression and zone", () => {
+    const built = triggerFromDraft(base);
+
+    expect(built.ok).toBe(true);
+    if (!built.ok) return;
+    expect(built.value.cron_expression).toBe("0 8 * * *");
+    expect(built.value.timezone).toBe("America/Sao_Paulo");
+  });
+
+  it("refuses a schedule with no expression, naming the field", () => {
+    const built = triggerFromDraft({ ...base, cronExpression: "  " });
+
+    expect(built.ok).toBe(false);
+    if (built.ok) return;
+    expect(built.failure).toEqual({
+      source: "field",
+      field: "cron_expression",
+      problem: expect.stringContaining("required"),
+    });
+  });
+
+  it("refuses a schedule with no zone", () => {
+    // "08:00" is not a time until somebody says where. Left blank, the run would happen at
+    // 08:00 UTC and the operator would find out in the run list.
+    const built = triggerFromDraft({ ...base, timezone: "" });
+
+    expect(built.ok).toBe(false);
+    if (built.ok) return;
+    expect(built.failure).toMatchObject({ field: "timezone" });
+  });
+
+  it("leaves the schedule fields off a webhook", () => {
+    // The form keeps its cron boxes populated when the type changes, so sending them would
+    // store a schedule on a trigger that has none — and the database's CHECK would take it.
+    const built = triggerFromDraft({ ...base, type: "webhook" });
+
+    expect(built.ok).toBe(true);
+    if (!built.ok) return;
+    expect(built.value.cron_expression).toBeUndefined();
+    expect(built.value.timezone).toBeUndefined();
+  });
+
+  it("requires an agent to follow for a chained trigger", () => {
+    const built = triggerFromDraft({ ...base, type: "agent_completion" });
+
+    expect(built.ok).toBe(false);
+    if (built.ok) return;
+    expect(built.failure).toMatchObject({ field: "source_agent_id" });
+  });
+
+  it("refuses a chained trigger that listens for nothing", () => {
+    // A trigger that can never fire is almost always a mistake, and it is far cheaper to
+    // refuse it here than to investigate later why a pipeline stops at its second link.
+    const built = triggerFromDraft({
+      ...base,
+      type: "agent_completion",
+      sourceAgentId: "a2",
+      onStatus: [],
+    });
+
+    expect(built.ok).toBe(false);
+    if (built.ok) return;
+    expect(built.failure).toMatchObject({ field: "on_status" });
+  });
+
+  it("carries the statuses a chained trigger listens for", () => {
+    const built = triggerFromDraft({
+      ...base,
+      type: "agent_completion",
+      sourceAgentId: "a2",
+      onStatus: ["failed", "exhausted"],
+    });
+
+    expect(built.ok).toBe(true);
+    if (!built.ok) return;
+    expect(built.value.on_status).toEqual(["failed", "exhausted"]);
+  });
+
+  it("refuses an empty input template", () => {
+    const built = triggerFromDraft({ ...base, inputTemplate: "   " });
+
+    expect(built.ok).toBe(false);
+    if (built.ok) return;
+    expect(built.failure).toMatchObject({ field: "input_template" });
+  });
+
+  it("trims what it sends", () => {
+    const built = triggerFromDraft({ ...base, name: "  daily report  " });
+
+    expect(built.ok).toBe(true);
+    if (!built.ok) return;
+    expect(built.value.name).toBe("daily report");
+  });
+});
+
+describe("webhookUrl", () => {
+  it("builds the URL a sender is configured with", () => {
+    expect(webhookUrl("https://enxame.example", "abc")).toBe("https://enxame.example/hooks/abc");
+  });
+
+  it("does not double the slash when the origin carries one", () => {
+    expect(webhookUrl("https://enxame.example/", "abc")).toBe("https://enxame.example/hooks/abc");
+  });
+});
+
+describe("nextRunLabel", () => {
+  const trigger: Trigger = {
+    id: "t1",
+    name: "daily",
+    type: "cron",
+    agent_id: "a1",
+    input_template: "x",
+    cron_expression: "0 8 * * *",
+    timezone: "UTC",
+    source_agent_id: null,
+    on_status: null,
+    enabled: true,
+    has_webhook_token: false,
+    next_run_at: "2026-08-14T11:00:00Z",
+    last_run_at: null,
+    created_at: "2026-08-13T00:00:00Z",
+  };
+
+  it("shows when a schedule is next due", () => {
+    expect(nextRunLabel(trigger)).toBe("2026-08-14T11:00:00Z");
+  });
+
+  it("says disabled rather than showing a time that will not happen", () => {
+    // A disabled trigger keeps whatever `next_run_at` it had, and the tick selects on
+    // `enabled` — so showing the time would be a promise nothing intends to keep.
+    expect(nextRunLabel({ ...trigger, enabled: false })).toBe("disabled");
+  });
+
+  it("says what a webhook waits for instead of a time", () => {
+    expect(nextRunLabel({ ...trigger, type: "webhook" })).toBe("on delivery");
   });
 });
