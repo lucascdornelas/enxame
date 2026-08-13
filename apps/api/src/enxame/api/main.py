@@ -27,7 +27,7 @@ from sqlalchemy import text
 
 from enxame.adapters.chat_models import PROVIDERS, configured_providers
 from enxame.adapters.redis_bus import RedisEventBus
-from enxame.api.routes import agents, hooks, providers, runs, tools
+from enxame.api.routes import agents, hooks, providers, runs, tools, triggers
 from enxame.config import get_settings
 from enxame.db.base import get_engine
 
@@ -171,6 +171,7 @@ def create_app() -> FastAPI:
     app.include_router(agents.router, prefix=API_PREFIX)
     app.include_router(runs.router, prefix=API_PREFIX)
     app.include_router(providers.router, prefix=API_PREFIX)
+    app.include_router(triggers.router, prefix=API_PREFIX)
     # Deliberately without the prefix (§6.4). This path is pasted into somebody else's system
     # and is not part of the interface's versioned API — see ``routes.hooks``.
     app.include_router(hooks.router)

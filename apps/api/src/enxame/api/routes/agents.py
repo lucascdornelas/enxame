@@ -26,7 +26,14 @@ from fastapi.concurrency import run_in_threadpool
 from sqlalchemy.exc import IntegrityError
 
 from enxame.api.deps import SessionDep
-from enxame.api.schemas import AgentCreate, AgentList, AgentOut, RunCreate, RunOut
+from enxame.api.schemas import (
+    AgentCreate,
+    AgentList,
+    AgentOut,
+    AgentPatch,
+    RunCreate,
+    RunOut,
+)
 from enxame.db.models import AgentRow, RunRow
 from enxame.db.repositories import AgentRepository, RunRepository, ToolRepository
 from enxame.domain.models import AGENT_PAUSED
@@ -175,6 +182,32 @@ async def get_agent(agent_id: uuid.UUID, session: SessionDep) -> AgentOut:
     row = await AgentRepository(session).get_row(agent_id)
     if row is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, detail=AGENT_NOT_FOUND)
+    return _out(row)
+
+
+@router.patch("/{agent_id}", response_model=AgentOut)
+async def patch_agent(agent_id: uuid.UUID, payload: AgentPatch, session: SessionDep) -> AgentOut:
+    """Pause an agent, or let it run again.
+
+    Deliberately the only two columns reachable. Phase 1 shipped no ``PATCH`` at all, which
+    left the pause gate — tested, implemented on both sides, and named in the spec — with no
+    way to reach it except a ``psql`` session; ``paused_reason`` was a column nothing could
+    fill. Editing an agent's objective, guidance or tools is a larger question that brings
+    versioning with it (a run recorded yesterday would otherwise be read under today's
+    configuration), and it is not answered here.
+
+    ``exclude_unset`` is what makes this a partial update rather than a replacement: a client
+    sending only ``status`` leaves the reason as it was, and one sending ``"paused_reason":
+    null`` clears it. Truthiness could not tell those two apart.
+    """
+    row = await AgentRepository(session).get_row(agent_id)
+    if row is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, detail=AGENT_NOT_FOUND)
+
+    for field, value in payload.model_dump(exclude_unset=True).items():
+        setattr(row, field, value)
+    await session.commit()
+    logger.info("agent.patched", agent_id=str(agent_id), status=row.status)
     return _out(row)
 
 

@@ -142,20 +142,30 @@ def test_the_routes_are_published_under_the_versioned_prefix(api: ModuleType) ->
         "/api/v1/runs/{run_id}",
         "/api/v1/runs/{run_id}/events",
         "/api/v1/providers",
+        "/api/v1/triggers",
+        "/api/v1/triggers/preview",
+        "/api/v1/triggers/{trigger_id}",
+        "/api/v1/triggers/{trigger_id}/fire",
+        "/api/v1/triggers/{trigger_id}/token",
         # Outside the versioned prefix on purpose (§6.4): this one is pasted into somebody
         # else's webhook configuration, so it is not a path to renumber.
         "/hooks/{token}",
         "/health",
     }
     assert set(paths["/api/v1/tools"]) == {"get", "post"}
-    assert set(paths["/api/v1/tools/{tool_id}"]) == {"delete"}
+    assert set(paths["/api/v1/tools/{tool_id}"]) == {"delete", "patch"}
     assert set(paths["/api/v1/agents"]) == {"get", "post"}
-    assert set(paths["/api/v1/agents/{agent_id}"]) == {"get"}
+    assert set(paths["/api/v1/agents/{agent_id}"]) == {"get", "patch"}
     assert set(paths["/api/v1/agents/{agent_id}/run"]) == {"post"}
     assert set(paths["/api/v1/runs"]) == {"get"}
     assert set(paths["/api/v1/runs/{run_id}"]) == {"get"}
     assert set(paths["/api/v1/runs/{run_id}/events"]) == {"get"}
     assert set(paths["/api/v1/providers"]) == {"get"}
+    assert set(paths["/api/v1/triggers"]) == {"get", "post"}
+    assert set(paths["/api/v1/triggers/{trigger_id}"]) == {"get", "patch", "delete"}
+    assert set(paths["/api/v1/triggers/{trigger_id}/fire"]) == {"post"}
+    assert set(paths["/api/v1/triggers/{trigger_id}/token"]) == {"post"}
+    assert set(paths["/api/v1/triggers/preview"]) == {"post"}
     assert set(paths["/hooks/{token}"]) == {"post"}
 
 

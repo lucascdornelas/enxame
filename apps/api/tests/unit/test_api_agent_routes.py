@@ -595,3 +595,52 @@ async def test_a_link_row_is_written_per_distinct_tool(api: ModuleType) -> None:
 
     assert response.status_code == 201
     assert [type(row) for row in session.added] == [AgentRow, AgentToolRow]
+
+
+async def test_an_agent_can_be_paused_and_let_run_again(api: ModuleType) -> None:
+    """The gate Phase 1 implemented on both sides and left unreachable.
+
+    ``agents.status`` and ``paused_reason`` were changeable only by SQL until this route: the
+    refusal was tested, worked, and the integration test had to write the column directly to
+    reach it.
+    """
+    row = make_agent_row()
+    async with client(api, FakeSession(found=row)) as http:
+        paused = await http.patch(
+            f"/api/v1/agents/{AGENT_ID}",
+            json={"status": "paused", "paused_reason": "spending too much"},
+        )
+        row.status, row.paused_reason = "paused", "spending too much"
+        resumed = await http.patch(f"/api/v1/agents/{AGENT_ID}", json={"status": "active"})
+
+    assert paused.status_code == 200
+    assert paused.json()["status"] == "paused"
+    assert resumed.json()["status"] == "active"
+    # Only ``status`` was sent the second time, so the reason is left as it was rather than
+    # cleared. That distinction is the whole difference between a PATCH and a PUT.
+    assert row.paused_reason == "spending too much"
+
+
+async def test_a_patch_may_clear_a_field_by_sending_null(api: ModuleType) -> None:
+    row = make_agent_row()
+    row.paused_reason = "spending too much"
+    async with client(api, FakeSession(found=row)) as http:
+        await http.patch(f"/api/v1/agents/{AGENT_ID}", json={"paused_reason": None})
+
+    assert row.paused_reason is None
+
+
+async def test_a_patch_may_not_invent_a_status(api: ModuleType) -> None:
+    """The refusal gates read ``!= "active"``, so an unknown status would stop every run of
+    this agent with no way to say why. The literal is what keeps it to the two."""
+    async with client(api, FakeSession(found=make_agent_row())) as http:
+        response = await http.patch(f"/api/v1/agents/{AGENT_ID}", json={"status": "archived"})
+
+    assert response.status_code == 422
+
+
+async def test_patching_an_unknown_agent_is_a_404(api: ModuleType) -> None:
+    async with client(api, FakeSession(found=None)) as http:
+        response = await http.patch(f"/api/v1/agents/{AGENT_ID}", json={"status": "paused"})
+
+    assert response.status_code == 404

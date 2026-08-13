@@ -354,3 +354,42 @@ async def test_a_tool_that_failed_is_still_a_successful_test(
     assert response.status_code == 200
     assert response.json()["is_error"] is True
     assert response.json()["status_code"] == 500
+
+
+async def test_a_tool_can_be_switched_off_after_registration(api: ModuleType) -> None:
+    """The operator's kill switch, which Phase 1 shipped without a way to reach.
+
+    ``to_agent`` drops a disabled tool before any agent's model is bound, so this is what
+    stops every agent calling it on the next run. Until this route the only lever on a live
+    tool was ``DELETE``, which the foreign key refuses with a 409 precisely when the tool is
+    in use — which is exactly when disabling is what one wants.
+    """
+    row = make_row()
+    async with client(api, FakeSession(found=row)) as http:
+        response = await http.patch(f"/api/v1/tools/{TOOL_ID}", json={"enabled": False})
+
+    assert response.status_code == 200
+    assert response.json()["enabled"] is False
+    assert row.enabled is False
+
+
+async def test_patching_a_tool_leaves_its_registration_alone(api: ModuleType) -> None:
+    """``ToolPatch`` carries one field. A tool's config is what its input schema and its
+    callers were written against, and changing it under a running agent is a larger question
+    than this route answers."""
+    row = make_row()
+    async with client(api, FakeSession(found=row)) as http:
+        await http.patch(
+            f"/api/v1/tools/{TOOL_ID}",
+            json={"enabled": False, "name": "renamed", "config": {"method": "DELETE"}},
+        )
+
+    assert row.name == "get_order"
+    assert row.config["method"] == "GET"
+
+
+async def test_patching_an_unknown_tool_is_a_404(api: ModuleType) -> None:
+    async with client(api, FakeSession(found=None)) as http:
+        response = await http.patch(f"/api/v1/tools/{TOOL_ID}", json={"enabled": False})
+
+    assert response.status_code == 404

@@ -18,7 +18,14 @@ from sqlalchemy.exc import IntegrityError
 from enxame.adapters.http_tool import HttpToolExecutor
 from enxame.adapters.tool_dispatch import ToolDispatcher
 from enxame.api.deps import SessionDep
-from enxame.api.schemas import ToolCreate, ToolList, ToolOut, ToolTestRequest, ToolTestResponse
+from enxame.api.schemas import (
+    ToolCreate,
+    ToolList,
+    ToolOut,
+    ToolPatch,
+    ToolTestRequest,
+    ToolTestResponse,
+)
 from enxame.db.models import ToolRow
 from enxame.db.repositories import ToolRepository, to_tool
 from enxame.domain.models import ToolKind
@@ -76,6 +83,32 @@ async def create_tool(payload: ToolCreate, session: SessionDep) -> ToolOut:
             status.HTTP_409_CONFLICT, detail="a tool with that name already exists"
         ) from exc
 
+    return _out(row)
+
+
+@router.patch("/{tool_id}", response_model=ToolOut)
+async def patch_tool(tool_id: uuid.UUID, payload: ToolPatch, session: SessionDep) -> ToolOut:
+    """Switch a tool off, or back on.
+
+    ``enabled`` is described throughout as the operator's kill switch — ``to_agent`` drops a
+    disabled tool before any agent's model is bound, so switching it off stops every agent
+    calling it on the next run, without editing the tool list of each one. Until this route
+    there was no way to do it after registration: the only lever on a live tool was
+    ``DELETE``, which the foreign key refuses with a 409 precisely when the tool is in use —
+    which is exactly when disabling is what one wants.
+
+    The registration itself is not editable here. A tool's config is what its input schema
+    and its callers were written against, and changing it under a running agent is a larger
+    question than this route.
+    """
+    repo = ToolRepository(session)
+    row = await repo.get(tool_id)
+    if row is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, detail=TOOL_NOT_FOUND)
+
+    for field, value in payload.model_dump(exclude_unset=True).items():
+        setattr(row, field, value)
+    await session.commit()
     return _out(row)
 
 
