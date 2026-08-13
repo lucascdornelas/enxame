@@ -166,6 +166,17 @@ class RunStatus(StrEnum):
     CANCELLED = "cancelled"
 
 
+# Why a run did not happen, or ended the moment it started, because the agent is not active.
+#
+# One constant rather than the literal it used to be in three places — the route that refuses
+# a manual run, the executor that refuses a delivered one, and the trigger firing service.
+# All three are the same refusal seen from different sides, and an operator reading a
+# rejected webhook and an operator reading a failed run have to be reading the same word or
+# neither of them can search for it. It lives here because the domain is the only package all
+# three already import.
+AGENT_PAUSED = "agent_paused"
+
+
 class TriggerType(StrEnum):
     CRON = "cron"
     WEBHOOK = "webhook"

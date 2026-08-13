@@ -29,6 +29,7 @@ from enxame.api.deps import SessionDep
 from enxame.api.schemas import AgentCreate, AgentList, AgentOut, RunCreate, RunOut
 from enxame.db.models import AgentRow, RunRow
 from enxame.db.repositories import AgentRepository, RunRepository, ToolRepository
+from enxame.domain.models import AGENT_PAUSED
 
 logger = structlog.get_logger(__name__)
 
@@ -36,11 +37,12 @@ router = APIRouter(prefix="/agents", tags=["agents"])
 
 AGENT_NOT_FOUND = "agent not found"
 
-# The one code both sides of the refusal publish: this route in ``detail`` and the executor
-# in the run's ``error`` column, so an operator reading a failed run and an operator reading
-# a rejected request are reading the same word. It names the refusal rather than the status
-# — a third status would need a vocabulary of its own, and that is the Phase 4 conversation.
-AGENT_NOT_ACTIVE = "agent_paused"
+# The one code every side of the refusal publishes: this route in ``detail``, the executor in
+# the run's ``error`` column, and the trigger firing service in both — so an operator reading
+# a failed run and an operator reading a rejected request are reading the same word. It names
+# the refusal rather than the status: a third status would need a vocabulary of its own, and
+# that is the Phase 4 conversation.
+AGENT_NOT_ACTIVE = AGENT_PAUSED
 
 # Stored on the run and returned to the caller, deliberately the same sentence: the row is
 # where an operator will look afterwards, and it should not describe the failure differently

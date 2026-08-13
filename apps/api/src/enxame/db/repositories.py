@@ -21,9 +21,9 @@ from typing import Any
 from sqlalchemy import Insert, ScalarSelect, Update, func, insert, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from enxame.db.models import AgentRow, AgentToolRow, RunRow, RunStepRow, ToolRow
+from enxame.db.models import AgentRow, AgentToolRow, RunRow, RunStepRow, ToolRow, TriggerRow
 from enxame.domain.events import AgentEvent
-from enxame.domain.models import Agent, Tool, ToolKind
+from enxame.domain.models import Agent, RunStatus, Tool, ToolKind, Trigger, TriggerType
 
 RUN_LIST_LIMIT = 50
 
@@ -64,6 +64,72 @@ def to_agent(row: AgentRow) -> Agent:
         # directly — binding a tool the operator had already withdrawn.
         tools=[to_tool(t) for t in row.tools if t.enabled],
     )
+
+
+def to_trigger(row: TriggerRow) -> Trigger:
+    """A stored trigger as the domain sees it.
+
+    ``on_status`` is only meaningful for ``agent_completion`` and is null for every other
+    type, so the fallback here is not a default being re-applied — it is the field the
+    domain model requires being filled with the value it would have had. Same shape as
+    ``to_agent`` does for ``provider_params``, and for the same reason: Pydantic rejects
+    ``None`` where a list is declared, and a 500 on reading a perfectly valid row is a worse
+    answer than the value the constraint already guarantees is irrelevant.
+    """
+    return Trigger(
+        id=str(row.id),
+        name=row.name,
+        type=TriggerType(row.type),
+        agent_id=str(row.agent_id),
+        input_template=row.input_template,
+        cron_expression=row.cron_expression,
+        timezone=row.timezone,
+        webhook_token=row.webhook_token,
+        source_agent_id=str(row.source_agent_id) if row.source_agent_id else None,
+        on_status=[RunStatus(status) for status in row.on_status or [RunStatus.SUCCEEDED]],
+        enabled=row.enabled,
+        next_run_at=row.next_run_at,
+        last_run_at=row.last_run_at,
+    )
+
+
+class TriggerRepository:
+    def __init__(self, session: AsyncSession) -> None:
+        self._session = session
+
+    async def list(self, agent_id: uuid.UUID | None = None) -> list[TriggerRow]:
+        stmt = select(TriggerRow).order_by(TriggerRow.created_at.desc())
+        if agent_id is not None:
+            stmt = stmt.where(TriggerRow.agent_id == agent_id)
+        result = await self._session.execute(stmt)
+        return list(result.scalars())
+
+    async def get(self, trigger_id: uuid.UUID) -> TriggerRow | None:
+        return await self._session.get(TriggerRow, trigger_id)
+
+    async def get_by_token(self, token: str) -> TriggerRow | None:
+        """The webhook this token belongs to, enabled or not.
+
+        The ``enabled`` check is the caller's, not this method's, and that is deliberate:
+        ``/hooks`` has to answer the *same* 404 for a disabled trigger as for an unknown
+        token, so it needs to be the one deciding — a repository that filtered here would
+        make the two cases indistinguishable to the route as well, which sounds like the
+        same thing and is not: the route would then be unable to log the difference.
+        """
+        result = await self._session.execute(
+            select(TriggerRow).where(TriggerRow.webhook_token == token)
+        )
+        return result.scalars().first()
+
+    async def create(self, **fields: Any) -> TriggerRow:
+        """Insert a trigger from named columns. See ``ToolRepository.create`` on ``fields``."""
+        row = TriggerRow(**fields)
+        self._session.add(row)
+        await self._session.flush()
+        return row
+
+    async def delete(self, row: TriggerRow) -> None:
+        await self._session.delete(row)
 
 
 class ToolRepository:
@@ -251,11 +317,54 @@ class RunRepository:
     def __init__(self, session: AsyncSession) -> None:
         self._session = session
 
-    async def create(self, agent_id: uuid.UUID, input_text: str) -> RunRow:
-        row = RunRow(agent_id=agent_id, input=input_text, status="pending")
+    async def create(
+        self,
+        agent_id: uuid.UUID,
+        input_text: str,
+        *,
+        status: str = "pending",
+        error: str | None = None,
+        trigger_id: uuid.UUID | None = None,
+        idempotency_key: str | None = None,
+        parent_run_id: uuid.UUID | None = None,
+        chain_depth: int = 0,
+    ) -> RunRow:
+        """Insert a run. Everything past ``input_text`` is a trigger's business.
+
+        ``status`` is a parameter because one caller needs a run that is born finished: a
+        chained link whose target agent is paused is recorded as ``failed`` rather than
+        skipped, so the broken pipeline stays visible in the history instead of ending in
+        silence. ``finished_at`` follows from it rather than being passed alongside — a run
+        created in a terminal state has already ended, and letting the two be set
+        independently is how a finished run acquires a null end time.
+        """
+        row = RunRow(
+            agent_id=agent_id,
+            input=input_text,
+            status=status,
+            error=error,
+            trigger_id=trigger_id,
+            idempotency_key=idempotency_key,
+            parent_run_id=parent_run_id,
+            chain_depth=chain_depth,
+            finished_at=None if status == "pending" else datetime.now(UTC),
+        )
         self._session.add(row)
         await self._session.flush()
         return row
+
+    async def find_by_idempotency(self, trigger_id: uuid.UUID, key: str) -> RunRow | None:
+        """The run this trigger already created for this key, if there is one.
+
+        Read *after* an ``IntegrityError``, never before the insert. A ``SELECT`` first is
+        check-then-act: the simultaneous resend — the exact case idempotency exists for —
+        passes the check in both requests and inserts twice. The unique index is what
+        decides, and this only asks what it decided.
+        """
+        result = await self._session.execute(
+            select(RunRow).where(RunRow.trigger_id == trigger_id, RunRow.idempotency_key == key)
+        )
+        return result.scalars().first()
 
     async def get(self, run_id: uuid.UUID) -> RunRow | None:
         return await self._session.get(RunRow, run_id)

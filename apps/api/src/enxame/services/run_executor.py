@@ -29,7 +29,7 @@ from typing import Protocol, runtime_checkable
 import structlog
 
 from enxame.domain.events import AgentEvent
-from enxame.domain.models import Agent, RunStatus
+from enxame.domain.models import AGENT_PAUSED, Agent, RunStatus
 from enxame.domain.protocols import AgentRuntime, EventBus
 from enxame.graph.builder import IterationLimitExceeded
 
@@ -122,7 +122,7 @@ class RunExecutor:
         # running the agents it was written to stop. The recorded reason stays
         # ``agent_paused``, the code the spec and the run-creation route already publish.
         if agent.status != "active":
-            await self._store.finish(run_id, RunStatus.FAILED, error="agent_paused")
+            await self._store.finish(run_id, RunStatus.FAILED, error=AGENT_PAUSED)
             return
 
         # Failure is the default, and success is written only by the path that reached the
