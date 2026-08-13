@@ -18,7 +18,14 @@ import uuid
 from datetime import datetime
 from typing import Any
 
-from pydantic import BaseModel, Field, ValidationError, ValidationInfo, field_validator
+from pydantic import (
+    BaseModel,
+    Field,
+    ValidationError,
+    ValidationInfo,
+    field_validator,
+    model_validator,
+)
 
 from enxame.adapters.chat_models import (
     PROVIDERS,
@@ -26,6 +33,7 @@ from enxame.adapters.chat_models import (
     allowed_params_for,
     configured_providers,
 )
+from enxame.config import get_settings
 from enxame.domain.models import CONFIG_BY_KIND, ToolKind, validate_input_schema
 
 
@@ -114,14 +122,15 @@ class AgentCreate(BaseModel):
     name: str = Field(min_length=1)
     objective: str = Field(min_length=1)
     guidance: str | None = None
-    # The same two literals as ``domain.models.Agent`` and as the shipped ``Settings``
-    # defaults, pinned together by a test. Not read from ``Settings`` here because a request
-    # model's schema is built once at import and published in the OpenAPI document, so a
-    # default resolved from the environment would freeze whichever value the *first*
-    # process to import this module happened to see. ``GET /providers`` is where a client
-    # learns the deployment's actual choice.
-    provider: str = "google"
-    model: str = "gemini-2.5-pro"
+    # ``None`` means "the client did not choose", not a value. A literal default here would
+    # be published in the OpenAPI document — a request model's schema is built once at
+    # import — and would then freeze whichever value the first process to import this module
+    # happened to see, which is why it is not read from ``Settings`` at this line. It is
+    # read one validator down instead, per request, so that ``DEFAULT_MODEL`` in a
+    # deployment's `.env` is actually what an omitted field resolves to. An earlier version
+    # carried the literals here and silently ignored that setting.
+    provider: str | None = None
+    model: str | None = None
     provider_params: dict[str, Any] = Field(default_factory=dict)
     max_iterations: int = Field(default=15, ge=1, le=50)
     # ``uuid.UUID`` rather than ``str``: the handler has to hand the repository real UUIDs
@@ -129,6 +138,32 @@ class AgentCreate(BaseModel):
     # that only knows about database errors — so ``tool_ids: ["nonsense"]`` arrives as a
     # 500 instead of a 422 naming the element that is wrong.
     tool_ids: list[uuid.UUID] = Field(default_factory=list)
+
+    @model_validator(mode="before")
+    @classmethod
+    def fall_back_to_this_deployments_defaults(cls, data: Any) -> Any:
+        """Fill ``provider`` and ``model`` from ``Settings`` when the client named neither.
+
+        ``mode="before"`` so the field validators below still see real strings and the
+        resolved provider goes through the same two refusals a named one does — a
+        ``DEFAULT_PROVIDER`` whose key was never set has to be caught here rather than at the
+        first run.
+
+        Read per request rather than at import, which is the whole point: these are the only
+        values in this model that belong to the deployment rather than to the request, and
+        an operator who sets ``DEFAULT_MODEL`` and watches agents come out on another model
+        has no way to tell where the substitution happened.
+        """
+        if not isinstance(data, dict):
+            return data
+        settings = get_settings()
+        # ``or`` rather than a key check: an explicit ``null`` and an omitted field mean the
+        # same thing here, and a client that sends one should not get a different answer.
+        return {
+            **data,
+            "provider": data.get("provider") or settings.default_provider,
+            "model": data.get("model") or settings.default_model,
+        }
 
     @field_validator("provider")
     @classmethod

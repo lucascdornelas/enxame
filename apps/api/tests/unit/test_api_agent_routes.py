@@ -184,6 +184,11 @@ class FakeSession:
 def api(monkeypatch: pytest.MonkeyPatch) -> ModuleType:
     """The application module with the environment ``create_app`` needs. See ``test_api_app``."""
     monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-test")
+    # The provider the shipped ``DEFAULT_PROVIDER`` names, configured because a create
+    # that omits ``provider`` now resolves to it and is validated like any other value.
+    # Pydantic does not validate a field's *default*, so while these were literals the
+    # refusal below never ran on an omitted field at all.
+    monkeypatch.setenv("GOOGLE_API_KEY", "goog-test")
     monkeypatch.setenv("DATABASE_URL", "postgresql+asyncpg://u:p@127.0.0.1:1/enxame")
     monkeypatch.setenv("REDIS_URL", "redis://127.0.0.1:1/0")
     monkeypatch.delenv("CORS_ORIGINS", raising=False)

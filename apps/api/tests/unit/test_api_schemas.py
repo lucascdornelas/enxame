@@ -440,3 +440,43 @@ def test_an_empty_run_input_is_refused() -> None:
     """A run with no input is a provider call with nothing to answer."""
     with pytest.raises(ValidationError):
         RunCreate(input="")
+
+
+# --- The deployment's defaults, resolved per request ---
+
+
+def test_an_omitted_provider_takes_the_deployments_setting(monkeypatch: pytest.MonkeyPatch) -> None:
+    """``DEFAULT_PROVIDER`` and ``DEFAULT_MODEL`` are the deployment's, and omitting is asking for them.
+
+    Read at validation rather than at import: a literal default is baked into the published
+    OpenAPI schema, so resolving one from the environment at class-definition time would
+    freeze whatever the first process to import this module happened to see.
+    """
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-test")
+    monkeypatch.setenv("DEFAULT_PROVIDER", ANTHROPIC)
+    monkeypatch.setenv("DEFAULT_MODEL", "claude-haiku-4-5")
+    get_settings.cache_clear()
+
+    agent = AgentCreate(name="support", objective="Answer questions.")
+
+    assert agent.provider == ANTHROPIC
+    assert agent.model == "claude-haiku-4-5"
+
+
+def test_a_default_provider_with_no_key_is_refused_like_any_other(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The hole this closed: Pydantic does not validate a field's default.
+
+    While ``provider`` carried a literal, a body that omitted it skipped the refusal
+    entirely — the agent was written on a provider this deployment cannot call, and the
+    failure surfaced at the first run instead of at the form. Resolving into the input is
+    what puts an omitted field through the same check a named one gets.
+    """
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-test")
+    monkeypatch.delenv("GOOGLE_API_KEY", raising=False)
+    monkeypatch.setenv("DEFAULT_PROVIDER", GOOGLE)
+    get_settings.cache_clear()
+
+    with pytest.raises(ValidationError, match="GOOGLE_API_KEY"):
+        AgentCreate(name="support", objective="Answer questions.")
