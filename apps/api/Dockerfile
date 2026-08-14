@@ -16,11 +16,26 @@ WORKDIR /app
 COPY pyproject.toml uv.lock ./
 RUN uv sync --frozen --no-dev
 
+ENV PATH="/app/.venv/bin:$PATH" PYTHONPATH=/app/src
+
+# The local embedding model, downloaded at build time into the image.
+#
+# Technically CA1 holds either way — fastembed fetches the weights itself on first use, so
+# `docker compose up` still needs no manual step. In practice that is a first ingestion that
+# stalls for a minute or two with nothing on screen explaining why, and an ingestion that
+# fails outright on a machine with no route to the internet. Two hundred megabytes in the
+# image buys a first run that is fast and offline.
+#
+# Placed before the source copy so that editing a module does not re-download it, and the
+# variable is set for the run as well: the same path is where the loader looks.
+ENV FASTEMBED_CACHE_PATH=/app/.fastembed
+RUN python -c "\
+from fastembed import TextEmbedding; \
+TextEmbedding(model_name='sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2')"
+
 COPY alembic.ini ./
 COPY alembic ./alembic
 COPY src ./src
-
-ENV PATH="/app/.venv/bin:$PATH" PYTHONPATH=/app/src
 
 # Unprivileged, and after the installs so that the virtualenv is not writable by the user
 # running the code. A tool executor that fetches arbitrary URLs is the whole product here,

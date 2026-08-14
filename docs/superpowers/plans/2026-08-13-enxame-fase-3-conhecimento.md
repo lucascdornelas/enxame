@@ -447,12 +447,12 @@ pgvector está registrado no *tipo* SQLAlchemy, não na conexão. Um teste que l
 compararia texto que apenas parece certo. A asserção passou a ser pela coluna mapeada, que é o
 caminho que a produção toma.
 
-## Task 8: Protocolo `Embedder` e as duas implementações (F3.3)
+## Task 8: Protocolo `Embedder` e as duas implementações (F3.3) — **feito**
 
 **Arquivos:** `domain/protocols.py`, `adapters/embedders.py`, `pyproject.toml`, `Dockerfile`,
 `.env.example`
 
-- [ ] **Passo 1: O protocolo**, no espírito dos que já existem:
+- [x] **Passo 1: O protocolo**, no espírito dos que já existem:
 
 ```python
 class Embedder(Protocol):
@@ -467,17 +467,17 @@ família (§5.4.2). Com um método só, o prefixo vira responsabilidade do chama
 primeira refatoração. Com dois, o modelo é a única coisa que sabe da sua própria convenção.
 Coberto por teste nos dois sentidos, como a §7.1 exige.
 
-- [ ] **Passo 2: `fastembed`** — `intfloat/multilingual-e5-small`, 384 dims. Import **dentro** da
+- [x] **Passo 2: `fastembed`** — ~~`intfloat/multilingual-e5-small`~~, 384 dims. Import **dentro** da
   função construtora, como `ProviderSpec.build` já faz: `onnxruntime` não pode entrar no processo
   que responde `/health`.
 
-- [ ] **Passo 3: O modelo baixado na build da imagem**, não no primeiro uso. CA1 diz que
+- [x] **Passo 3: O modelo baixado na build da imagem**, não no primeiro uso. CA1 diz que
   `docker compose up` sobe sem passo manual — tecnicamente o download automático satisfaz isso, e
   na prática entrega uma primeira ingestão que trava dois minutos sem dizer por quê, e que falha
   numa máquina sem rede. Uma linha no `Dockerfile` instanciando o `TextEmbedding` com
   `FASTEMBED_CACHE_PATH` dentro da imagem resolve os dois.
 
-- [ ] **Passo 4: OpenAI** — `text-embedding-3-small`, 1536 dims, via SDK `openai` direto e **não**
+- [x] **Passo 4: OpenAI** — `text-embedding-3-small`, 1536 dims, via SDK `openai` direto e **não**
   `langchain-openai`: o que se precisa é `embed(texts) -> list[list[float]]`, e a abstração do
   LangChain aqui só traria superfície. `OPENAI_API_KEY` é **opcional** — ausente, a base não pode
   ser criada com esse provedor e a interface não o oferece, exatamente como `configured_providers`

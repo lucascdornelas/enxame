@@ -25,6 +25,12 @@ dependencies = [
     "langchain-anthropic>=0.3",
     "sse-starlette>=2.1",
     "langchain-google-genai>=2.1",
+    # Local embeddings: ONNX, no key, no network at run time once the model is cached.
+    "fastembed>=0.5",
+    # Hosted embeddings. The SDK directly rather than `langchain-openai`: what is needed
+    # is `embed(texts) -> list[list[float]]`, and the LangChain wrapper would add a
+    # dependency and a layer for a call that has no loop and no tools in it.
+    "openai>=1.60",
 ]
 
 [dependency-groups]

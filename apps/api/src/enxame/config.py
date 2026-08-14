@@ -31,6 +31,10 @@ class Settings(BaseSettings):
     # refusing to boot, is rejected in ``api.main``.
     anthropic_api_key: SecretStr | None = None
     google_api_key: SecretStr | None = None
+    # Embeddings only — no agent runs on OpenAI in this version. Optional like the two
+    # above: a deployment that never registers an OpenAI-backed knowledge base needs no
+    # such key, and the local embedder needs none at all.
+    openai_api_key: SecretStr | None = None
     database_url: str
     redis_url: str
 
@@ -52,6 +56,11 @@ class Settings(BaseSettings):
     default_model: str = "gemini-3.5-flash"
     max_iterations: int = 15
     run_soft_time_limit: int = 600
+
+    # What a new knowledge base starts on. Local and keyless by default, so a deployment
+    # that configured no credentials can still build one and search it.
+    default_embedding_provider: str = "fastembed"
+    default_embedding_model: str = "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2"
 
     # How many links a chain of ``agent_completion`` triggers may have before it stops.
     #

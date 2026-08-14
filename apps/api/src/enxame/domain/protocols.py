@@ -56,6 +56,36 @@ class AgentRuntime(Protocol):
 
 
 @runtime_checkable
+class Embedder(Protocol):
+    """Turns text into vectors, for one embedding model.
+
+    **Two methods and not one, which is the whole design.** Some models are trained to be
+    told which side of a search they are looking at — the E5 family wants ``query: `` on the
+    question and ``passage: `` on the text being searched — and getting it wrong raises
+    nothing: it returns *worse matches*, visible only as a search that quietly underperforms.
+    Whether a model wants that, and what to prepend, is a property of the model, so the
+    embedder is the only thing that can know it.
+
+    Collapsed into a single ``embed``, the convention becomes the caller's job — and the
+    callers are the ingestion pipeline on one side and the search tool on the other, which is
+    precisely how one of the two comes to forget.
+
+    ``dimensions`` is the width this model produces, and it decides which ``chunks_<dim>``
+    table the vectors are stored in (§4.5).
+    """
+
+    dimensions: int
+
+    async def embed_passages(self, texts: list[str]) -> list[list[float]]:
+        """Embed text being stored, in order — one vector per input, aligned by position."""
+        ...
+
+    async def embed_query(self, text: str) -> list[float]:
+        """Embed a search, as one vector rather than a list of one."""
+        ...
+
+
+@runtime_checkable
 class EventStream(Protocol):
     async def next_event(self, timeout: float | None = None) -> AgentEvent | None: ...
 
