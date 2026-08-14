@@ -69,6 +69,8 @@ class ErrorCode(StrEnum):
     TOOL_NOT_FOUND = "tool_not_found"
     TOOL_NAME_TAKEN = "tool_name_taken"
     TOOL_IN_USE = "tool_in_use"
+    # An edit that would leave a registration a create would have been refused for.
+    TOOL_INVALID = "tool_invalid"
 
     # --- triggers -----------------------------------------------------------------
     TRIGGER_NOT_FOUND = "trigger_not_found"
@@ -83,6 +85,9 @@ class ErrorCode(StrEnum):
     BASE_NAME_TAKEN = "base_name_taken"
     BASE_IN_USE = "base_in_use"
     EMBEDDING_MODEL_NOT_SUPPORTED = "embedding_model_not_supported"
+    # Fixed for the life of a base: every vector in it was computed by that model, and scores
+    # from two models are not comparable. The refusal names the only repair there is.
+    EMBEDDING_MODEL_IMMUTABLE = "embedding_model_immutable"
     DOCUMENT_NOT_FOUND = "document_not_found"
     DOCUMENT_FORMAT_UNSUPPORTED = "document_format_unsupported"
     DOCUMENT_EMPTY = "document_empty"

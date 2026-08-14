@@ -52,6 +52,7 @@ from enxame.api.schemas import (
     KnowledgeBaseCreate,
     KnowledgeBaseList,
     KnowledgeBaseOut,
+    KnowledgeBasePatch,
     SearchResponse,
 )
 from enxame.config import get_settings
@@ -71,6 +72,9 @@ logger = structlog.get_logger(__name__)
 router = APIRouter(prefix="/knowledge-bases", tags=["knowledge"])
 
 BASE_NOT_FOUND = "knowledge base not found"
+
+#: The columns of a base that are fixed once it holds a single vector (§4.5, D4 of Phase 3).
+EMBEDDING_FIELDS = frozenset({"embedding_provider", "embedding_model", "embedding_dim"})
 DOCUMENT_NOT_FOUND = "document not found"
 
 # Stored on the document and returned to the caller, deliberately the same sentence — the row
@@ -170,6 +174,50 @@ async def create_base(payload: KnowledgeBaseCreate, session: SessionDep) -> Know
         ) from exc
 
     return _out(row, 0)
+
+
+@router.patch("/{base_id}", response_model=KnowledgeBaseOut)
+async def patch_base(
+    base_id: uuid.UUID, payload: KnowledgeBasePatch, session: SessionDep
+) -> KnowledgeBaseOut:
+    """Rename a base, or rewrite what the agent reads before deciding to search it.
+
+    Two fields, and the two that are missing are the point. Phase 3 shipped no edit route on
+    the grounds that the embedding model cannot move (D4) — which left the name and the
+    description unfixable as a side effect, and made ``DELETE`` the only lever on a base
+    registered under a typo. That takes every document and every vector with it.
+
+    Naming an embedding field here is refused rather than dropped: ``extra="forbid"`` on the
+    model catches the field, and the handler answers with the one repair that exists.
+    """
+    row = await _require(session, base_id)
+    changes = payload.model_dump(exclude_unset=True)
+
+    fixed = sorted(EMBEDDING_FIELDS & set(changes))
+    if fixed:
+        raise ApiError(
+            status.HTTP_422_UNPROCESSABLE_CONTENT,
+            ErrorCode.EMBEDDING_MODEL_IMMUTABLE,
+            f"{', '.join(fixed)} cannot be changed: every vector in this base was computed "
+            "by the current model, and scores from two models are not comparable. "
+            "Delete the base and upload the documents again.",
+        )
+
+    for field, value in changes.items():
+        setattr(row, field, value)
+
+    try:
+        await session.commit()
+    except IntegrityError as exc:
+        await session.rollback()
+        raise ApiError(
+            status.HTTP_409_CONFLICT,
+            ErrorCode.BASE_NAME_TAKEN,
+            "a knowledge base with that name already exists",
+        ) from exc
+
+    count = await DocumentRepository(session).count(base_id)
+    return _out(row, count)
 
 
 @router.delete("/{base_id}", status_code=status.HTTP_204_NO_CONTENT)

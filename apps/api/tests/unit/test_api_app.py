@@ -172,7 +172,7 @@ def test_the_routes_are_published_under_the_versioned_prefix(api: ModuleType) ->
     assert set(paths["/api/v1/triggers/{trigger_id}/token"]) == {"post"}
     assert set(paths["/api/v1/triggers/preview"]) == {"post"}
     assert set(paths["/api/v1/knowledge-bases"]) == {"get", "post"}
-    assert set(paths["/api/v1/knowledge-bases/{base_id}"]) == {"delete"}
+    assert set(paths["/api/v1/knowledge-bases/{base_id}"]) == {"patch", "delete"}
     assert set(paths["/api/v1/knowledge-bases/{base_id}/documents"]) == {"get", "post"}
     assert set(paths["/api/v1/knowledge-bases/{base_id}/documents/{document_id}"]) == {"delete"}
     assert set(paths["/api/v1/knowledge-bases/{base_id}/search"]) == {"get"}

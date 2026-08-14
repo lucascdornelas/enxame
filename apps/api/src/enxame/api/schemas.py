@@ -20,6 +20,7 @@ from typing import Any, Literal
 
 from pydantic import (
     BaseModel,
+    ConfigDict,
     Field,
     ValidationError,
     ValidationInfo,
@@ -63,7 +64,21 @@ def _config_error_summary(exc: ValidationError) -> str:
     )
 
 
-class ToolCreate(BaseModel):
+class ToolWrite(BaseModel):
+    """A tool as a client may write one, and every rule about it.
+
+    One model for the registration and for the edit, like ``AgentWrite``: an edit that were
+    validated less strictly than a create would let a tool reach a state a registration is
+    refused for — a plaintext ``url_template`` past the SSRF guard, a JMESPath expression
+    that has never been compiled — and the guard would become a rule about how a tool was
+    first written down rather than about what it is.
+
+    ``kind`` is on this model and *not* editable, which the ``PATCH`` route enforces rather
+    than the type: the config, the input schema and every caller were written against it, so
+    changing it in place leaves a row whose config belongs to the old kind and whose executor
+    is chosen by the new one. Delete and register again is the honest way to do that.
+    """
+
     kind: ToolKind
     name: str = Field(pattern=r"^[a-z0-9_]{1,64}$")
     description: str = Field(min_length=1)
@@ -86,7 +101,7 @@ class ToolCreate(BaseModel):
         return None if value is None else validate_input_schema(value)
 
     @model_validator(mode="after")
-    def resolve_input_schema(self) -> ToolCreate:
+    def resolve_input_schema(self) -> ToolWrite:
         """Fill in the generated schema, or refuse a registration that owes one.
 
         A model validator rather than a field one, and for a reason the field version
@@ -129,6 +144,16 @@ class ToolCreate(BaseModel):
             return model.model_validate(value).model_dump(mode="json")
         except ValidationError as exc:
             raise ValueError(_config_error_summary(exc)) from exc
+
+
+class ToolCreate(ToolWrite):
+    """A registration. Every rule is ``ToolWrite``'s; a create adds none of its own."""
+
+
+#: The fields of ``ToolWrite`` an edit may carry. ``kind`` is excluded here rather than left
+#: off ``ToolPatch``, so that naming it is refused by name instead of being ignored in
+#: silence — an operator who tried to change a kind has to be told it did not happen.
+TOOL_WRITE_FIELDS = frozenset(ToolWrite.model_fields) - {"kind"}
 
 
 class ToolOut(BaseModel):
@@ -405,6 +430,14 @@ class AgentPatch(BaseModel):
     must not have its reason wiped as a side effect.
     """
 
+    # Unknown fields are refused rather than dropped, which is the opposite of what the
+    # create models do — and the asymmetry is the point. On a registration an unrecognised
+    # key is a client sending something it does not own (``id``, ``created_at``) and ignoring
+    # it is correct. On an edit it is a change the operator asked for and did not get:
+    # ``kind`` on a tool, ``enable`` for ``enabled``, a field renamed in a later version. A
+    # 200 that silently did nothing is the worst answer available.
+    model_config = ConfigDict(extra="forbid")
+
     # --- what the agent is ---------------------------------------------------------
     name: str | None = Field(default=None, min_length=1)
     objective: str | None = Field(default=None, min_length=1)
@@ -434,14 +467,36 @@ class AgentPatch(BaseModel):
 
 
 class ToolPatch(BaseModel):
-    """The operator's kill switch, finally reachable.
+    """What may be changed after registration.
 
-    ``enabled`` is described throughout Phase 1 as what stops a tool being bound to any
-    agent's model on the next run — and until this model there was no way to turn it off
-    after registration. The only lever on a live tool was ``DELETE``, which answers 409
-    precisely when the tool is in use, which is exactly when one wants to disable it.
+    ``enabled`` is the operator's kill switch — what stops a tool being bound to any agent's
+    model on the next run — and until Phase 2 there was no way to turn it off at all. Phase 4
+    opens the registration itself: a wrong ``url_template`` used to mean deleting the tool,
+    which the foreign key refuses while any agent holds it, and re-registering it under the
+    same name in every agent that lost it.
+
+    ``kind`` is absent, and refusing it is the route's job. The change is validated by merging
+    over the stored row for the reason ``AgentPatch`` gives: a body naming only ``config``
+    still has to be parsed by the kind already stored.
+
+    A live tool changes under running agents, and this route does not pretend otherwise —
+    an agent's next run binds whatever is here then. That is the same exposure ``enabled``
+    already had, and the alternative (versioning a tool) is the question ``AgentPatch``
+    defers for the same reasons.
     """
 
+    # Unknown fields are refused rather than dropped, which is the opposite of what the
+    # create models do — and the asymmetry is the point. On a registration an unrecognised
+    # key is a client sending something it does not own (``id``, ``created_at``) and ignoring
+    # it is correct. On an edit it is a change the operator asked for and did not get:
+    # ``kind`` on a tool, ``enable`` for ``enabled``, a field renamed in a later version. A
+    # 200 that silently did nothing is the worst answer available.
+    model_config = ConfigDict(extra="forbid")
+
+    name: str | None = Field(default=None, pattern=r"^[a-z0-9_]{1,64}$")
+    description: str | None = Field(default=None, min_length=1)
+    input_schema: dict[str, Any] | None = None
+    config: dict[str, Any] | None = None
     enabled: bool | None = None
 
 
@@ -729,6 +784,36 @@ class KnowledgeBaseCreate(BaseModel):
             or settings.default_embedding_provider,
             "embedding_model": data.get("embedding_model") or settings.default_embedding_model,
         }
+
+
+class KnowledgeBasePatch(BaseModel):
+    """What may be changed about a base after it holds vectors: what it is called, and how it
+    is described to the agent.
+
+    The embedding fields are absent, and ``extra="forbid"`` is what makes that a refusal
+    rather than a silent no-op. Phase 3 decided the model is fixed per base (D4) and shipped
+    *no* edit route at all, which said the same thing by omission — an operator who wanted to
+    fix a typo in a name found nothing, and the only lever was ``DELETE``, which takes every
+    document and every vector with it.
+
+    Why the model cannot move: every vector in the base was computed by it, and cosine scores
+    from two models are not comparable. Changing it would not fail — it would rank wrongly and
+    keep answering, which is the worst available outcome. ``embedding_dim`` is worse still: it
+    selects the chunk table.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    name: str | None = Field(default=None, min_length=1, max_length=128)
+    description: str | None = Field(default=None, min_length=1)
+
+    # Declared in order to be refused *by name*, which is the difference between an answer an
+    # operator can act on and a 422 about an unexpected key. Left off the model entirely they
+    # would still be refused — ``extra="forbid"`` sees to that — but the response would not
+    # be able to say that the only repair is to delete the base and upload again.
+    embedding_provider: str | None = None
+    embedding_model: str | None = None
+    embedding_dim: int | None = None
 
 
 class KnowledgeBaseOut(BaseModel):

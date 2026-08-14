@@ -11,20 +11,24 @@ status, which is the one thing only this layer knows.
 from __future__ import annotations
 
 import uuid
+from typing import Any
 
 from fastapi import APIRouter, status
+from pydantic import ValidationError
 from sqlalchemy.exc import IntegrityError
 
 from enxame.adapters.tool_dispatch import build_dispatcher
 from enxame.api.deps import SessionDep
 from enxame.api.errors import ApiError, ErrorCode
 from enxame.api.schemas import (
+    TOOL_WRITE_FIELDS,
     ToolCreate,
     ToolList,
     ToolOut,
     ToolPatch,
     ToolTestRequest,
     ToolTestResponse,
+    ToolWrite,
 )
 from enxame.db.base import get_session_factory
 from enxame.db.models import ToolRow
@@ -35,6 +39,18 @@ from enxame.services.db_step_reader import DbStepReader
 router = APIRouter(prefix="/tools", tags=["tools"])
 
 TOOL_NOT_FOUND = "tool not found"
+
+
+def _readable(error: Any) -> str:
+    """One of Pydantic's errors as a sentence naming the field it is about.
+
+    The same helper ``routes.agents`` carries, and duplicated rather than shared: three lines
+    against a module both would have to import, for a rendering each route is entitled to
+    change on its own.
+    """
+    where = ".".join(str(part) for part in error.get("loc", ()))
+    why = error.get("msg", "is invalid")
+    return f"{where}: {why}" if where else str(why)
 
 
 def _out(row: ToolRow) -> ToolOut:
@@ -92,27 +108,71 @@ async def create_tool(payload: ToolCreate, session: SessionDep) -> ToolOut:
 
 @router.patch("/{tool_id}", response_model=ToolOut)
 async def patch_tool(tool_id: uuid.UUID, payload: ToolPatch, session: SessionDep) -> ToolOut:
-    """Switch a tool off, or back on.
+    """Edit a registration, or switch the tool off.
 
-    ``enabled`` is described throughout as the operator's kill switch — ``to_agent`` drops a
-    disabled tool before any agent's model is bound, so switching it off stops every agent
-    calling it on the next run, without editing the tool list of each one. Until this route
-    there was no way to do it after registration: the only lever on a live tool was
-    ``DELETE``, which the foreign key refuses with a 409 precisely when the tool is in use —
-    which is exactly when disabling is what one wants.
+    **Validated by merging, not by field.** A body naming only ``config`` has to be parsed by
+    the ``kind`` already stored, and a body naming only ``name`` must not re-run a config
+    check against nothing. So the stored row is overlaid with what arrived and the result
+    goes through ``ToolWrite`` — the same model a registration passes, which is what keeps an
+    edit from reaching a state a create is refused for: a plaintext URL past the SSRF guard,
+    or a JMESPath expression nobody compiled.
 
-    The registration itself is not editable here. A tool's config is what its input schema
-    and its callers were written against, and changing it under a running agent is a larger
-    question than this route.
+    **The kind is refused rather than ignored.** Changing it in place would leave a config
+    belonging to one kind and an executor chosen by another; ignoring the field silently
+    would leave an operator believing it worked.
+
+    ``enabled`` is not part of the registration and needs no revalidation — it is the kill
+    switch ``to_agent`` reads to drop a tool before any agent's model is bound.
     """
     repo = ToolRepository(session)
     row = await repo.get(tool_id)
     if row is None:
         raise ApiError(status.HTTP_404_NOT_FOUND, ErrorCode.TOOL_NOT_FOUND, TOOL_NOT_FOUND)
 
-    for field, value in payload.model_dump(exclude_unset=True).items():
-        setattr(row, field, value)
-    await session.commit()
+    fields = payload.model_dump(exclude_unset=True)
+    written = {field: value for field, value in fields.items() if field in TOOL_WRITE_FIELDS}
+
+    if written:
+        current = {
+            "kind": row.kind,
+            "name": row.name,
+            "description": row.description,
+            "input_schema": row.input_schema,
+            "config": row.config,
+            "enabled": row.enabled,
+        }
+        try:
+            merged = ToolWrite.model_validate({**current, **written})
+        except ValidationError as exc:
+            raise ApiError(
+                status.HTTP_422_UNPROCESSABLE_CONTENT,
+                ErrorCode.TOOL_INVALID,
+                "; ".join(_readable(error) for error in exc.errors()),
+            ) from exc
+
+        row.name = merged.name
+        row.description = merged.description
+        # The parsed forms, not what arrived: the config carries its defaults filled in, and
+        # a ``transform``'s input schema is the one the platform generates (§4.2.3) rather
+        # than whatever the row held from an earlier kind of edit.
+        row.config = merged.config
+        row.input_schema = merged.input_schema or row.input_schema
+
+    if "enabled" in fields:
+        row.enabled = fields["enabled"]
+
+    try:
+        await session.commit()
+    except IntegrityError as exc:
+        # The name is the table's only unique column, and it is the handle every agent's
+        # tool list is written against.
+        await session.rollback()
+        raise ApiError(
+            status.HTTP_409_CONFLICT,
+            ErrorCode.TOOL_NAME_TAKEN,
+            "a tool with that name already exists",
+        ) from exc
+
     return _out(row)
 
 

@@ -388,19 +388,102 @@ async def test_a_tool_can_be_switched_off_after_registration(api: ModuleType) ->
     assert row.enabled is False
 
 
-async def test_patching_a_tool_leaves_its_registration_alone(api: ModuleType) -> None:
-    """``ToolPatch`` carries one field. A tool's config is what its input schema and its
-    callers were written against, and changing it under a running agent is a larger question
-    than this route answers."""
+async def test_a_tool_can_be_renamed(api: ModuleType) -> None:
     row = make_row()
     async with client(api, FakeSession(found=row)) as http:
-        await http.patch(
+        response = await http.patch(f"/api/v1/tools/{TOOL_ID}", json={"name": "fetch_order"})
+
+    assert response.status_code == 200
+    assert row.name == "fetch_order"
+
+
+async def test_editing_the_config_stores_it_parsed_by_the_kind(api: ModuleType) -> None:
+    """The same parse a registration gets, so an edit cannot store a shape a create refuses.
+
+    What comes back is the config with its defaults filled in — an HTTP tool stored without
+    ``timeout_seconds`` would depend on every later reader applying the same default, which
+    is the reason `create_tool` stores the parsed form rather than the body.
+    """
+    row = make_row()
+    async with client(api, FakeSession(found=row)) as http:
+        response = await http.patch(
             f"/api/v1/tools/{TOOL_ID}",
-            json={"enabled": False, "name": "renamed", "config": {"method": "DELETE"}},
+            json={"config": {"method": "POST", "url_template": "https://api.example.com/v2"}},
         )
 
-    assert row.name == "get_order"
-    assert row.config["method"] == "GET"
+    assert response.status_code == 200
+    assert row.config["method"] == "POST"
+    assert row.config["timeout_seconds"] == 30
+
+
+async def test_an_edit_is_refused_by_the_same_rules_a_registration_is(api: ModuleType) -> None:
+    """`http` refuses a plaintext URL at registration; it has to refuse one at edit too, or
+    the SSRF guard is a rule about how a tool was first written down."""
+    row = make_row()
+    async with client(api, FakeSession(found=row)) as http:
+        response = await http.patch(
+            f"/api/v1/tools/{TOOL_ID}",
+            json={"config": {"method": "GET", "url_template": "http://api.example.com/x"}},
+        )
+
+    assert response.status_code == 422
+    assert response.json()["code"] == "tool_invalid"
+    assert row.config["url_template"] == CONFIG["url_template"]
+
+
+async def test_the_kind_cannot_be_changed(api: ModuleType) -> None:
+    """A kind is what the config, the input schema and every caller were written against.
+
+    Changing it in place would leave a row whose `config` belongs to the old kind and whose
+    executor is chosen by the new one. Delete and register again is the honest way.
+    """
+    row = make_row()
+    async with client(api, FakeSession(found=row)) as http:
+        response = await http.patch(f"/api/v1/tools/{TOOL_ID}", json={"kind": "transform"})
+
+    assert response.status_code == 422
+    assert row.kind == "http"
+
+
+async def test_editing_a_transform_regenerates_its_calling_convention(api: ModuleType) -> None:
+    """The platform owns a `transform`'s input schema (§4.2.3), at edit as at registration."""
+    row = make_row(
+        kind="transform",
+        config={"expression": "data.total", "max_output_bytes": 262144},
+        input_schema={"type": "object", "properties": {"stale": {"type": "string"}}},
+    )
+    async with client(api, FakeSession(found=row)) as http:
+        response = await http.patch(
+            f"/api/v1/tools/{TOOL_ID}", json={"config": {"expression": "data.count"}}
+        )
+
+    assert response.status_code == 200
+    assert row.config["expression"] == "data.count"
+    assert "stale" not in row.input_schema["properties"]
+
+
+async def test_a_transform_expression_is_compiled_at_edit(api: ModuleType) -> None:
+    """Phase 3 established that an expression is validated when it is registered rather than
+    on the first call. An edit that skipped the check would put that back."""
+    row = make_row(kind="transform", config={"expression": "data.total"})
+    async with client(api, FakeSession(found=row)) as http:
+        response = await http.patch(
+            f"/api/v1/tools/{TOOL_ID}", json={"config": {"expression": "data[?"}}
+        )
+
+    assert response.status_code == 422
+    assert response.json()["code"] == "tool_invalid"
+
+
+async def test_a_name_another_tool_holds_is_a_conflict(api: ModuleType) -> None:
+    session = FakeSession(found=make_row(), raises=integrity_error())
+
+    async with client(api, session) as http:
+        response = await http.patch(f"/api/v1/tools/{TOOL_ID}", json={"name": "taken"})
+
+    assert response.status_code == 409
+    assert response.json()["code"] == "tool_name_taken"
+    assert session.calls[-1] == "rollback"
 
 
 async def test_patching_an_unknown_tool_is_a_404(api: ModuleType) -> None:
