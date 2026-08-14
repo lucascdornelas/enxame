@@ -1,0 +1,12 @@
+{
+  "nav.tools": "Tools",
+  "nav.agents": "Agents",
+  "nav.triggers": "Triggers",
+  "nav.knowledge": "Knowledge",
+  "nav.language": "Language",
+
+  "error.screenCouldNotRead": "This screen could not read the API.",
+  "error.serverRefusal": "Rejected by the server (HTTP {status}): {detail}",
+  "error.transport": "The request did not complete: {detail}",
+  "error.nothingAnswered": "Nothing answered at all, which usually means the API container is not running."
+}

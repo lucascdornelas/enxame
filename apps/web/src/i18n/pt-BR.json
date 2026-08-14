@@ -1,0 +1,12 @@
+{
+  "nav.tools": "Ferramentas",
+  "nav.agents": "Agentes",
+  "nav.triggers": "Gatilhos",
+  "nav.knowledge": "Conhecimento",
+  "nav.language": "Idioma",
+
+  "error.screenCouldNotRead": "Esta tela não conseguiu ler a API.",
+  "error.serverRefusal": "Recusado pelo servidor (HTTP {status}): {detail}",
+  "error.transport": "A requisição não se completou: {detail}",
+  "error.nothingAnswered": "Nada respondeu, o que normalmente significa que o contêiner da API não está no ar."
+}
