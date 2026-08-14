@@ -139,28 +139,3 @@ export function utcStamp(iso: string): string {
   if (Number.isNaN(at.getTime())) return iso;
   return `${at.toISOString().slice(0, 19).replace("T", " ")} UTC`;
 }
-
-/**
- * What a run cost, as a person reads it.
- *
- * The API publishes `cost_cents` as a decimal *string* — the column is `NUMERIC(12,4)` and
- * the arithmetic behind it is exact, so serialising through a JSON number would round a
- * figure that is exact on both sides of the wire. Nothing here does arithmetic on it beyond
- * the one division into dollars.
- *
- * Sub-cent runs get four decimal places, and that is the whole point of the function: every
- * run this platform makes costs a fraction of a cent, and the obvious two-decimal format
- * would show all of them as `$0.00` — which reads as free rather than as small, and is
- * exactly the number an operator is looking at the page to see.
- */
-export function formatCostCents(cents: string): string {
-  const value = Number(cents);
-  // Covers the empty string, a non-numeric value, and infinity. `Number("")` is 0, so the
-  // emptiness has to be checked separately or a missing figure reads as nothing spent.
-  if (cents.trim() === "" || !Number.isFinite(value)) return "—";
-
-  const dollars = value / 100;
-  // Zero is a real answer — the run has not billed anything yet — and is shown as one.
-  const places = dollars !== 0 && Math.abs(dollars) < 0.01 ? 4 : 2;
-  return `$${dollars.toFixed(places)}`;
-}

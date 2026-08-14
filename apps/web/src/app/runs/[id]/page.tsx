@@ -2,8 +2,10 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 
 import { ApiFailure } from "@/components/api-failure";
+import { formatCostCents } from "@/i18n/format";
+import { currentLocale } from "@/i18n/server";
 import { ApiError, api, type Run } from "@/lib/api";
-import { formatCostCents, utcStamp } from "@/lib/runs";
+import { utcStamp } from "@/lib/runs";
 
 import { Timeline } from "./timeline";
 
@@ -13,6 +15,9 @@ export const dynamic = "force-dynamic";
 
 export default async function RunPage(props: PageProps<"/runs/[id]">) {
   const { id } = await props.params;
+  // Passed to the formatter rather than left to `Intl` to resolve: on the server it would
+  // resolve the container's locale, which is nobody's.
+  const locale = await currentLocale();
 
   let run: Run;
   try {
@@ -47,7 +52,7 @@ export default async function RunPage(props: PageProps<"/runs/[id]">) {
             className="text-foreground/70"
             title="Priced from the tokens above at this model's published rates. A model with no entry in the price table reports zero."
           >
-            {formatCostCents(run.cost_cents)}
+            {formatCostCents(run.cost_cents, locale)}
           </span>
         </span>
       </div>

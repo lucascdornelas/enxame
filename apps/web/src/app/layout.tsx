@@ -5,6 +5,7 @@ import Link from "next/link";
 import { I18nProvider } from "@/i18n/context";
 import { t } from "@/i18n/dictionaries";
 import { messages } from "@/i18n/server";
+import { LocaleSwitcher } from "@/i18n/switcher";
 
 import "./globals.css";
 
@@ -58,6 +59,7 @@ export default async function RootLayout({ children }: LayoutProps<"/">) {
               <Link href="/knowledge-bases" className="text-foreground/70 hover:text-foreground">
                 {t(dictionary, "nav.knowledge")}
               </Link>
+              <LocaleSwitcher locale={locale} dictionary={dictionary} />
             </nav>
           </header>
           {children}

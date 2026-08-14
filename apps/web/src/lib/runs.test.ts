@@ -12,7 +12,7 @@
 import { describe, expect, test } from "vitest";
 
 import type { RunStep } from "./api";
-import { formatCostCents, mergeStep, parseStep, stepBody, stepLabel, utcStamp } from "./runs";
+import { mergeStep, parseStep, stepBody, stepLabel, utcStamp } from "./runs";
 
 function step(ordinal: number, overrides: Partial<RunStep> = {}): RunStep {
   return {
@@ -167,30 +167,5 @@ describe("timestamps", () => {
 
   test("something that is not a date is shown as it arrived", () => {
     expect(utcStamp("whenever")).toBe("whenever");
-  });
-});
-
-describe("what a run cost, as the footer shows it", () => {
-  test("a sub-cent run keeps enough places to be a number rather than a zero", () => {
-    // The common case by far, and the one a naive two-decimal format destroys: every run
-    // this platform makes costs a fraction of a cent, and "$0.00" reads as free.
-    expect(formatCostCents("0.4250")).toBe("$0.0043");
-    expect(formatCostCents("0.0005")).toBe("$0.0000");
-  });
-
-  test("a run that cost real money is shown to the cent", () => {
-    expect(formatCostCents("123.4500")).toBe("$1.23");
-    expect(formatCostCents("1000")).toBe("$10.00");
-  });
-
-  test("nothing spent is nothing spent", () => {
-    expect(formatCostCents("0")).toBe("$0.00");
-  });
-
-  test("a value the API could not produce is shown as unknown rather than as zero", () => {
-    // `cost_cents` is published as a string because the column is exact, so a non-numeric
-    // value means something upstream is wrong — and "$0.00" would report that as free.
-    expect(formatCostCents("")).toBe("—");
-    expect(formatCostCents("not a number")).toBe("—");
   });
 });
