@@ -128,6 +128,18 @@ async def _run(run_id: str) -> None:
         await dispose_engine()
 
 
+def enqueue_memory_update(run_id: str) -> None:
+    """Publish the summariser for a run that has just finished.
+
+    Named at module level for the reason ``enqueue_completion_triggers`` is — one seam for a
+    test to replace — and imported inside for the same reason: keeping the module graph
+    acyclic.
+    """
+    from enxame.tasks.memory import update_memory
+
+    update_memory.delay(run_id)
+
+
 def enqueue_completion_triggers(run_id: str) -> None:
     """Publish the chaining task for a run that has just reached a terminal state.
 
@@ -174,4 +186,14 @@ def execute_run(run_id: str) -> None:
     """
     logger.info("run.task_received", run_id=run_id)
     asyncio.run(_run(run_id))
+    # The chaining first, and the order is load-bearing rather than cosmetic. A publish that
+    # raises takes this task down with it, so whatever is published second is not published
+    # at all when the first one fails — and these two are not worth the same. Chaining is how
+    # another agent's work begins; the memory is a note about work already finished. Putting
+    # the summariser first would mean a broker hiccup on a task nobody waits for silently
+    # costing a chained run that somebody does.
     enqueue_completion_triggers(run_id)
+    # Whether the *next* run in a chain sees the memory this one produced is deliberately not
+    # guaranteed: waiting for a model call before starting the next agent would put a
+    # summariser on the critical path of a chain (I4).
+    enqueue_memory_update(run_id)

@@ -58,6 +58,9 @@ def wire(module: ModuleType, monkeypatch: pytest.MonkeyPatch, error: Exception |
     """
     buses: list[FakeBus] = []
     executed: list[str] = []
+    # One list for both publishes, so a test can assert the *order* between them as well as
+    # that each happened. The order is load-bearing: whichever is published second is not
+    # published at all if the first one raises.
     chained: list[str] = []
 
     class RecordingExecutor:
@@ -81,9 +84,14 @@ def wire(module: ModuleType, monkeypatch: pytest.MonkeyPatch, error: Exception |
     monkeypatch.setattr(module, "RedisEventBus", fake_bus)
     monkeypatch.setattr(module, "get_session_factory", lambda: fake_session)
     monkeypatch.setattr(module, "RunExecutor", RecordingExecutor)
-    # The one seam that would otherwise reach a broker. Named at module level for exactly
-    # this, the same way ``api.routes.agents.enqueue_run`` is.
-    monkeypatch.setattr(module, "enqueue_completion_triggers", chained.append)
+    # The two seams that would otherwise reach a broker. Named at module level for exactly
+    # this, the same way ``api.routes.agents.enqueue_run`` is — and *both* have to be
+    # replaced: one left real reaches Redis, retries twenty times, and turns a unit suite into
+    # a four-minute one that still passes.
+    monkeypatch.setattr(
+        module, "enqueue_completion_triggers", lambda run_id: chained.append("chain")
+    )
+    monkeypatch.setattr(module, "enqueue_memory_update", lambda run_id: chained.append("memory"))
     return buses, executed, chained
 
 
@@ -166,7 +174,9 @@ def test_the_soft_time_limit_reaches_the_executor_as_an_injected_type(
     monkeypatch.setattr(task_module, "RedisEventBus", lambda *a, **k: FakeBus())
     monkeypatch.setattr(task_module, "get_session_factory", lambda: fake_session)
     monkeypatch.setattr(task_module, "RunExecutor", RecordingExecutor)
+    # Both publishes, or the one left real reaches a broker that is not there.
     monkeypatch.setattr(task_module, "enqueue_completion_triggers", lambda run_id: None)
+    monkeypatch.setattr(task_module, "enqueue_memory_update", lambda run_id: None)
 
     task_module.execute_run("run-1")
 
@@ -220,7 +230,11 @@ def test_a_finished_run_publishes_whatever_it_triggers(
     task_module.execute_run("run-1")
 
     assert executed == ["run-1"]
-    assert chained == ["run-1"]
+    # The chaining before the summariser, and the order is the assertion. A publish that
+    # raises takes the task down, so whatever goes second does not go at all — and these are
+    # not worth the same: chaining starts another agent's work, while the memory is a note
+    # about work already finished.
+    assert chained == ["chain", "memory"]
 
 
 def test_a_run_whose_task_raised_does_not_chain(

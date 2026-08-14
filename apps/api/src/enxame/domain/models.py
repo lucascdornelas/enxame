@@ -213,6 +213,15 @@ class Tool(BaseModel):
         return model.model_validate(self.config)
 
 
+# The ceiling on a stored memory summary, in characters (§5.3).
+#
+# Instructed in the summariser's prompt *and* enforced on the write, because a model asked for
+# 2000 characters is asked, not bound. It is the one block of an agent's prompt that grows on
+# its own: unbounded, a summary that crept upward would be paid for on every call of every run
+# for ever, and the only symptom is a bill.
+MEMORY_MAX_CHARS = 2000
+
+
 class KnowledgeBaseRef(BaseModel):
     """A base as an agent holds it: enough to search it and to describe it to the model.
 
@@ -306,11 +315,44 @@ class Agent(BaseModel):
     # whether ``search_knowledge_base`` is offered to the model at all (D8) — an agent with no
     # base is not given a tool that can only answer "nothing found".
     knowledge_bases: list[KnowledgeBaseRef] = Field(default_factory=list)
+    # What this agent has learned across runs (§5.3). ``memory_enabled`` gates both halves —
+    # writing a new summary and reading the stored one — because a switch that only stopped
+    # the writes would leave the last summary in front of the model for ever.
+    memory_enabled: bool = True
+    memory_summary: str | None = None
+    # How many runs the stored summary was built from. It is the optimistic lock: the task
+    # that writes the next summary names the number it read, so two summarisers finishing at
+    # once cannot overwrite each other's work with a version that never saw it.
+    memory_summary_runs: int = 0
 
     def system_prompt(self) -> str:
+        """The system message, assembled in the order §4.3.1 fixes.
+
+        The order is a cost decision rather than a presentational one. Blocks 1–3 change only
+        when somebody edits the agent, so they are a stable prefix a provider can cache;
+        block 4 changes after every successful run. Putting the memory anywhere but last
+        invalidates that prefix on every execution — and nothing reports it, because the runs
+        still work and only the cache-read counter falls to zero.
+        """
         blocks = [self.objective]
         if self.guidance:
             blocks.append(self.guidance)
+        if self.knowledge_bases:
+            listed = "\n".join(
+                f"- {base.name}: {base.description}" for base in self.knowledge_bases
+            )
+            blocks.append(
+                "You can search the following collections of documents with "
+                f"search_knowledge_base:\n{listed}"
+            )
+        if self.memory_enabled and self.memory_summary:
+            # Capped on the way in as well as on the way out. The write truncates, but this
+            # is the block that is paid for on every call of every run, so a row written by
+            # anything other than the summariser is bounded here too.
+            blocks.append(
+                "What you have learned from earlier runs:\n"
+                f"{self.memory_summary[:MEMORY_MAX_CHARS]}"
+            )
         return "\n\n".join(blocks)
 
 

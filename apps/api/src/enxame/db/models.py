@@ -62,6 +62,13 @@ class AgentRow(Base):
     max_iterations: Mapped[int] = mapped_column(Integer, nullable=False, default=15)
     status: Mapped[str] = mapped_column(String(16), nullable=False, default="active")
     paused_reason: Mapped[str | None] = mapped_column(Text)
+    # §5.3. ``memory_summary_runs`` is the optimistic lock rather than a statistic: the
+    # summariser writes conditionally on the value it read, so two that overlap cannot
+    # overwrite each other with a version that never saw the other's work.
+    memory_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    memory_summary: Mapped[str | None] = mapped_column(Text)
+    memory_summary_runs: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    memory_updated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), onupdate=func.now()

@@ -22,23 +22,13 @@ from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, ToolMe
 
 from enxame.adapters.chat_models import build_chat_model
 from enxame.adapters.tool_dispatch import KindExecutor
+from enxame.adapters.usage import usage_from
 from enxame.domain.events import AgentEvent, StepType, Usage
 from enxame.domain.models import Agent
 from enxame.domain.protocols import ToolContext
 from enxame.graph.builder import build_graph
 from enxame.graph.knowledge_tool import SEARCH_TOOL_NAME, KnowledgeSearch
 from enxame.graph.tools import ERROR_PREFIX
-
-
-def _usage_from(message: BaseMessage) -> Usage:
-    """Read a reply's token counts, tolerating a provider that reported none."""
-    metadata = getattr(message, "usage_metadata", None) or {}
-    details = metadata.get("input_token_details") or {}
-    return Usage(
-        input_tokens=metadata.get("input_tokens", 0),
-        output_tokens=metadata.get("output_tokens", 0),
-        cache_read_tokens=details.get("cache_read", 0),
-    )
 
 
 def _failed(message: ToolMessage, content: str) -> bool:
@@ -198,7 +188,7 @@ class LangGraphRuntime:
 
     def _translate_ai(self, message: AIMessage, iteration: int) -> list[AgentEvent]:
         events: list[AgentEvent] = []
-        usage = _usage_from(message)
+        usage = usage_from(message)
 
         # ``text`` is a property. It also answers to a call, for one deprecation cycle,
         # which is the branch a ``callable()`` guard would pick — same value, plus a

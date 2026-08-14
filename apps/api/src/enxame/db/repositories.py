@@ -114,6 +114,12 @@ def to_agent(row: AgentRow) -> Agent:
         # directly — binding a tool the operator had already withdrawn.
         tools=[to_tool(t) for t in row.tools if t.enabled],
         knowledge_bases=[to_knowledge_base(base) for base in row.knowledge_bases],
+        # The columns carry client-side defaults, so a row the INSERT has not touched holds
+        # ``None`` where the default will be — the same hazard ``provider_params`` has above.
+        # Passed through as ``None`` these would be rejected by the model.
+        memory_enabled=row.memory_enabled if row.memory_enabled is not None else True,
+        memory_summary=row.memory_summary,
+        memory_summary_runs=row.memory_summary_runs or 0,
     )
 
 
@@ -410,6 +416,65 @@ class AgentRepository:
         await self._session.refresh(row)
         return row
 
+    async def memory_source(self, run_id: uuid.UUID) -> Row[Any] | None:
+        """What to summarise for this run, or ``None`` when there is nothing to learn from.
+
+        Every condition is in the ``WHERE`` rather than checked afterwards, and the set of
+        them is the eligibility rule (§5.3): the run succeeded, and the agent's memory is
+        switched on. A failed run's transcript is a record of what did not work, and folding
+        it into a prompt read on every later call is how an agent learns to repeat a mistake.
+
+        Joined so the run and the agent are read at one instant. Read separately, a summariser
+        could see an agent whose memory was switched off between the two queries and write to
+        it anyway.
+        """
+        result = await self._session.execute(
+            select(
+                AgentRow.id,
+                AgentRow.provider,
+                AgentRow.memory_summary,
+                AgentRow.memory_summary_runs,
+                RunRow.input,
+                RunRow.output,
+            )
+            .join(RunRow, RunRow.agent_id == AgentRow.id)
+            .where(
+                RunRow.id == run_id,
+                RunRow.status == str(RunStatus.SUCCEEDED),
+                AgentRow.memory_enabled.is_(True),
+            )
+        )
+        return result.first()
+
+    async def save_memory(self, agent_id: uuid.UUID, summary: str, expected_runs: int) -> bool:
+        """Store the summary if the agent is still on ``expected_runs``. See ``_memory_update``."""
+        result = await self._session.execute(_memory_update(agent_id, summary, expected_runs))
+        return result.rowcount == 1
+
+
+def _memory_update(agent_id: uuid.UUID, summary: str, expected_runs: int) -> Update:
+    """The statement that stores a new memory — conditional, because it is also the lock.
+
+    Two runs of one agent finishing seconds apart produce two summarisers that read the same
+    summary and write back at about the same time. ``WHERE memory_summary_runs = :expected``
+    folded into the UPDATE is what a read-then-write cannot offer: exactly one of them reports
+    a row affected, and the loser learns it lost from the row count rather than from a SELECT
+    whose answer stopped being true the moment it was read.
+
+    Unconditional, the later write would replace a summary built from *more* runs than its
+    own — a silent loss of everything the other summariser folded in, with nothing anywhere
+    reporting it. Same mechanism as ``_claim_update``, applied to a different kind of race.
+    """
+    return (
+        update(AgentRow)
+        .where(AgentRow.id == agent_id, AgentRow.memory_summary_runs == expected_runs)
+        .values(
+            memory_summary=summary,
+            memory_summary_runs=expected_runs + 1,
+            memory_updated_at=datetime.now(UTC),
+        )
+    )
+
 
 def _next_ordinal(run_id: uuid.UUID) -> ScalarSelect[int]:
     """The run's next step number, as a subquery the INSERT evaluates for itself.
@@ -669,6 +734,24 @@ class RunRepository:
         # the tool results of the previous one, which carry the older number.
         run.iterations = max(run.iterations, event.iteration)
         await self._session.flush()
+
+    async def add_cost(self, run_id: uuid.UUID, cents: Decimal) -> None:
+        """Add to what this run cost, in one statement rather than a read and a write.
+
+        The summariser runs after the run has finished, from another task, so a read-modify-
+        write here would race with anything else touching the row. ``cost_cents + :cents``
+        computed by the database is the same arithmetic without the window.
+
+        ``COALESCE`` because the column carries a client-side default that an INSERT which
+        never named it leaves as ``NULL`` — the same hazard ``accumulate_usage`` guards
+        against, and the reason a run created before this column existed does not poison the
+        addition.
+        """
+        await self._session.execute(
+            update(RunRow)
+            .where(RunRow.id == run_id)
+            .values(cost_cents=func.coalesce(RunRow.cost_cents, 0) + cents)
+        )
 
     async def add_step(self, run_id: uuid.UUID, event: AgentEvent) -> RunStepRow:
         result = await self._session.scalars(_step_insert(run_id, event))

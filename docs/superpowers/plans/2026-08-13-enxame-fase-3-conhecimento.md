@@ -679,10 +679,12 @@ O status por documento é o que torna a ingestão observável: sem ele, um PDF q
 
 # Bloco D — Memória (F3.5)
 
-## Task 13: `update_agent_memory`
+## Task 13: `update_agent_memory` — **feito**
 
-**Arquivos:** `services/memory.py`, `tasks/memory.py`, migração das colunas,
-`api/routes/agents.py`
+**Arquivos:** `domain/models.py`, `services/memory.py`, `services/db_memory_store.py`,
+`adapters/memory_builder.py`, `adapters/usage.py`, `adapters/chat_models.py`,
+`tasks/memory.py`, `tasks/runs.py`, `alembic/versions/0004_agent_memory.py`,
+`db/models.py`, `db/repositories.py`, `api/routes/agents.py`, `api/schemas.py`
 
 Colunas de `agents` que a §4.3 pede e não existem: `memory_enabled`, `memory_summary`,
 `memory_summary_runs`, `memory_updated_at`.
@@ -709,6 +711,36 @@ caracteres — está na §5.3 e precisa estar no prompt.
 guidance. Passa a ser: objetivo, guidance, descrição das bases (estáveis, ponto de cache), depois
 `memory_summary` e contexto do gatilho (variáveis por execução). A ordem é definida pelo cache de
 prompt e inverter custa o prefixo cacheado em toda execução.
+
+- [x] Colunas + migração `0004`, portão `M` (subiu, desceu, subiu de novo contra o Postgres do
+  compose).
+- [x] `MemoryBuilder` e `MemoryStore` como portas; `ChatMemoryBuilder` no `cheap_model` do
+  provedor **do agente**; task com duas tentativas; custo somado à execução de origem.
+- [x] Reinicialização por `PATCH /agents/{id}` com `memory_summary: null` — que também zera
+  `memory_summary_runs` e `memory_updated_at`, senão a linha reporta um sumário de sete
+  execuções onde não há nenhum.
+
+**Um defeito que a suíte pegou, e não pelo teste que eu escrevi.** Publiquei a memória *antes*
+do encadeamento em `execute_run`. Um publish que levanta derruba a task, então o que é publicado
+em segundo lugar não é publicado de jeito nenhum quando o primeiro falha — e os dois não valem o
+mesmo: encadeamento começa o trabalho de outro agente, memória é uma anotação sobre trabalho já
+terminado. Invertido, um soluço do broker numa task que ninguém espera custaria silenciosamente
+uma execução encadeada que alguém espera. Ordem agora: encadeamento, depois memória, com o
+motivo escrito no código e um teste sobre a ordem.
+
+**O sintoma foi outro, e vale registrar.** Os testes de `tasks/runs.py` dublavam
+`enqueue_completion_triggers` e não o novo publish — então a suíte unitária alcançou um Redis
+que não existe, tentou reconectar 20 vezes e passou de 27 s para 4 min **continuando verde**.
+Uma suíte lenta é o sintoma barato; a versão cara é o mesmo publish real num teste que não
+percebe.
+
+**O switch desliga a leitura, não só a escrita.** `memory_enabled=False` tira o sumário do
+prompt em `system_prompt()`. Só parar de escrever deixaria o último sumário na frente do modelo
+para sempre, com a chave reportando que a memória está desligada.
+
+**Fica para a Fase 4:** a memória não aparece na interface. `AgentOut` a publica e o `PATCH` a
+reinicializa, mas a tela do agente ainda não a mostra — é conteúdo de prompt que o operador
+nunca escreveu, e não vê-lo é o que torna um agente que aprendeu algo errado inexplicável.
 
 ---
 

@@ -309,6 +309,12 @@ class AgentOut(BaseModel):
     status: str
     tool_ids: list[str]
     knowledge_base_ids: list[str]
+    # Published because it is prompt content the operator never wrote. An agent that learned
+    # something wrong otherwise behaves oddly for a reason nothing on its page explains.
+    memory_enabled: bool
+    memory_summary: str | None
+    memory_summary_runs: int
+    memory_updated_at: datetime | None
     created_at: datetime
 
 
@@ -371,6 +377,14 @@ class AgentPatch(BaseModel):
 
     status: Literal["active", "paused"] | None = None
     paused_reason: str | None = None
+    # §5.3's reinitialisation, and the only repair for a summary that went wrong: it is read
+    # on every call of every run, so a bad one is not a bad run — it is a bad agent until
+    # somebody clears it. ``null`` is the reset; the handler zeroes the run count with it.
+    memory_summary: str | None = None
+    # Stopping the learning is a different intention from forgetting what was learned, so it
+    # is a different field. The switch also stops the stored summary being *read* — see
+    # ``Agent.system_prompt`` — which is what makes "off" mean off.
+    memory_enabled: bool | None = None
 
 
 class ToolPatch(BaseModel):

@@ -718,6 +718,60 @@ async def test_a_patch_may_not_invent_a_status(api: ModuleType) -> None:
     assert response.status_code == 422
 
 
+async def test_memory_can_be_reset_from_the_interface(api: ModuleType) -> None:
+    """§5.3's reinitialisation, and the only repair for a summary that went wrong.
+
+    A memory is read on every call of every run, so a bad one is not a bad run — it is a bad
+    agent until somebody clears it. Without this route the repair is a `psql` session.
+    """
+    row = make_agent_row()
+    row.memory_summary, row.memory_summary_runs = "a confident falsehood", 7
+
+    async with client(api, FakeSession(found=row)) as http:
+        response = await http.patch(f"/api/v1/agents/{AGENT_ID}", json={"memory_summary": None})
+
+    assert response.status_code == 200
+    assert row.memory_summary is None
+    # The count goes with it: it records how many runs the stored summary was built from, and
+    # after a reset that number is zero. Left at 7 it would still lock correctly and would
+    # report a summary of seven runs where there is none.
+    assert row.memory_summary_runs == 0
+    assert row.memory_updated_at is None
+
+
+async def test_memory_can_be_switched_off_without_being_cleared(api: ModuleType) -> None:
+    """Two different intentions: stop learning, and forget what was learned.
+
+    The switch also stops the stored summary being *read* — see ``Agent.system_prompt`` —
+    so keeping the text is not the same as keeping it in front of the model.
+    """
+    row = make_agent_row()
+    row.memory_summary = "The customer prefers email."
+
+    async with client(api, FakeSession(found=row)) as http:
+        await http.patch(f"/api/v1/agents/{AGENT_ID}", json={"memory_enabled": False})
+
+    assert row.memory_enabled is False
+    assert row.memory_summary == "The customer prefers email."
+
+
+async def test_the_agent_page_shows_what_it_has_learned(api: ModuleType) -> None:
+    """The summary is prompt content the operator never wrote and cannot otherwise see.
+
+    Hidden, an agent that learned something wrong behaves oddly for a reason nothing on its
+    page explains.
+    """
+    row = make_agent_row()
+    row.memory_summary, row.memory_summary_runs = "The customer prefers email.", 3
+
+    async with client(api, FakeSession(found=row)) as http:
+        response = await http.get(f"/api/v1/agents/{AGENT_ID}")
+
+    assert response.json()["memory_summary"] == "The customer prefers email."
+    assert response.json()["memory_summary_runs"] == 3
+    assert response.json()["memory_enabled"] is True
+
+
 async def test_patching_an_unknown_agent_is_a_404(api: ModuleType) -> None:
     async with client(api, FakeSession(found=None)) as http:
         response = await http.patch(f"/api/v1/agents/{AGENT_ID}", json={"status": "paused"})

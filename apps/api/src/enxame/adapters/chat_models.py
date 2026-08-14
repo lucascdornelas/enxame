@@ -256,6 +256,27 @@ def configured_providers(settings: Settings | None = None) -> frozenset[str]:
     )
 
 
+def build_summary_model(provider: str) -> tuple[str, BaseChatModel]:
+    """This provider's cheap model, and the name it will be billed under (§5.3).
+
+    The name is returned rather than left implicit because the caller has to price the call,
+    and pricing it with the *agent's* model would report a Haiku call at Opus rates on every
+    successful run.
+
+    No ``provider_params``. They are the operator's settings for the agent's own reasoning —
+    a thinking budget, a temperature — and none of them is a statement about compressing a
+    transcript. The provider's ``defaults`` are still applied, because Anthropic's client
+    requires ``max_tokens`` at all.
+    """
+    spec = provider_spec(provider)
+    key = _configured_key(spec, get_settings())
+    if key is None:
+        raise ProviderNotConfiguredError(
+            f"provider '{provider}' has no key in this deployment: set {spec.key_env_var}"
+        )
+    return spec.cheap_model, spec.build(spec.cheap_model, key, dict(spec.defaults))
+
+
 def build_chat_model(agent: Agent) -> BaseChatModel:
     """Build the agent's chat model, refusing anything this deployment cannot honour.
 

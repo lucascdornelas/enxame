@@ -108,6 +108,13 @@ def _out(row: AgentRow) -> AgentOut:
         status=row.status,
         tool_ids=[str(tool.id) for tool in row.tools],
         knowledge_base_ids=[str(base.id) for base in row.knowledge_bases],
+        # ``or`` on the two with client-side defaults, for the reason ``to_agent`` gives about
+        # ``provider_params``: a row the INSERT has not touched carries ``None`` where the
+        # column's default will be, and the response model does not accept one.
+        memory_enabled=row.memory_enabled if row.memory_enabled is not None else True,
+        memory_summary=row.memory_summary,
+        memory_summary_runs=row.memory_summary_runs or 0,
+        memory_updated_at=row.memory_updated_at,
         created_at=row.created_at,
     )
 
@@ -229,8 +236,18 @@ async def patch_agent(agent_id: uuid.UUID, payload: AgentPatch, session: Session
     if row is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, detail=AGENT_NOT_FOUND)
 
-    for field, value in payload.model_dump(exclude_unset=True).items():
+    fields = payload.model_dump(exclude_unset=True)
+    for field, value in fields.items():
         setattr(row, field, value)
+
+    if "memory_summary" in fields and fields["memory_summary"] is None:
+        # The count and the timestamp go with the summary. ``memory_summary_runs`` records how
+        # many runs the *stored* summary was built from, so after a reset it is zero — left as
+        # it was it would still lock correctly and would report a summary of seven runs where
+        # there is none.
+        row.memory_summary_runs = 0
+        row.memory_updated_at = None
+
     await session.commit()
     logger.info("agent.patched", agent_id=str(agent_id), status=row.status)
     return _out(row)

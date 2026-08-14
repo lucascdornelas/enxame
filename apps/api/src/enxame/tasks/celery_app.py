@@ -61,6 +61,7 @@ TASK_MODULES = [
     "enxame.tasks.beat",
     "enxame.tasks.chaining",
     "enxame.tasks.ingestion",
+    "enxame.tasks.memory",
 ]
 
 # The ingestion task, named by string for the reason the beat's entry names ``tick`` by string:
