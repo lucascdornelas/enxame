@@ -41,6 +41,22 @@ COPY src ./src
 # running the code. A tool executor that fetches arbitrary URLs is the whole product here,
 # so the process that does it should not also be root inside its container.
 RUN useradd --create-home --uid 10001 enxame && chown -R enxame:enxame /app
+
+# The upload directory, created *in the image* and owned by that user — which is the only
+# moment its ownership can be set. Docker seeds a fresh named volume from the image's
+# directory, permissions included; with nothing at this path in the image it creates one
+# owned by root, and the unprivileged process cannot write a single document.
+#
+# Found by the phase 3 verification and by nothing before it: every test wrote to a directory
+# the test user already owned, so the failure needed the real image, the real volume and the
+# real user at once. It surfaced as ``PermissionError`` from inside a thread pool on an upload
+# that had already been validated and accepted.
+#
+# `KNOWLEDGE_STORAGE_ROOT` must agree with this path — and the volume must be mounted into
+# both the api and the worker, since one writes the file and the other reads it.
+ENV KNOWLEDGE_STORAGE_ROOT=/data/files
+RUN mkdir -p /data/files && chown -R enxame:enxame /data
+
 USER enxame
 
 # `--factory`, because there is no module-level `app`: building the application at import
