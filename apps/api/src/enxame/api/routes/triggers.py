@@ -253,7 +253,7 @@ async def fire_trigger(
         raise ApiError(status.HTTP_404_NOT_FOUND, ErrorCode.TRIGGER_NOT_FOUND, TRIGGER_NOT_FOUND)
 
     outcome = await fire(session, row, {"payload": payload.payload}, publish=publish)
-    if outcome.refusal == trigger_firing.AGENT_NOT_ACTIVE:
+    if outcome.refusal in trigger_firing.NOT_ACTIVE_REFUSALS:
         raise ApiError(status.HTTP_409_CONFLICT, ErrorCode.AGENT_NOT_ACTIVE, AGENT_NOT_ACTIVE)
     if outcome.refusal == trigger_firing.RUN_NOT_QUEUED:
         raise ApiError(

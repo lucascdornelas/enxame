@@ -19,19 +19,23 @@ it, so this module owns getting it out of ``pending``.
 from __future__ import annotations
 
 import uuid
+from typing import Any
 
 import structlog
 from fastapi import APIRouter, status
 from fastapi.concurrency import run_in_threadpool
+from pydantic import ValidationError
 from sqlalchemy.exc import IntegrityError
 
 from enxame.api.deps import SessionDep
 from enxame.api.errors import ApiError, ErrorCode
 from enxame.api.schemas import (
+    AGENT_WRITE_FIELDS,
     AgentCreate,
     AgentList,
     AgentOut,
     AgentPatch,
+    AgentWrite,
     RunCreate,
     RunOut,
 )
@@ -42,7 +46,13 @@ from enxame.db.repositories import (
     RunRepository,
     ToolRepository,
 )
-from enxame.domain.models import AGENT_PAUSED, MixedEmbeddingModelsError, one_embedding
+from enxame.domain.models import (
+    AGENT_ACTIVE,
+    AGENT_PAUSED,
+    MixedEmbeddingModelsError,
+    one_embedding,
+    refusal_for,
+)
 
 logger = structlog.get_logger(__name__)
 
@@ -120,6 +130,18 @@ def _out(row: AgentRow) -> AgentOut:
     )
 
 
+def _readable(error: Any) -> str:
+    """One of Pydantic's errors as a sentence naming the field it is about.
+
+    ``loc`` is a tuple of path elements and ``msg`` is the reason; the default rendering of
+    the whole list is a repr of dictionaries, which is not something to put in front of an
+    operator.
+    """
+    where = ".".join(str(part) for part in error.get("loc", ()))
+    why = error.get("msg", "is invalid")
+    return f"{where}: {why}" if where else str(why)
+
+
 def _pending_run_out(run: RunRow) -> RunOut:
     """A run that exists and has not started. The counters are zero by definition.
 
@@ -142,22 +164,22 @@ def _pending_run_out(run: RunRow) -> RunOut:
     )
 
 
-@router.get("", response_model=AgentList)
-async def list_agents(session: SessionDep) -> AgentList:
-    rows = await AgentRepository(session).list()
-    return AgentList(items=[_out(row) for row in rows])
+async def _check_links(
+    session: SessionDep, tool_ids: list[uuid.UUID], base_ids: list[uuid.UUID]
+) -> None:
+    """Refuse ids that name nothing, and bases that cannot be searched together.
 
+    Checked before anything is written, because the alternative is unreadable. Every link
+    row carries a foreign key, so an unknown id is refused at flush as an ``IntegrityError``
+    — the same exception a duplicate agent name produces, and nothing this layer can read off
+    it says which constraint spoke. The handler would then answer 409 "an agent with that
+    name already exists" to a request whose name was fine.
 
-@router.post("", response_model=AgentOut, status_code=status.HTTP_201_CREATED)
-async def create_agent(payload: AgentCreate, session: SessionDep) -> AgentOut:
-    """Register an agent and attach the tools it names."""
-    # Checked before anything is written, because the alternative is unreadable. Every link
-    # row carries a foreign key to ``tools.id``, so an unknown id is refused at flush as an
-    # ``IntegrityError`` — the same exception a duplicate agent name produces, and nothing
-    # this layer can read off it says which constraint spoke. The handler below would then
-    # answer 409 "an agent with that name already exists" to a request whose name was fine.
-    known = await ToolRepository(session).existing_ids(payload.tool_ids)
-    unknown = sorted(str(tool_id) for tool_id in payload.tool_ids if tool_id not in known)
+    Shared by ``POST`` and ``PATCH`` since Phase 4: an edit can name a tool that was deleted
+    since the agent was created, which is the same mistake arriving later.
+    """
+    known = await ToolRepository(session).existing_ids(tool_ids)
+    unknown = sorted(str(tool_id) for tool_id in tool_ids if tool_id not in known)
     if unknown:
         raise ApiError(
             status.HTTP_422_UNPROCESSABLE_CONTENT,
@@ -168,11 +190,9 @@ async def create_agent(payload: AgentCreate, session: SessionDep) -> AgentOut:
     # The same check for the bases, and one more on top of it. Existence is refused for the
     # reason above; the embedding model is refused because §4.5 makes it the difference
     # between a search that ranks and one that only appears to — see ``one_embedding``.
-    bases = await KnowledgeBaseRepository(session).refs(payload.knowledge_base_ids)
+    bases = await KnowledgeBaseRepository(session).refs(base_ids)
     attached = {base.id for base in bases}
-    missing = sorted(
-        str(base_id) for base_id in payload.knowledge_base_ids if str(base_id) not in attached
-    )
+    missing = sorted(str(base_id) for base_id in base_ids if str(base_id) not in attached)
     if missing:
         raise ApiError(
             status.HTTP_422_UNPROCESSABLE_CONTENT,
@@ -185,6 +205,25 @@ async def create_agent(payload: AgentCreate, session: SessionDep) -> AgentOut:
         raise ApiError(
             status.HTTP_422_UNPROCESSABLE_CONTENT, ErrorCode.MIXED_EMBEDDING_MODELS, str(exc)
         ) from exc
+
+
+@router.get("", response_model=AgentList)
+async def list_agents(session: SessionDep, include_archived: bool = False) -> AgentList:
+    """Every agent that can still be used, and optionally the ones that cannot.
+
+    Archived agents are out by default: this list is what the interface offers to run and to
+    attach a trigger to, and an archived agent refuses both. ``include_archived`` exists
+    because their runs are still in the history and a screen showing one has to be able to
+    name the agent it belonged to.
+    """
+    rows = await AgentRepository(session).list(include_archived=include_archived)
+    return AgentList(items=[_out(row) for row in rows])
+
+
+@router.post("", response_model=AgentOut, status_code=status.HTTP_201_CREATED)
+async def create_agent(payload: AgentCreate, session: SessionDep) -> AgentOut:
+    """Register an agent and attach the tools it names."""
+    await _check_links(session, payload.tool_ids, payload.knowledge_base_ids)
 
     try:
         row = await AgentRepository(session).create(
@@ -226,26 +265,68 @@ async def get_agent(agent_id: uuid.UUID, session: SessionDep) -> AgentOut:
 
 @router.patch("/{agent_id}", response_model=AgentOut)
 async def patch_agent(agent_id: uuid.UUID, payload: AgentPatch, session: SessionDep) -> AgentOut:
-    """Pause an agent, or let it run again.
+    """Edit an agent, pause it, archive it, or reset what it has learned.
 
-    Deliberately the only two columns reachable. Phase 1 shipped no ``PATCH`` at all, which
-    left the pause gate — tested, implemented on both sides, and named in the spec — with no
-    way to reach it except a ``psql`` session; ``paused_reason`` was a column nothing could
-    fill. Editing an agent's objective, guidance or tools is a larger question that brings
-    versioning with it (a run recorded yesterday would otherwise be read under today's
-    configuration), and it is not answered here.
+    **The edit is validated by merging, not by field.** A patch naming only ``provider``
+    leaves the stored ``model`` beside it, and the pair is what decides whether a run can
+    happen at all — ``google`` over a stored ``claude-opus-5`` is the exact pairing the
+    catalogue was built to refuse, and it would surface as a 404 from the vendor, inside a
+    worker, minutes later. So the stored values are overlaid with what arrived and the
+    *result* goes through ``AgentWrite``, which is the same model a registration passes.
 
-    ``exclude_unset`` is what makes this a partial update rather than a replacement: a client
-    sending only ``status`` leaves the reason as it was, and one sending ``"paused_reason":
-    null`` clears it. Truthiness could not tell those two apart.
+    **Editing does not version.** A run recorded yesterday is read under today's
+    configuration, and that is a decision (phase 4 plan, D3) rather than an oversight — see
+    ``AgentPatch``.
+
+    ``exclude_unset`` is what makes this partial: a client sending only ``status`` leaves the
+    reason as it was, and one sending ``"paused_reason": null`` clears it. Truthiness could
+    not tell those two apart.
     """
-    row = await AgentRepository(session).get_row(agent_id)
+    repo = AgentRepository(session)
+    row = await repo.get_row(agent_id)
     if row is None:
         raise ApiError(status.HTTP_404_NOT_FOUND, ErrorCode.AGENT_NOT_FOUND, AGENT_NOT_FOUND)
 
     fields = payload.model_dump(exclude_unset=True)
+    written = {field: value for field, value in fields.items() if field in AGENT_WRITE_FIELDS}
+
+    if written:
+        # The agent as it would be, validated as a whole. ``tool_ids`` and
+        # ``knowledge_base_ids`` are read off the relationships rather than off columns —
+        # they are link tables — so the merge below is the only place the two representations
+        # meet.
+        current = {
+            "name": row.name,
+            "objective": row.objective,
+            "guidance": row.guidance,
+            "provider": row.provider,
+            "model": row.model,
+            "provider_params": row.provider_params or {},
+            "max_iterations": row.max_iterations,
+            "tool_ids": [tool.id for tool in row.tools],
+            "knowledge_base_ids": [base.id for base in row.knowledge_bases],
+        }
+        try:
+            merged = AgentWrite.model_validate({**current, **written})
+        except ValidationError as exc:
+            # One code for every rule in the model. The sentence is Pydantic's and names the
+            # field and the reason; a code per rule would be a vocabulary that has to be kept
+            # in step with a validator list, for refusals an operator reads once and fixes.
+            raise ApiError(
+                status.HTTP_422_UNPROCESSABLE_CONTENT,
+                ErrorCode.AGENT_INVALID,
+                "; ".join(_readable(error) for error in exc.errors()),
+            ) from exc
+
+        await _check_links(session, merged.tool_ids, merged.knowledge_base_ids)
+
+        for field in ("name", "objective", "guidance", "provider", "model", "max_iterations"):
+            setattr(row, field, getattr(merged, field))
+        row.provider_params = merged.provider_params
+
     for field, value in fields.items():
-        setattr(row, field, value)
+        if field not in AGENT_WRITE_FIELDS:
+            setattr(row, field, value)
 
     if "memory_summary" in fields and fields["memory_summary"] is None:
         # The count and the timestamp go with the summary. ``memory_summary_runs`` records how
@@ -255,9 +336,59 @@ async def patch_agent(agent_id: uuid.UUID, payload: AgentPatch, session: Session
         row.memory_summary_runs = 0
         row.memory_updated_at = None
 
-    await session.commit()
+    try:
+        # Links after the columns and inside the same transaction: a rewrite that fails on the
+        # name must not leave an agent whose tools changed and whose name did not.
+        await repo.replace_links(
+            row,
+            tool_ids=fields.get("tool_ids"),
+            knowledge_base_ids=fields.get("knowledge_base_ids"),
+        )
+        await session.commit()
+    except IntegrityError as exc:
+        # With the ids checked above, the name is the constraint left that a client can
+        # violate — the same one ``create_agent`` answers for.
+        await session.rollback()
+        raise ApiError(
+            status.HTTP_409_CONFLICT,
+            ErrorCode.AGENT_NAME_TAKEN,
+            "an agent with that name already exists",
+        ) from exc
+
     logger.info("agent.patched", agent_id=str(agent_id), status=row.status)
     return _out(row)
+
+
+@router.delete("/{agent_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_agent(agent_id: uuid.UUID, session: SessionDep) -> None:
+    """Remove an agent that never ran. Anything with a history is archived instead.
+
+    ``runs.agent_id`` is ``ON DELETE CASCADE``, so deleting an agent with runs would take
+    every run, every step and every cost figure attached to it — and the agent an operator
+    reaches for the delete button on is usually the one that misbehaved or spent too much,
+    whose record is precisely what somebody will want to read afterwards. The database would
+    do it silently and there would be nothing left to notice it by.
+
+    So the history is the gate, and the refusal names the alternative: archiving takes the
+    agent out of every list, refuses every run, and keeps the record. An agent that never ran
+    has no record to keep, and deleting it is the tidier answer to a registration mistake.
+    """
+    repo = AgentRepository(session)
+    row = await repo.get_row(agent_id)
+    if row is None:
+        raise ApiError(status.HTTP_404_NOT_FOUND, ErrorCode.AGENT_NOT_FOUND, AGENT_NOT_FOUND)
+
+    if await repo.run_count(agent_id) > 0:
+        raise ApiError(
+            status.HTTP_409_CONFLICT,
+            ErrorCode.AGENT_HAS_RUNS,
+            "this agent has runs, and deleting it would delete them: "
+            'archive it instead (PATCH with {"status": "archived"})',
+        )
+
+    await repo.delete(row)
+    await session.commit()
+    logger.info("agent.deleted", agent_id=str(agent_id))
 
 
 @router.post("/{agent_id}/run", response_model=RunOut, status_code=status.HTTP_202_ACCEPTED)
@@ -270,8 +401,13 @@ async def run_agent(agent_id: uuid.UUID, payload: RunCreate, session: SessionDep
     # a refusal gate: read as an equality it starts running the agents it was written to
     # stop on the day a third status arrives — archived, over budget — and the two gates
     # would begin disagreeing about the same agent, one refusing and one not.
-    if agent.status != "active":
-        raise ApiError(status.HTTP_409_CONFLICT, ErrorCode.AGENT_NOT_ACTIVE, AGENT_NOT_ACTIVE)
+    if agent.status != AGENT_ACTIVE:
+        # The word follows the status now that there are three: an operator reading
+        # ``agent_paused`` on a run an *archived* agent refused would go looking for a pause
+        # that nobody applied.
+        raise ApiError(
+            status.HTTP_409_CONFLICT, ErrorCode.AGENT_NOT_ACTIVE, refusal_for(agent.status)
+        )
 
     run = await RunRepository(session).create(agent_id, payload.input)
     # Committed before the task is published, not after. A worker can claim the run between

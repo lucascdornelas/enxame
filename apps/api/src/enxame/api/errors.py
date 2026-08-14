@@ -49,6 +49,13 @@ class ErrorCode(StrEnum):
     AGENT_NOT_FOUND = "agent_not_found"
     AGENT_NOT_ACTIVE = "agent_not_active"
     AGENT_NAME_TAKEN = "agent_name_taken"
+    # An edit that would leave the agent in a state a registration would have been refused
+    # for. One code for every rule in ``AgentWrite``: a code per rule would be a vocabulary
+    # kept in step with a validator list, for refusals an operator reads once and fixes.
+    AGENT_INVALID = "agent_invalid"
+    # Deleting would take the runs with it (``ON DELETE CASCADE``). Archiving is the answer,
+    # and the refusal says so.
+    AGENT_HAS_RUNS = "agent_has_runs"
     UNKNOWN_TOOL_IDS = "unknown_tool_ids"
     UNKNOWN_KNOWLEDGE_BASES = "unknown_knowledge_bases"
     MIXED_EMBEDDING_MODELS = "mixed_embedding_models"

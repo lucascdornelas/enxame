@@ -48,6 +48,7 @@ from enxame.db.models import (
 )
 from enxame.domain.events import AgentEvent
 from enxame.domain.models import (
+    AGENT_ARCHIVED,
     WORKER_LOST,
     Agent,
     DocumentStatus,
@@ -382,9 +383,67 @@ class AgentRepository:
     def __init__(self, session: AsyncSession) -> None:
         self._session = session
 
-    async def list(self) -> list[AgentRow]:
-        result = await self._session.execute(select(AgentRow).order_by(AgentRow.created_at.desc()))
+    async def list(self, *, include_archived: bool = False) -> list[AgentRow]:
+        """The catalogue, newest first, without the agents somebody put away.
+
+        Archived is hidden by default because this list is what the interface offers to
+        *use*: an archived agent refuses every run, so leaving it in the picker is offering
+        a choice that is answered with a 409. It stays reachable by id, and by asking — its
+        runs link to it, and a timeline whose agent cannot be read is a history with a hole
+        in it.
+        """
+        statement = select(AgentRow).order_by(AgentRow.created_at.desc())
+        if not include_archived:
+            statement = statement.where(AgentRow.status != AGENT_ARCHIVED)
+        result = await self._session.execute(statement)
         return list(result.scalars())
+
+    async def run_count(self, agent_id: uuid.UUID) -> int:
+        """How many runs this agent has, which is what decides whether it can be deleted.
+
+        Counted rather than fetched: the question is only whether the history is empty, and
+        an agent with nine hundred runs would otherwise be loaded in full to find out.
+        """
+        result = await self._session.execute(
+            select(func.count()).select_from(RunRow).where(RunRow.agent_id == agent_id)
+        )
+        return result.scalar_one()
+
+    async def replace_links(
+        self,
+        row: AgentRow,
+        *,
+        tool_ids: list[uuid.UUID] | None = None,
+        knowledge_base_ids: list[uuid.UUID] | None = None,
+    ) -> None:
+        """Set an agent's tools and bases to exactly these, leaving ``None`` alone.
+
+        Deleted and rewritten rather than diffed. The link tables carry no ordering column,
+        so what preserves the operator's order is the insertion order of the rows — and a
+        diff keeps the order of whatever was there before, which is the order of an earlier
+        edit nobody is looking at. Rewriting is also the only way a *shorter* list detaches
+        anything, which is what sending one is for.
+
+        ``None`` means "not mentioned in this patch" and is distinct from ``[]``, which means
+        "no tools at all". Truthiness cannot tell those apart, and the second is a legitimate
+        edit — an agent that should stop calling anything.
+        """
+        if tool_ids is not None:
+            await self._session.execute(delete(AgentToolRow).where(AgentToolRow.agent_id == row.id))
+            self._session.add_all(_agent_tool_links(row.id, tool_ids))
+        if knowledge_base_ids is not None:
+            await self._session.execute(
+                delete(AgentKnowledgeBaseRow).where(AgentKnowledgeBaseRow.agent_id == row.id)
+            )
+            self._session.add_all(_agent_base_links(row.id, knowledge_base_ids))
+        if tool_ids is not None or knowledge_base_ids is not None:
+            await self._session.flush()
+            # For the reason ``create`` refreshes: the links were written as rows rather
+            # than through the relationship, so ``row.tools`` still holds what was loaded.
+            await self._session.refresh(row)
+
+    async def delete(self, row: AgentRow) -> None:
+        await self._session.delete(row)
 
     async def get_row(self, agent_id: uuid.UUID) -> AgentRow | None:
         return await self._session.get(AgentRow, agent_id)

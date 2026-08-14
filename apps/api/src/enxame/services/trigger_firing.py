@@ -46,7 +46,7 @@ from enxame.adapters.trigger_templating import render_trigger_input
 from enxame.db.models import RunRow, TriggerRow
 from enxame.db.repositories import AgentRepository, RunRepository
 from enxame.domain.events import AgentEvent, StepType
-from enxame.domain.models import AGENT_PAUSED
+from enxame.domain.models import AGENT_ACTIVE, AGENT_ARCHIVED_REFUSAL, AGENT_PAUSED, refusal_for
 
 logger = structlog.get_logger(__name__)
 
@@ -55,9 +55,15 @@ Publisher = Callable[[str], Awaitable[None]]
 AGENT_NOT_FOUND = "agent not found"
 
 # Re-exported under this module's name rather than restated: the manual route and the run
-# executor publish the same word, and an operator reading a rejected webhook and an operator
+# executor publish the same words, and an operator reading a rejected webhook and an operator
 # reading a failed run have to be reading the same refusal.
 AGENT_NOT_ACTIVE = AGENT_PAUSED
+
+# Every word this service uses for "the agent will not run". A *set*, because the routes above
+# decide an HTTP status by asking whether the refusal is this one — and with ``archived``
+# joining ``paused`` in Phase 4 an equality against a single constant would answer 500 for the
+# archived case, which is a fault report for a refusal the system made on purpose.
+NOT_ACTIVE_REFUSALS = frozenset({AGENT_PAUSED, AGENT_ARCHIVED_REFUSAL})
 
 # Stored on the run and returned to the caller, deliberately the same sentence — the row is
 # where an operator looks afterwards, and it should not describe the failure differently from
@@ -182,20 +188,20 @@ async def fire(
         return FireOutcome(run=None, created=False, refusal=AGENT_NOT_FOUND)
 
     # ``!= "active"`` rather than ``== "paused"``, matching the two gates Phase 1 already
-    # wrote. Read as an equality, this starts running the agents it was written to stop on
-    # the day a third status arrives — archived, over budget.
-    if agent.status != "active" and paused_agent is PausedAgent.REFUSE:
-        return FireOutcome(run=None, created=False, refusal=AGENT_NOT_ACTIVE)
+    # wrote — and Phase 4 is the day those comments were written for: ``archived`` arrived and
+    # no gate changed, only the word each one records.
+    if agent.status != AGENT_ACTIVE and paused_agent is PausedAgent.REFUSE:
+        return FireOutcome(run=None, created=False, refusal=refusal_for(agent.status))
 
     text, missing = render_trigger_input(facts.input_template, context)
     runs = RunRepository(session)
 
-    if agent.status != "active":
+    if agent.status != AGENT_ACTIVE:
         run = await runs.create(
             facts.agent_id,
             text,
             status="failed",
-            error=AGENT_NOT_ACTIVE,
+            error=refusal_for(agent.status),
             trigger_id=facts.id,
             idempotency_key=idempotency_key,
             parent_run_id=parent_run_id,

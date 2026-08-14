@@ -408,6 +408,35 @@ class RunStatus(StrEnum):
 # three already import.
 AGENT_PAUSED = "agent_paused"
 
+# The status an agent is put into instead of being deleted, and the refusal that names it.
+#
+# ``runs.agent_id`` is ``ON DELETE CASCADE``, so deleting an agent takes its whole history of
+# runs, steps and cost with it — and the agent somebody wants gone is usually the one that
+# misbehaved, whose record is the part worth keeping. Archiving removes it from every list
+# that offers an agent to use, refuses every run, and keeps the history addressable.
+#
+# The refusal is worded apart from ``AGENT_PAUSED`` because the repairs are: a paused agent
+# is resumed, an archived one is a decision somebody made about a thing they finished with.
+# Reading ``agent_paused`` on a run refused by an archived agent would send an operator to
+# look for a pause that is not there.
+AGENT_ARCHIVED = "archived"
+AGENT_ARCHIVED_REFUSAL = "agent_archived"
+
+AGENT_ACTIVE = "active"
+
+
+def refusal_for(status: str) -> str:
+    """Why a run will not happen, given the agent's status.
+
+    Every gate in the system asks ``!= "active"`` rather than ``== "paused"`` — the route
+    that refuses a manual run, the executor that refuses a delivered one, the trigger firing
+    service — each with a comment saying it was written that way for the day a third status
+    arrived. This is that day, and this function is what those gates say afterwards: the
+    check stays the same, and only the recorded word follows the status.
+    """
+    return AGENT_ARCHIVED_REFUSAL if status == AGENT_ARCHIVED else AGENT_PAUSED
+
+
 # Why a run that was running has been ended by somebody other than the worker that owned it:
 # that worker is gone. Written by the tick's sweep and by nothing else — a live worker always
 # records its own outcome, so this word appearing at all means a process died mid-run.

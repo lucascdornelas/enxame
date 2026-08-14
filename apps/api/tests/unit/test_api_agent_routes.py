@@ -28,7 +28,7 @@ from typing import Any
 
 import pytest
 from httpx import ASGITransport, AsyncClient
-from sqlalchemy import Select, Update
+from sqlalchemy import Delete, Select, Update
 from sqlalchemy.exc import IntegrityError
 
 from enxame.api import main
@@ -115,12 +115,18 @@ def apply_defaults(row: Any) -> None:
 
 
 class FakeResult:
-    def __init__(self, rows: list[Any] | None = None, rowcount: int = 0) -> None:
+    def __init__(
+        self, rows: list[Any] | None = None, rowcount: int = 0, scalar: int | None = None
+    ) -> None:
         self._rows = rows or []
         self.rowcount = rowcount
+        self._scalar = scalar
 
     def scalars(self) -> list[Any]:
         return self._rows
+
+    def scalar_one(self) -> int:
+        return self._scalar or 0
 
 
 class FakeSession:
@@ -140,6 +146,7 @@ class FakeSession:
         bases: list[KnowledgeBaseRow] | None = None,
         raises: Exception | None = None,
         abandoned: bool = True,
+        run_count: int = 0,
     ) -> None:
         self._rows = rows or []
         self.found = found
@@ -147,7 +154,9 @@ class FakeSession:
         self._bases = bases or []
         self._raises = raises
         self._abandoned = abandoned
+        self._run_count = run_count
         self.added: list[Any] = []
+        self.deleted: list[Any] = []
         self.calls: list[str] = []
         self.selects: list[Any] = []
 
@@ -155,8 +164,17 @@ class FakeSession:
         if isinstance(statement, Update):
             self.calls.append("abandon")
             return FakeResult(rowcount=1 if self._abandoned else 0)
+        if isinstance(statement, Delete):
+            # Link removal, which is how an edit replaces an agent's tools: the rows are
+            # deleted and re-added rather than diffed, so the order the operator chose is
+            # what ends up stored.
+            self.calls.append("delete-links")
+            return FakeResult()
         assert isinstance(statement, Select)
         self.selects.append(statement)
+        # `select(count())` over the runs behind an agent, which is what `DELETE` consults.
+        if statement.column_descriptions[0]["entity"] is None:
+            return FakeResult(scalar=self._run_count)
         # The selects this suite triggers are told apart by what they read: agents as whole
         # rows, tools as bare ids, knowledge bases as whole rows of their own.
         entity = statement.column_descriptions[0]["entity"]
@@ -189,6 +207,9 @@ class FakeSession:
         self.calls.append("commit")
         if self._raises is not None:
             raise self._raises
+
+    async def delete(self, row: Any) -> None:
+        self.deleted.append(row)
 
     async def rollback(self) -> None:
         self.calls.append("rollback")
@@ -572,8 +593,14 @@ async def test_an_agent_that_is_not_active_does_not_run(
         response = await http.post(f"/api/v1/agents/{AGENT_ID}/run", json={"input": "go"})
 
     assert response.status_code == 409
-    assert response.json()["detail"] == "agent_paused"
+    # One code for the gate, and a word that follows the status. The code is what the
+    # interface translates and it is the same refusal either way; the sentence is what an
+    # operator searches a log for, and "agent_paused" on an archived agent would send them
+    # looking for a pause nobody applied.
     assert response.json()["code"] == "agent_not_active"
+    assert response.json()["detail"] == (
+        "agent_archived" if agent_status == "archived" else "agent_paused"
+    )
     assert queue == []
     assert session.added == []
 
@@ -718,9 +745,13 @@ async def test_a_patch_may_clear_a_field_by_sending_null(api: ModuleType) -> Non
 
 async def test_a_patch_may_not_invent_a_status(api: ModuleType) -> None:
     """The refusal gates read ``!= "active"``, so an unknown status would stop every run of
-    this agent with no way to say why. The literal is what keeps it to the two."""
+    this agent with no way to say why. The literal is what keeps it to the three it knows.
+
+    ``archived`` joined the two in Phase 4 and is asserted in
+    ``TestArchivingAndDeletingAnAgent``; what is refused here is anything outside the set.
+    """
     async with client(api, FakeSession(found=make_agent_row())) as http:
-        response = await http.patch(f"/api/v1/agents/{AGENT_ID}", json={"status": "archived"})
+        response = await http.patch(f"/api/v1/agents/{AGENT_ID}", json={"status": "retired"})
 
     assert response.status_code == 422
 
@@ -784,3 +815,207 @@ async def test_patching_an_unknown_agent_is_a_404(api: ModuleType) -> None:
         response = await http.patch(f"/api/v1/agents/{AGENT_ID}", json={"status": "paused"})
 
     assert response.status_code == 404
+
+
+class TestEditingAnAgent:
+    """`PATCH /agents/{id}` on the fields that were unreachable until this phase.
+
+    Phase 1 shipped no `PATCH` at all; Phase 2 opened `status` and `paused_reason` so the
+    pause gate could be reached, and left the rest with the versioning question attached. The
+    decision recorded in the phase 4 plan (D3) is to edit now and version later: a run from
+    yesterday is read under today's configuration, which is stated in the route's docstring
+    and on the screen rather than solved here.
+
+    What is *not* deferred is validating the edit as hard as the create. The interesting case
+    is the third test: a patch naming only the provider has to be checked against the model
+    already stored, because the pair is what decides whether a run can happen at all.
+    """
+
+    async def test_the_objective_can_be_rewritten(self, api: ModuleType) -> None:
+        row = make_agent_row()
+        async with client(api, FakeSession(found=row)) as http:
+            response = await http.patch(
+                f"/api/v1/agents/{AGENT_ID}", json={"objective": "Answer about refunds."}
+            )
+
+        assert response.status_code == 200
+        assert response.json()["objective"] == "Answer about refunds."
+        assert row.objective == "Answer about refunds."
+
+    async def test_an_untouched_field_is_left_alone(self, api: ModuleType) -> None:
+        """`exclude_unset` is what makes this a partial update rather than a replacement."""
+        row = make_agent_row(guidance="Be brief.")
+        async with client(api, FakeSession(found=row)) as http:
+            await http.patch(f"/api/v1/agents/{AGENT_ID}", json={"name": "renamed"})
+
+        assert row.name == "renamed"
+        assert row.guidance == "Be brief."
+
+    async def test_changing_the_provider_revalidates_the_model_already_stored(
+        self, api: ModuleType
+    ) -> None:
+        """The case a field-by-field validator cannot see.
+
+        The row holds `anthropic/claude-opus-5`. A patch naming only `google` leaves a pair
+        no provider serves, and the run would fail minutes later with the vendor's own 404 —
+        the exact failure the catalogue was built to remove. So the handler validates the
+        *merged* agent, not the fields that arrived.
+        """
+        row = make_agent_row(provider="anthropic", model="claude-opus-5")
+        async with client(api, FakeSession(found=row)) as http:
+            response = await http.patch(f"/api/v1/agents/{AGENT_ID}", json={"provider": "google"})
+
+        assert response.status_code == 422
+        assert response.json()["code"] == "agent_invalid"
+        assert "claude-opus-5" in response.json()["detail"]
+        # Nothing was written: a refused edit must not leave the row half-changed.
+        assert row.provider == "anthropic"
+
+    async def test_the_provider_and_model_can_be_changed_together(self, api: ModuleType) -> None:
+        row = make_agent_row(provider="anthropic", model="claude-opus-5")
+        async with client(api, FakeSession(found=row)) as http:
+            response = await http.patch(
+                f"/api/v1/agents/{AGENT_ID}",
+                json={"provider": "google", "model": "gemini-3.5-flash"},
+            )
+
+        assert response.status_code == 200
+        assert row.provider == "google"
+        assert row.model == "gemini-3.5-flash"
+
+    async def test_a_model_the_provider_does_not_serve_is_refused(self, api: ModuleType) -> None:
+        row = make_agent_row()
+        async with client(api, FakeSession(found=row)) as http:
+            response = await http.patch(
+                f"/api/v1/agents/{AGENT_ID}", json={"model": "gemini-3.5-flash"}
+            )
+
+        assert response.status_code == 422
+        assert response.json()["code"] == "agent_invalid"
+
+    async def test_the_tool_list_is_replaced_rather_than_added_to(self, api: ModuleType) -> None:
+        row = make_agent_row(tools=[make_tool_row()])
+        session = FakeSession(found=row, known_tool_ids=[TOOL_ID])
+
+        async with client(api, session) as http:
+            response = await http.patch(f"/api/v1/agents/{AGENT_ID}", json={"tool_ids": []})
+
+        assert response.status_code == 200
+        # The old links are removed before the new ones are written. Diffing would keep an
+        # order the operator did not choose, and detaching a tool is the whole point of
+        # sending a shorter list.
+        assert "delete-links" in session.calls
+
+    async def test_naming_a_tool_that_is_not_registered_is_refused_by_id(
+        self, api: ModuleType
+    ) -> None:
+        row = make_agent_row()
+        session = FakeSession(found=row, known_tool_ids=[TOOL_ID])
+
+        async with client(api, session) as http:
+            response = await http.patch(
+                f"/api/v1/agents/{AGENT_ID}", json={"tool_ids": [str(MISSING_TOOL_ID)]}
+            )
+
+        assert response.status_code == 422
+        assert response.json()["code"] == "unknown_tool_ids"
+        assert str(MISSING_TOOL_ID) in response.json()["detail"]
+        assert "delete-links" not in session.calls
+
+    async def test_a_name_another_agent_holds_is_a_conflict(self, api: ModuleType) -> None:
+        session = FakeSession(found=make_agent_row(), raises=integrity_error())
+
+        async with client(api, session) as http:
+            response = await http.patch(f"/api/v1/agents/{AGENT_ID}", json={"name": "taken"})
+
+        assert response.status_code == 409
+        assert response.json()["code"] == "agent_name_taken"
+        assert session.calls[-1] == "rollback"
+
+    async def test_pausing_still_works_and_needs_no_revalidation(self, api: ModuleType) -> None:
+        """The Phase 2 behaviour, unchanged: a patch carrying only state touches no validator."""
+        row = make_agent_row()
+        async with client(api, FakeSession(found=row)) as http:
+            response = await http.patch(
+                f"/api/v1/agents/{AGENT_ID}",
+                json={"status": "paused", "paused_reason": "too chatty"},
+            )
+
+        assert response.status_code == 200
+        assert row.status == "paused"
+        assert row.paused_reason == "too chatty"
+
+
+class TestArchivingAndDeletingAnAgent:
+    """Removing an agent without removing what it did.
+
+    `runs.agent_id` is `ON DELETE CASCADE`, so a plain delete takes the agent's whole history
+    of runs, steps and cost with it — and the agent somebody wants to delete is usually the
+    one that spent too much, which is exactly the record worth keeping. So `DELETE` passes
+    only for an agent that has never run, and everything else archives.
+    """
+
+    async def test_an_agent_that_never_ran_can_be_deleted(self, api: ModuleType) -> None:
+        row = make_agent_row()
+        session = FakeSession(found=row, run_count=0)
+
+        async with client(api, session) as http:
+            response = await http.delete(f"/api/v1/agents/{AGENT_ID}")
+
+        assert response.status_code == 204
+        assert session.deleted == [row]
+
+    async def test_an_agent_with_history_is_refused_and_told_what_to_do(
+        self, api: ModuleType
+    ) -> None:
+        session = FakeSession(found=make_agent_row(), run_count=7)
+
+        async with client(api, session) as http:
+            response = await http.delete(f"/api/v1/agents/{AGENT_ID}")
+
+        assert response.status_code == 409
+        assert response.json()["code"] == "agent_has_runs"
+        # The refusal names the alternative. A 409 that only says no sends the operator to
+        # delete the runs, which is the record they were trying not to lose.
+        assert "archive" in response.json()["detail"]
+        assert session.deleted == []
+
+    async def test_deleting_an_agent_that_is_not_there_is_a_404(self, api: ModuleType) -> None:
+        async with client(api, FakeSession(found=None)) as http:
+            response = await http.delete(f"/api/v1/agents/{AGENT_ID}")
+
+        assert response.status_code == 404
+        assert response.json()["code"] == "agent_not_found"
+
+    async def test_an_agent_can_be_archived(self, api: ModuleType) -> None:
+        row = make_agent_row()
+        async with client(api, FakeSession(found=row)) as http:
+            response = await http.patch(f"/api/v1/agents/{AGENT_ID}", json={"status": "archived"})
+
+        assert response.status_code == 200
+        assert row.status == "archived"
+
+    async def test_the_list_asks_the_database_to_leave_archived_agents_out(
+        self, api: ModuleType
+    ) -> None:
+        """The catalogue is what can be *used*, and an archived agent refuses every run.
+
+        Asserted on the statement rather than on the rows, because the double answers every
+        select with whatever it was given — a filter it cannot apply is a filter it cannot
+        demonstrate. That Postgres honours the clause is the integration suite's claim.
+        """
+        session = FakeSession(rows=[make_agent_row()])
+
+        async with client(api, session) as http:
+            await http.get("/api/v1/agents")
+
+        assert "status !=" in str(session.selects[0])
+
+    async def test_asking_for_them_includes_them(self, api: ModuleType) -> None:
+        """Their runs link to them, and a timeline whose agent cannot be read is a hole."""
+        session = FakeSession(rows=[make_agent_row()])
+
+        async with client(api, session) as http:
+            await http.get("/api/v1/agents?include_archived=true")
+
+        assert "status !=" not in str(session.selects[0])

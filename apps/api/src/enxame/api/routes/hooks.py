@@ -158,7 +158,7 @@ async def receive(
         idempotency_key=idempotency_key(idempotency_key_header, body),
     )
 
-    if outcome.refusal == trigger_firing.AGENT_NOT_ACTIVE:
+    if outcome.refusal in trigger_firing.NOT_ACTIVE_REFUSALS:
         # The same 409 the manual route answers, and the same word — an operator reading a
         # sender's error and an operator reading a rejected click should see one refusal.
         raise ApiError(status.HTTP_409_CONFLICT, ErrorCode.AGENT_NOT_ACTIVE, outcome.refusal or "")

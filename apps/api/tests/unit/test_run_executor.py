@@ -387,16 +387,32 @@ async def test_paused_agent_is_refused_after_the_run_is_claimed() -> None:
     assert store.steps == []
 
 
-async def test_agent_in_a_status_that_is_not_active_is_refused_too() -> None:
-    """The gate is a refusal, so it fails closed on a status it has never heard of.
+async def test_an_archived_agent_is_refused_and_the_run_says_which_refusal() -> None:
+    """The day the gate was written for. It refused ``archived`` before the status existed —
+    ``!= "active"``, never ``== "paused"`` — and Phase 4 added only the word it records.
 
-    ``Agent.status`` is a two-member literal today and Pydantic enforces it on
-    construction — but not on assignment, which is what lets this test stand in for the
-    day a third status is added. An equality test against ``paused`` would start running
-    those agents; this one keeps refusing until someone decides otherwise.
+    That word matters because it is what somebody reads on the failed run: ``agent_paused``
+    on an archived agent sends them looking for a pause nobody applied, and the two have
+    different repairs — one is resumed, the other was put away on purpose.
     """
     agent = make_agent()
     agent.status = "archived"
+    store, bus = make_pair(agent)
+    executor = RunExecutor(store=store, bus=bus, runtime=FakeAgentRuntime(sample_events()))
+
+    await executor.execute("run-1")
+
+    assert store.status is RunStatus.FAILED
+    assert store.error == "agent_archived"
+    assert store.steps == []
+
+
+async def test_a_status_this_version_has_never_heard_of_is_still_refused() -> None:
+    """The gate fails closed. A status nobody has defined stops the run rather than starting
+    it, and is reported with the word for a pause — which is the conservative half of the
+    answer, since whoever added it has not said what it means yet."""
+    agent = make_agent()
+    agent.status = "over_budget"
     store, bus = make_pair(agent)
     executor = RunExecutor(store=store, bus=bus, runtime=FakeAgentRuntime(sample_events()))
 

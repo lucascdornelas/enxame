@@ -156,7 +156,22 @@ class ToolTestResponse(BaseModel):
     status_code: int | None = None
 
 
-class AgentCreate(BaseModel):
+class AgentWrite(BaseModel):
+    """Everything about an agent that a client may set, and every rule about it.
+
+    One model for both routes, and that is the point rather than tidiness. ``PATCH`` used to
+    reach two columns, so the rules below applied to a create and to nothing else; opening
+    the rest of the row means an edit can produce exactly the pairing the catalogue exists
+    to prevent — ``provider: google`` over a stored ``claude-opus-5`` — and it can produce it
+    from a body that names one field. The handler therefore validates the *merged* agent
+    through this model rather than validating what arrived, and every refusal below is the
+    same refusal in both directions.
+
+    The state columns are deliberately absent: ``status``, ``paused_reason`` and the memory
+    fields are things that happen *to* an agent, not part of what it is, and none of them
+    needs the provider rules. They live on ``AgentPatch`` alone.
+    """
+
     name: str = Field(min_length=1)
     objective: str = Field(min_length=1)
     guidance: str | None = None
@@ -235,7 +250,7 @@ class AgentCreate(BaseModel):
         return value
 
     @model_validator(mode="after")
-    def model_must_belong_to_the_provider(self) -> AgentCreate:
+    def model_must_belong_to_the_provider(self) -> AgentWrite:
         """Refuse a model the chosen provider does not serve.
 
         The failure this closes has cost a live run in each of the first two verifications:
@@ -296,6 +311,10 @@ class AgentCreate(BaseModel):
         if rejected:
             raise ValueError(f"provider_params not accepted for {provider}: " + ", ".join(rejected))
         return value
+
+
+class AgentCreate(AgentWrite):
+    """A registration. Every rule is ``AgentWrite``'s; a create adds none of its own."""
 
 
 class AgentOut(BaseModel):
@@ -361,21 +380,48 @@ class ProviderList(BaseModel):
     items: list[ProviderOut]
 
 
+#: The fields of ``AgentWrite`` an edit may carry, named once so the handler can split a
+#: patch into "what this agent is" and "what is happening to it" without listing them again.
+AGENT_WRITE_FIELDS = frozenset(AgentWrite.model_fields)
+
+
 class AgentPatch(BaseModel):
-    """The two columns of an agent an operator has to be able to reach.
+    """What may be changed after registration — which, from Phase 4, is everything.
 
-    Narrow on purpose. Phase 1 shipped no ``PATCH`` at all, which left ``status`` and
-    ``paused_reason`` changeable only by SQL — so the pause gate was tested, worked, and was
-    unreachable from the interface that is supposed to use it. Editing an agent's objective,
-    guidance or tools is a different thing and brings the versioning question with it (a run
-    from yesterday would otherwise be read under today's configuration), so it is not here.
+    Two kinds of field, and the handler treats them differently. The **write** fields mirror
+    ``AgentWrite`` and are validated by merging them over the stored row: a patch naming only
+    ``provider`` has to be checked against the model already in the database, or an edit
+    produces the ``provider``/``model`` pairing the catalogue exists to prevent. The **state**
+    fields below carry no such rule — pausing an agent cannot make it invalid.
 
-    Every field is optional and "absent" is distinguished from ``null`` by
-    ``model_fields_set``: a client clearing ``paused_reason`` sends ``null``, and one that
-    only flips ``status`` must not have its reason wiped as a side effect.
+    Editing without versioning is a decision, not an oversight (phase 4 plan, D3): a run
+    recorded yesterday is read under today's configuration. Versioning means a table, a
+    foreign key on ``runs`` and an answer to what the timeline shows when the version
+    changed, and none of that fits beside the rest of this phase. What reduces the damage is
+    ``updated_at`` and saying so on the screen.
+
+    Every field is optional and "absent" is distinguished from ``null`` by ``exclude_unset``:
+    a client clearing ``paused_reason`` sends ``null``, and one that only flips ``status``
+    must not have its reason wiped as a side effect.
     """
 
-    status: Literal["active", "paused"] | None = None
+    # --- what the agent is ---------------------------------------------------------
+    name: str | None = Field(default=None, min_length=1)
+    objective: str | None = Field(default=None, min_length=1)
+    guidance: str | None = None
+    provider: str | None = None
+    model: str | None = None
+    provider_params: dict[str, Any] | None = None
+    max_iterations: int | None = Field(default=None, ge=1, le=50)
+    tool_ids: list[uuid.UUID] | None = None
+    knowledge_base_ids: list[uuid.UUID] | None = None
+
+    # --- what is happening to it ---------------------------------------------------
+    # ``archived`` joins the two Phase 2 shipped. Every refusal gate in the system is
+    # already written as ``!= "active"`` rather than ``== "paused"`` — ``run_executor``,
+    # ``routes.agents.run_agent``, ``trigger_firing`` — with a comment in each anticipating
+    # exactly this day, so adding a member changes no gate.
+    status: Literal["active", "paused", "archived"] | None = None
     paused_reason: str | None = None
     # §5.3's reinitialisation, and the only repair for a summary that went wrong: it is read
     # on every call of every run, so a bad one is not a bad run — it is a bad agent until

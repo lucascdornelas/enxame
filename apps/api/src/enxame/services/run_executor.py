@@ -29,7 +29,13 @@ from typing import Protocol, runtime_checkable
 import structlog
 
 from enxame.domain.events import AgentEvent
-from enxame.domain.models import AGENT_PAUSED, SOFT_TIME_LIMIT_EXCEEDED, Agent, RunStatus
+from enxame.domain.models import (
+    AGENT_ACTIVE,
+    SOFT_TIME_LIMIT_EXCEEDED,
+    Agent,
+    RunStatus,
+    refusal_for,
+)
 from enxame.domain.pricing import price_for
 from enxame.domain.protocols import AgentRuntime, EventBus
 from enxame.graph.builder import IterationLimitExceeded
@@ -138,13 +144,14 @@ class RunExecutor:
             logger.warning("run.not_claimed", run_id=run_id, agent_id=agent.id)
             return
 
-        # ``!= "active"`` rather than ``== "paused"``. The two agree while the literal has
-        # exactly those two members, but this is a refusal gate: read as an equality, the
-        # day a third status arrives — archived, over budget — is the day it starts
-        # running the agents it was written to stop. The recorded reason stays
-        # ``agent_paused``, the code the spec and the run-creation route already publish.
-        if agent.status != "active":
-            await self._store.finish(run_id, RunStatus.FAILED, error=AGENT_PAUSED)
+        # ``!= "active"`` rather than ``== "paused"``. Phase 4 is the day the comment here
+        # anticipated: ``archived`` is a third status, and the gate did not have to change to
+        # cover it — only the word it records, which ``refusal_for`` decides.
+        if agent.status != AGENT_ACTIVE:
+            # The gate is unchanged; the word recorded on the run follows the status. A run
+            # refused by an archived agent that says ``agent_paused`` sends whoever reads it
+            # looking for a pause nobody applied.
+            await self._store.finish(run_id, RunStatus.FAILED, error=refusal_for(agent.status))
             return
 
         # Failure is the default, and success is written only by the path that reached the
