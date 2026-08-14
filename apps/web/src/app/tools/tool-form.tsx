@@ -5,8 +5,8 @@ import { useId, useState, type FormEvent } from "react";
 
 import { useI18n } from "@/i18n/context";
 import { describeFailure } from "@/i18n/errors";
-import { api } from "@/lib/api";
-import { failureFrom, toolFromDraft, type ToolKind } from "@/lib/forms";
+import { api, type Tool } from "@/lib/api";
+import { draftFromTool, failureFrom, toolFromDraft, type ToolKind } from "@/lib/forms";
 
 const EXAMPLE_SCHEMA = JSON.stringify(
   { type: "object", properties: { city: { type: "string" } }, required: ["city"] },
@@ -31,18 +31,23 @@ const EXAMPLE_EXPRESSION = "data[?status == 'late'] | {count: length(@), total: 
  * written to remove. The parsing of the two JSON boxes happens in `toolFromDraft`, before
  * any request exists, so a missing brace cannot arrive through the same channel as a 409.
  */
-export function ToolForm() {
+export function ToolForm({ initial, onDone }: { initial?: Tool; onDone?: () => void } = {}) {
   const router = useRouter();
   const fieldId = useId();
   const { t } = useI18n();
 
-  const [kind, setKind] = useState<ToolKind>("http");
-  const [name, setName] = useState("");
-  const [description, setDescription] = useState("");
-  const [inputSchema, setInputSchema] = useState(EXAMPLE_SCHEMA);
-  const [config, setConfig] = useState(EXAMPLE_CONFIG);
-  const [expression, setExpression] = useState(EXAMPLE_EXPRESSION);
-  const [enabled, setEnabled] = useState(true);
+  // Seeded from the tool when editing, from the examples when registering. An edit form
+  // showing the example config would offer to overwrite a working registration with a
+  // sample the moment it is submitted.
+  const editing = initial !== undefined;
+  const seed = initial ? draftFromTool(initial) : null;
+  const [kind, setKind] = useState<ToolKind>(seed?.kind ?? "http");
+  const [name, setName] = useState(seed?.name ?? "");
+  const [description, setDescription] = useState(seed?.description ?? "");
+  const [inputSchema, setInputSchema] = useState(seed?.inputSchema ?? EXAMPLE_SCHEMA);
+  const [config, setConfig] = useState(seed?.config ?? EXAMPLE_CONFIG);
+  const [expression, setExpression] = useState(seed?.expression || EXAMPLE_EXPRESSION);
+  const [enabled, setEnabled] = useState(seed?.enabled ?? true);
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
 
@@ -63,12 +68,27 @@ export function ToolForm() {
     setPending(true);
     setError(null);
     try {
-      await api.createTool(built.value);
-      // The two JSON boxes keep their contents on purpose: tools arrive in families, and
-      // the next one usually differs from this one by a path. The name must be cleared —
-      // it is the unique column, so leaving it is an invitation to a 409.
-      setName("");
-      setDescription("");
+      if (initial) {
+        // Named field by field rather than by removing `kind` from the built body. The API
+        // refuses `kind` by name — a config belongs to a kind, and changing one under the
+        // other leaves a row whose executor and whose configuration disagree — and listing
+        // what an edit *may* carry is the version of that a reader can check.
+        await api.patchTool(initial.id, {
+          name: built.value.name,
+          description: built.value.description,
+          input_schema: built.value.input_schema,
+          config: built.value.config,
+          enabled: built.value.enabled,
+        });
+        onDone?.();
+      } else {
+        await api.createTool(built.value);
+        // The two JSON boxes keep their contents on purpose: tools arrive in families, and
+        // the next one usually differs from this one by a path. The name must be cleared —
+        // it is the unique column, so leaving it is an invitation to a 409.
+        setName("");
+        setDescription("");
+      }
       // The list is a server component; this is what re-renders it with the new row.
       router.refresh();
     } catch (thrown) {
@@ -96,6 +116,9 @@ export function ToolForm() {
           className="mt-1 w-full rounded border border-foreground/20 bg-transparent p-2"
           value={kind}
           onChange={(event) => setKind(event.target.value as ToolKind)}
+          // Fixed once the tool exists, and disabled rather than hidden so the operator can
+          // see which kind they are editing. The API refuses a change by name.
+          disabled={editing}
         >
           <option value="http">{t("tools.kindHttp")}</option>
           <option value="transform">{t("tools.kindTransform")}</option>
@@ -212,7 +235,13 @@ export function ToolForm() {
         disabled={pending}
         className="rounded bg-foreground px-4 py-2 text-background disabled:opacity-50"
       >
-        {pending ? t("common.creating") : t("tools.create")}
+        {pending
+          ? editing
+            ? t("common.saving")
+            : t("common.creating")
+          : editing
+            ? t("common.save")
+            : t("tools.create")}
       </button>
     </form>
   );

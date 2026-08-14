@@ -6,7 +6,7 @@ import { useId, useState, type FormEvent } from "react";
 import { useI18n } from "@/i18n/context";
 import type { MessageKey } from "@/i18n/dictionaries";
 import { describeFailure } from "@/i18n/errors";
-import { api, type Agent, type TriggerType } from "@/lib/api";
+import { api, type Agent, type Trigger, type TriggerType } from "@/lib/api";
 import { CHAINABLE_STATUSES, failureFrom, triggerFromDraft, webhookUrl } from "@/lib/forms";
 
 /** The four types, and the two keys that word each one. Order is the order on screen. */
@@ -40,25 +40,46 @@ const TEMPLATE_HINT: Record<TriggerType, MessageKey> = {
  * way to see one again is to regenerate — which breaks every sender configured with the old
  * one.
  */
-export function TriggerForm({ agents }: { agents: Agent[] }) {
+export function TriggerForm({
+  agents,
+  initial,
+  onDone,
+}: {
+  agents: Agent[];
+  /** The trigger being edited, or absent when this is a registration. */
+  initial?: Trigger;
+  onDone?: () => void;
+}) {
   const router = useRouter();
   const fieldId = useId();
   const { t } = useI18n();
 
-  const [type, setType] = useState<TriggerType>("cron");
-  const [name, setName] = useState("");
-  const [agentId, setAgentId] = useState(agents[0]?.id ?? "");
-  const [inputTemplate, setInputTemplate] = useState("");
-  const [cronExpression, setCronExpression] = useState("0 8 * * *");
+  // `type` and `agent_id` are seeded and then fixed. The API refuses both on a patch, and
+  // for a reason worth repeating on the screen: the runs this trigger already produced are
+  // attached to it, so changing either would leave a history describing something that never
+  // happened. Delete and register again is the honest way.
+  const editing = initial !== undefined;
+  const [type, setType] = useState<TriggerType>(initial?.type ?? "cron");
+  const [name, setName] = useState(initial?.name ?? "");
+  const [agentId, setAgentId] = useState(initial?.agent_id ?? agents[0]?.id ?? "");
+  const [inputTemplate, setInputTemplate] = useState(initial?.input_template ?? "");
+  const [cronExpression, setCronExpression] = useState(initial?.cron_expression ?? "0 8 * * *");
   // The browser's own zone, which is the operator's, and the answer they meant in almost
   // every case. Typed rather than picked from a list of six hundred: the field accepts any
   // IANA name and the API refuses the rest by name.
+  // `useState` with an initialiser, which runs during the server render too — where
+  // `resolvedOptions()` answers the *container's* zone, not the reader's. The two disagree
+  // and React reconciles to the client's value on hydration, so what an operator sees is
+  // right; what a server-rendered page briefly holds is not. A stored trigger's own zone is
+  // used when there is one, which is the case that matters for an edit.
   const [timezone, setTimezone] = useState(
-    Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC",
+    initial?.timezone ?? Intl.DateTimeFormat().resolvedOptions().timeZone ?? "UTC",
   );
-  const [sourceAgentId, setSourceAgentId] = useState(agents[0]?.id ?? "");
-  const [onStatus, setOnStatus] = useState<string[]>(["succeeded"]);
-  const [enabled, setEnabled] = useState(true);
+  const [sourceAgentId, setSourceAgentId] = useState(
+    initial?.source_agent_id ?? agents[0]?.id ?? "",
+  );
+  const [onStatus, setOnStatus] = useState<string[]>(initial?.on_status ?? ["succeeded"]);
+  const [enabled, setEnabled] = useState(initial?.enabled ?? true);
 
   const [preview, setPreview] = useState<string[] | null>(null);
   const [previewError, setPreviewError] = useState<string | null>(null);
@@ -111,15 +132,31 @@ export function TriggerForm({ agents }: { agents: Agent[] }) {
     setPending(true);
     setError(null);
     try {
-      const trigger = await api.createTrigger(built.value);
-      setCreated({
-        url: trigger.webhook_token
-          ? webhookUrl(window.location.origin, trigger.webhook_token)
-          : null,
-        warning: trigger.cycle_warning,
-      });
-      setName("");
-      setInputTemplate("");
+      if (initial) {
+        // Named field by field, which is also the list of what the API's `TriggerPatch`
+        // accepts. `type`, `agent_id` and `source_agent_id` define what this trigger *is*;
+        // the runs it already produced are attached to it, so changing one would leave a
+        // history describing something that never happened.
+        await api.patchTrigger(initial.id, {
+          name: built.value.name,
+          input_template: built.value.input_template,
+          cron_expression: built.value.cron_expression,
+          timezone: built.value.timezone,
+          on_status: built.value.on_status,
+          enabled: built.value.enabled,
+        });
+        onDone?.();
+      } else {
+        const trigger = await api.createTrigger(built.value);
+        setCreated({
+          url: trigger.webhook_token
+            ? webhookUrl(window.location.origin, trigger.webhook_token)
+            : null,
+          warning: trigger.cycle_warning,
+        });
+        setName("");
+        setInputTemplate("");
+      }
       router.refresh();
     } catch (thrown) {
       setError(describeFailure(failureFrom(thrown), t));
@@ -138,6 +175,8 @@ export function TriggerForm({ agents }: { agents: Agent[] }) {
 
   return (
     <form onSubmit={submit} className="space-y-3 rounded border border-foreground/15 p-4">
+      {editing && <p className="text-xs text-foreground/50">{t("triggers.editFixed")}</p>}
+
       <div>
         <label htmlFor={`${fieldId}-type`} className="block text-sm font-medium">
           {t("triggers.type")}
@@ -147,6 +186,7 @@ export function TriggerForm({ agents }: { agents: Agent[] }) {
           className="mt-1 w-full rounded border border-foreground/20 bg-transparent p-2"
           value={type}
           onChange={(event) => setType(event.target.value as TriggerType)}
+          disabled={editing}
         >
           {TYPES.map((option) => (
             <option key={option.value} value={option.value}>
@@ -181,6 +221,7 @@ export function TriggerForm({ agents }: { agents: Agent[] }) {
           className="mt-1 w-full rounded border border-foreground/20 bg-transparent p-2"
           value={agentId}
           onChange={(event) => setAgentId(event.target.value)}
+          disabled={editing}
         >
           {agents.map((agent) => (
             <option key={agent.id} value={agent.id}>
@@ -341,7 +382,13 @@ export function TriggerForm({ agents }: { agents: Agent[] }) {
         disabled={pending}
         className="rounded bg-foreground px-4 py-2 text-background disabled:opacity-50"
       >
-        {pending ? t("common.creating") : t("triggers.create")}
+        {pending
+          ? editing
+            ? t("common.saving")
+            : t("common.creating")
+          : editing
+            ? t("common.save")
+            : t("triggers.create")}
       </button>
     </form>
   );

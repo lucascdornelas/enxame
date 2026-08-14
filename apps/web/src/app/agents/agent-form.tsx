@@ -5,7 +5,7 @@ import { useId, useState, type FormEvent } from "react";
 
 import { useI18n } from "@/i18n/context";
 import { describeFailure } from "@/i18n/errors";
-import { api, type ProviderCatalogue } from "@/lib/api";
+import { api, type Agent, type ProviderCatalogue } from "@/lib/api";
 import {
   defaultModelFor,
   failureFrom,
@@ -29,7 +29,19 @@ type UsableChoice = Extract<ProviderChoice, { usable: true }>;
  * anyway would hold a `provider` state with no honest value in it; putting the hooks on the
  * far side of the branch means the unusable case has no form state to be wrong about.
  */
-export function AgentForm({ tools, providers }: { tools: Tools; providers: ProviderCatalogue }) {
+export function AgentForm({
+  tools,
+  providers,
+  initial,
+  onDone,
+}: {
+  tools: Tools;
+  providers: ProviderCatalogue;
+  /** The agent being edited, or absent when this is a registration. */
+  initial?: Agent;
+  /** Called after a successful edit, so the list can close the form it opened. */
+  onDone?: () => void;
+}) {
   const choice = providerChoice(providers);
   const { t } = useI18n();
 
@@ -50,7 +62,15 @@ export function AgentForm({ tools, providers }: { tools: Tools; providers: Provi
     );
   }
 
-  return <AgentDraft tools={tools} catalogue={providers} choice={choice} />;
+  return (
+    <AgentDraft
+      tools={tools}
+      catalogue={providers}
+      choice={choice}
+      initial={initial}
+      onDone={onDone}
+    />
+  );
 }
 
 /**
@@ -65,20 +85,29 @@ function AgentDraft({
   tools,
   catalogue,
   choice,
+  initial,
+  onDone,
 }: {
   tools: Tools;
   catalogue: ProviderCatalogue;
   choice: UsableChoice;
+  initial?: Agent;
+  onDone?: () => void;
 }) {
   const router = useRouter();
   const fieldId = useId();
   const { t } = useI18n();
 
-  const [name, setName] = useState("");
-  const [objective, setObjective] = useState("");
-  const [provider, setProvider] = useState(choice.provider);
-  const [model, setModel] = useState(choice.model);
-  const [selected, setSelected] = useState<string[]>([]);
+  // Seeded from the agent when there is one, and from this deployment's defaults when there
+  // is not. The provider and model of an agent being edited are what it *has*, not what a new
+  // one would get — an edit form pre-filled with a default is a form that changes something
+  // nobody asked to change the moment it is submitted.
+  const editing = initial !== undefined;
+  const [name, setName] = useState(initial?.name ?? "");
+  const [objective, setObjective] = useState(initial?.objective ?? "");
+  const [provider, setProvider] = useState(initial?.provider ?? choice.provider);
+  const [model, setModel] = useState(initial?.model ?? choice.model);
+  const [selected, setSelected] = useState<string[]>(initial?.tool_ids ?? []);
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
 
@@ -108,7 +137,7 @@ function AgentDraft({
       // Trimmed here rather than in a helper: `name` and `objective` are only checked for
       // being non-empty, so a pasted trailing newline is accepted and then reappears in the
       // system prompt.
-      await api.createAgent({
+      const body = {
         name: name.trim(),
         objective: objective.trim(),
         // Sent rather than omitted even when they match what the operator was shown. The
@@ -121,12 +150,23 @@ function AgentDraft({
         // answer to what they meant.
         model: model.trim() || defaultModelFor(catalogue, provider),
         tool_ids: selected,
-      });
-      setName("");
-      setObjective("");
-      setProvider(choice.provider);
-      setModel(choice.model);
-      setSelected([]);
+      };
+
+      if (initial) {
+        // Every field, not only the changed ones. The API merges a patch over the stored row
+        // and validates the result, so sending the whole form is both correct and simpler
+        // than diffing — and `knowledge_base_ids`, which this form does not offer, is left
+        // out and therefore left alone.
+        await api.patchAgent(initial.id, body);
+        onDone?.();
+      } else {
+        await api.createAgent(body);
+        setName("");
+        setObjective("");
+        setProvider(choice.provider);
+        setModel(choice.model);
+        setSelected([]);
+      }
       router.refresh();
     } catch (thrown) {
       setError(describeFailure(failureFrom(thrown), t));
@@ -249,7 +289,13 @@ function AgentDraft({
         disabled={pending}
         className="rounded bg-foreground px-4 py-2 text-background disabled:opacity-50"
       >
-        {pending ? t("common.creating") : t("agents.create")}
+        {pending
+          ? editing
+            ? t("common.saving")
+            : t("common.creating")
+          : editing
+            ? t("common.save")
+            : t("agents.create")}
       </button>
     </form>
   );

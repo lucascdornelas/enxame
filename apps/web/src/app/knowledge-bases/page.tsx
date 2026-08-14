@@ -53,7 +53,7 @@ export default async function KnowledgeBasesPage() {
 
             <p className="mt-2 text-sm text-foreground/70">{base.description}</p>
 
-            <BaseActions id={base.id} name={base.name} />
+            <BaseActions base={base} />
           </li>
         ))}
       </ul>

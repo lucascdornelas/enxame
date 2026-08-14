@@ -5,8 +5,10 @@ import { useId, useState, type FormEvent } from "react";
 
 import { useI18n } from "@/i18n/context";
 import { describeFailure } from "@/i18n/errors";
-import { api, type ToolTestResult } from "@/lib/api";
+import { api, type Tool, type ToolTestResult } from "@/lib/api";
 import { blankInputFor, failureFrom, parseJsonObject } from "@/lib/forms";
+
+import { ToolForm } from "./tool-form";
 
 /**
  * The two things an operator does to a tool that already exists: try it, and remove it.
@@ -18,21 +20,13 @@ import { blankInputFor, failureFrom, parseJsonObject } from "@/lib/forms";
  * still holds the tool, which is the database refusing to strip a capability from an agent
  * that lists it: information to show, not an error to swallow.
  */
-export function ToolActions({
-  id,
-  kind,
-  name,
-  inputSchema,
-}: {
-  id: string;
-  kind: string;
-  name: string;
-  inputSchema: Record<string, unknown>;
-}) {
+export function ToolActions({ tool }: { tool: Tool }) {
+  const { id, kind, name, input_schema: inputSchema } = tool;
   const router = useRouter();
   const fieldId = useId();
   const { t } = useI18n();
 
+  const [editing, setEditing] = useState(false);
   const [testing, setTesting] = useState(false);
   // From the schema, computed once: the operator wrote it, then submitted the form that
   // showed it, and asking them to retype the property names to try the tool is asking them
@@ -101,6 +95,22 @@ export function ToolActions({
         </button>
         <button
           type="button"
+          onClick={() => setEditing((open) => !open)}
+          className="rounded border border-foreground/20 px-3 py-1 text-sm"
+          aria-expanded={editing}
+        >
+          {editing ? t("common.cancel") : t("common.edit")}
+        </button>
+        <button
+          type="button"
+          onClick={() => void api.patchTool(id, { enabled: !tool.enabled }).then(router.refresh)}
+          disabled={pending}
+          className="rounded border border-foreground/20 px-3 py-1 text-sm disabled:opacity-50"
+        >
+          {tool.enabled ? t("tools.disable") : t("tools.enable")}
+        </button>
+        <button
+          type="button"
           onClick={remove}
           disabled={pending}
           className="rounded border border-red-600/40 px-3 py-1 text-sm text-red-600 disabled:opacity-50 dark:text-red-400"
@@ -108,6 +118,13 @@ export function ToolActions({
           {t("common.delete")}
         </button>
       </div>
+
+      {editing && (
+        <div className="mt-3">
+          <ToolForm initial={tool} onDone={() => setEditing(false)} />
+          <p className="mt-2 text-xs text-foreground/50">{t("tools.editLive")}</p>
+        </div>
+      )}
 
       {testing && (
         <form id={`${fieldId}-panel`} onSubmit={runTest} className="mt-3 space-y-2">

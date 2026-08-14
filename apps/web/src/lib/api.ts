@@ -206,6 +206,19 @@ export type ToolCreate = {
   enabled?: boolean;
 };
 
+/**
+ * An edit. Every field optional, and `kind` deliberately absent — the API refuses it by
+ * name, because a config belongs to a kind and changing one under the other leaves a row
+ * whose executor and whose configuration disagree.
+ */
+export type ToolPatch = {
+  name?: string;
+  description?: string;
+  input_schema?: Record<string, unknown>;
+  config?: Record<string, unknown>;
+  enabled?: boolean;
+};
+
 export type ToolTestResult = {
   content: string;
   is_error: boolean;
@@ -384,6 +397,33 @@ export type RunPage = {
  * wrong one means deleting it and starting again. A screen that hid the field would hide the
  * one decision that is irreversible.
  */
+/**
+ * An edit to an agent: what it *is*, and what is happening to it, in one body.
+ *
+ * The API validates it by merging over the stored row, so a form may send only what changed.
+ * `status: "archived"` is how an agent with a history is retired — `DELETE` is refused for
+ * one that has runs, because the runs would go with it.
+ */
+export type AgentPatch = {
+  name?: string;
+  objective?: string;
+  guidance?: string | null;
+  provider?: string;
+  model?: string;
+  max_iterations?: number;
+  tool_ids?: string[];
+  knowledge_base_ids?: string[];
+  status?: "active" | "paused" | "archived";
+  paused_reason?: string | null;
+  memory_summary?: string | null;
+  memory_enabled?: boolean;
+};
+
+export type KnowledgeBasePatch = {
+  name?: string;
+  description?: string;
+};
+
 export type KnowledgeBase = {
   id: string;
   name: string;
@@ -434,6 +474,8 @@ export const api = {
   listTools: () => request<{ items: Tool[] }>("/tools").then((r) => r.items),
   createTool: (body: ToolCreate) =>
     request<Tool>("/tools", { method: "POST", body: JSON.stringify(body) }),
+  patchTool: (id: string, body: ToolPatch) =>
+    request<Tool>(`/tools/${id}`, { method: "PATCH", body: JSON.stringify(body) }),
   deleteTool: (id: string) => request<void>(`/tools/${id}`, { method: "DELETE" }),
   testTool: (id: string, input: Record<string, unknown>) =>
     request<ToolTestResult>(`/tools/${id}/test`, {
@@ -453,10 +495,24 @@ export const api = {
    */
   listProviders: () => request<ProviderCatalogue>("/providers"),
 
-  listAgents: () => request<{ items: Agent[] }>("/agents").then((r) => r.items),
+  /**
+   * The agents that can still be used, and optionally the ones that cannot.
+   *
+   * Archived agents are out by default because this list is what the interface offers to run
+   * and to attach a trigger to, and an archived agent refuses both. Their runs still link to
+   * them, which is what `includeArchived` is for.
+   */
+  listAgents: (options: { includeArchived?: boolean } = {}) =>
+    request<{ items: Agent[] }>(
+      options.includeArchived ? "/agents?include_archived=true" : "/agents",
+    ).then((r) => r.items),
   createAgent: (body: AgentCreate) =>
     request<Agent>("/agents", { method: "POST", body: JSON.stringify(body) }),
   getAgent: (id: string) => request<Agent>(`/agents/${id}`),
+  patchAgent: (id: string, body: AgentPatch) =>
+    request<Agent>(`/agents/${id}`, { method: "PATCH", body: JSON.stringify(body) }),
+  /** Refused with 409 `agent_has_runs` when there is a history; archive it instead. */
+  deleteAgent: (id: string) => request<void>(`/agents/${id}`, { method: "DELETE" }),
   runAgent: (id: string, input: string) =>
     request<Run>(`/agents/${id}/run`, { method: "POST", body: JSON.stringify({ input }) }),
 
@@ -525,6 +581,11 @@ export const api = {
   createKnowledgeBase: (body: KnowledgeBaseCreate) =>
     request<KnowledgeBase>("/knowledge-bases", { method: "POST", body: JSON.stringify(body) }),
   /** Refused with a 409 while an agent still holds the base. */
+  patchKnowledgeBase: (id: string, body: KnowledgeBasePatch) =>
+    request<KnowledgeBase>(`/knowledge-bases/${id}`, {
+      method: "PATCH",
+      body: JSON.stringify(body),
+    }),
   deleteKnowledgeBase: (id: string) =>
     request<void>(`/knowledge-bases/${id}`, { method: "DELETE" }),
 

@@ -5,7 +5,7 @@ import { useId, useState, type FormEvent } from "react";
 
 import { useI18n } from "@/i18n/context";
 import { describeFailure } from "@/i18n/errors";
-import { api } from "@/lib/api";
+import { api, type KnowledgeBase } from "@/lib/api";
 import { failureFrom } from "@/lib/forms";
 
 /**
@@ -20,13 +20,17 @@ import { failureFrom } from "@/lib/forms";
  * The consequence is stated rather than hidden: bases attached to one agent must share an
  * embedding model, and with one default they always do.
  */
-export function BaseForm() {
+export function BaseForm({
+  initial,
+  onDone,
+}: { initial?: KnowledgeBase; onDone?: () => void } = {}) {
   const router = useRouter();
   const fieldId = useId();
   const { t } = useI18n();
 
-  const [name, setName] = useState("");
-  const [description, setDescription] = useState("");
+  const editing = initial !== undefined;
+  const [name, setName] = useState(initial?.name ?? "");
+  const [description, setDescription] = useState(initial?.description ?? "");
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
 
@@ -39,9 +43,18 @@ export function BaseForm() {
     setPending(true);
     setError(null);
     try {
-      await api.createKnowledgeBase({ name: name.trim(), description: description.trim() });
-      setName("");
-      setDescription("");
+      const body = { name: name.trim(), description: description.trim() };
+      if (initial) {
+        // Name and description only. The embedding model is fixed for the life of the base —
+        // every vector in it was computed by that model, and scores from two models are not
+        // comparable — and the API refuses it by name rather than ignoring it.
+        await api.patchKnowledgeBase(initial.id, body);
+        onDone?.();
+      } else {
+        await api.createKnowledgeBase(body);
+        setName("");
+        setDescription("");
+      }
       router.refresh();
     } catch (thrown) {
       setError(describeFailure(failureFrom(thrown), t));
@@ -52,7 +65,12 @@ export function BaseForm() {
 
   return (
     <form onSubmit={submit} className="rounded border border-foreground/15 p-4">
-      <h2 className="font-medium">{t("knowledge.newBase")}</h2>
+      <h2 className="font-medium">
+        {editing ? t("knowledge.editBase") : t("knowledge.newBase")}
+      </h2>
+      {editing && (
+        <p className="mt-1 text-xs text-foreground/50">{t("knowledge.embeddingFixed")}</p>
+      )}
 
       <div className="mt-3 grid gap-3 sm:grid-cols-[1fr_2fr]">
         <div>
@@ -92,7 +110,13 @@ export function BaseForm() {
         disabled={pending}
         className="mt-4 rounded bg-foreground px-3 py-1.5 text-sm text-background disabled:opacity-50"
       >
-        {pending ? t("common.creating") : t("knowledge.createBase")}
+        {pending
+          ? editing
+            ? t("common.saving")
+            : t("common.creating")
+          : editing
+            ? t("common.save")
+            : t("knowledge.createBase")}
       </button>
     </form>
   );

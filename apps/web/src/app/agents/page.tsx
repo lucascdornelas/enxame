@@ -5,6 +5,7 @@ import { t } from "@/i18n/dictionaries";
 import { messages } from "@/i18n/server";
 import { api, type Agent, type ProviderCatalogue, type Tool } from "@/lib/api";
 
+import { AgentActions } from "./agent-actions";
 import { AgentForm } from "./agent-form";
 
 // As on the tools screen: the list changes from the form beside it, and the build should not
@@ -28,7 +29,10 @@ export default async function AgentsPage() {
     // render a provider box with nothing in it first — which is a select an operator can
     // reach and change before it knows what the choices are.
     [agents, tools, providers] = await Promise.all([
-      api.listAgents(),
+      // Archived agents included, and shown greyed out below. Hiding them entirely would
+      // make "where did my agent go?" a question with no answer on this screen — and this is
+      // the only screen that can bring one back.
+      api.listAgents({ includeArchived: true }),
       api.listTools(),
       api.listProviders(),
     ]);
@@ -49,7 +53,15 @@ export default async function AgentsPage() {
 
       <ul className="mt-8 space-y-3">
         {agents.map((agent) => (
-          <li key={agent.id} className="rounded border border-foreground/15 p-4">
+          <li
+            key={agent.id}
+            // Dimmed rather than hidden: an archived agent is still in this list, and the
+            // difference between "put away" and "not there" is what stops somebody
+            // registering a second agent under a name they cannot use.
+            className={`rounded border border-foreground/15 p-4 ${
+              agent.status === "archived" ? "opacity-60" : ""
+            }`}
+          >
             <div className="flex flex-wrap items-center gap-2">
               <span className="font-medium">{agent.name}</span>
               {agent.status !== "active" && (
@@ -103,6 +115,12 @@ export default async function AgentsPage() {
             >
               {say("common.open")}
             </Link>
+
+            <AgentActions
+              agent={agent}
+              tools={tools.map((tool) => ({ id: tool.id, name: tool.name }))}
+              providers={providers}
+            />
           </li>
         ))}
       </ul>

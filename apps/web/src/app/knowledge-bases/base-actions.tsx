@@ -6,7 +6,7 @@ import { useCallback, useEffect, useId, useRef, useState, type FormEvent } from 
 import { useI18n } from "@/i18n/context";
 import { describeFailure, describeIngestion, describeRefusal } from "@/i18n/errors";
 import { formatBytes, formatScore } from "@/i18n/format";
-import { api, type KnowledgeDocument, type SearchResult } from "@/lib/api";
+import { api, type KnowledgeBase, type KnowledgeDocument, type SearchResult } from "@/lib/api";
 import { failureFrom } from "@/lib/forms";
 import {
   SUPPORTED_EXTENSIONS,
@@ -14,6 +14,8 @@ import {
   isStillIngesting,
   refuseUpload,
 } from "@/lib/knowledge";
+
+import { BaseForm } from "./base-form";
 
 /** How often to look again while a document is still being worked on. */
 const POLL_MS = 2000;
@@ -38,11 +40,13 @@ const TONE_CLASS = {
  * the agent never thought to search. This answers the first one directly, through the same
  * searcher, floor and limit the agent's tool uses.
  */
-export function BaseActions({ id, name }: { id: string; name: string }) {
+export function BaseActions({ base }: { base: KnowledgeBase }) {
+  const { id, name } = base;
   const router = useRouter();
   const fieldId = useId();
   const { t, locale } = useI18n();
 
+  const [editing, setEditing] = useState(false);
   const [open, setOpen] = useState(false);
   const [documents, setDocuments] = useState<KnowledgeDocument[] | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -190,6 +194,15 @@ export function BaseActions({ id, name }: { id: string; name: string }) {
 
         <button
           type="button"
+          onClick={() => setEditing((current) => !current)}
+          className="text-foreground/70 hover:text-foreground"
+          aria-expanded={editing}
+        >
+          {editing ? t("common.cancel") : t("common.edit")}
+        </button>
+
+        <button
+          type="button"
           onClick={() => void removeBase()}
           disabled={pending}
           className="text-red-600 hover:underline disabled:opacity-50 dark:text-red-400"
@@ -197,6 +210,12 @@ export function BaseActions({ id, name }: { id: string; name: string }) {
           {t("knowledge.deleteBase")}
         </button>
       </div>
+
+      {editing && (
+        <div className="mt-3">
+          <BaseForm initial={base} onDone={() => setEditing(false)} />
+        </div>
+      )}
 
       {error && <p className="mt-2 text-sm text-red-600 dark:text-red-400">{error}</p>}
 

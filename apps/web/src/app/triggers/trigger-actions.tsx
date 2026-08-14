@@ -5,8 +5,10 @@ import { useId, useState, type FormEvent } from "react";
 
 import { useI18n } from "@/i18n/context";
 import { describeFailure } from "@/i18n/errors";
-import { api, type TriggerType } from "@/lib/api";
+import { api, type Agent, type Trigger } from "@/lib/api";
 import { failureFrom, parseJsonObject, webhookUrl } from "@/lib/forms";
+
+import { TriggerForm } from "./trigger-form";
 
 /**
  * What an operator does to a trigger that already exists.
@@ -23,21 +25,13 @@ import { failureFrom, parseJsonObject, webhookUrl } from "@/lib/forms";
  * credential in the URL, where it passes through access logs and proxies; a secret that
  * cannot be rotated stops being one the first time that matters.
  */
-export function TriggerActions({
-  id,
-  name,
-  type,
-  enabled,
-}: {
-  id: string;
-  name: string;
-  type: TriggerType;
-  enabled: boolean;
-}) {
+export function TriggerActions({ trigger, agents }: { trigger: Trigger; agents: Agent[] }) {
+  const { id, name, type, enabled } = trigger;
   const router = useRouter();
   const fieldId = useId();
   const { t } = useI18n();
 
+  const [editing, setEditing] = useState(false);
   const [firing, setFiring] = useState(false);
   const [payload, setPayload] = useState("{}");
   const [pending, setPending] = useState(false);
@@ -133,6 +127,14 @@ export function TriggerActions({
         </button>
         <button
           type="button"
+          onClick={() => setEditing((open) => !open)}
+          className="rounded border border-foreground/20 px-3 py-1 text-sm"
+          aria-expanded={editing}
+        >
+          {editing ? t("common.cancel") : t("common.edit")}
+        </button>
+        <button
+          type="button"
           onClick={toggle}
           disabled={pending}
           className="rounded border border-foreground/20 px-3 py-1 text-sm disabled:opacity-50"
@@ -158,6 +160,10 @@ export function TriggerActions({
           {t("common.delete")}
         </button>
       </div>
+
+      {editing && (
+        <TriggerForm agents={agents} initial={trigger} onDone={() => setEditing(false)} />
+      )}
 
       {firing && (
         <form onSubmit={fire} className="space-y-2">

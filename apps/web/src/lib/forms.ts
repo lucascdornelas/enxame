@@ -146,6 +146,36 @@ export type ToolDraft = {
 };
 
 /**
+ * A stored tool as the boxes that would produce it.
+ *
+ * The inverse of `toolFromDraft`, and it exists so an edit form starts from what is actually
+ * stored rather than from an example. The JSON is re-serialised with indentation because it
+ * is going into a textarea a person reads; `config.expression` is lifted out for the same
+ * reason it is a box of its own on the form — a `transform` is written as an expression, not
+ * as JSON with one key.
+ */
+export function draftFromTool(tool: {
+  kind: string;
+  name: string;
+  description: string;
+  input_schema: Record<string, unknown>;
+  config: Record<string, unknown>;
+  enabled: boolean;
+}): ToolDraft {
+  const kind: ToolKind = tool.kind === "transform" ? "transform" : "http";
+  const expression = tool.config.expression;
+  return {
+    kind,
+    name: tool.name,
+    description: tool.description,
+    inputSchema: JSON.stringify(tool.input_schema, null, 2),
+    config: JSON.stringify(tool.config, null, 2),
+    expression: typeof expression === "string" ? expression : "",
+    enabled: tool.enabled,
+  };
+}
+
+/**
  * The draft as a request body, or the first field that stopped it.
  *
  * Pure, and that is the guarantee: there is no request in this function to make before the

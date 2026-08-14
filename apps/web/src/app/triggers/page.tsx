@@ -168,12 +168,7 @@ export default async function TriggersPage() {
               </pre>
             </details>
 
-            <TriggerActions
-              id={trigger.id}
-              name={trigger.name}
-              type={trigger.type}
-              enabled={trigger.enabled}
-            />
+            <TriggerActions trigger={trigger} agents={agents} />
           </li>
         ))}
       </ul>
