@@ -178,6 +178,22 @@ def _origin_from(stored: dict[str, Any], ordinal: int) -> Any | ExecutionResult:
     reads as "there were none". A wrong answer that looks like a right one is the worst
     thing this tool could return, so the failure is named instead.
     """
+    if "tool_name" in stored and "content" not in stored:
+        # A tool *call*, not its result — and this is the mistake a model actually makes,
+        # observed three times in one run during the phase 3 verification. A call and its
+        # result are two steps and the call comes first, so "the step where I fetched the
+        # forecast" is naturally read as the call's ordinal.
+        #
+        # Handed over as data, the call's own bookkeeping reaches the expression and the
+        # failure surfaces as a JMESPath type error about ``None`` — which says nothing about
+        # having pointed one step too early. The model's recovery from that was to re-fetch
+        # and try the next ordinal, paying for the HTTP call again each time. Naming the
+        # result's ordinal turns that into one correction.
+        return _error(
+            f"Step {ordinal} is the *call* to {stored['tool_name']}, not its result. "
+            f"A call and its result are two steps: try {ordinal + 1}."
+        )
+
     if "content" not in stored:
         # Not a tool result — a retrieval, a note. The payload is already structured data
         # and is handed over as it stands.

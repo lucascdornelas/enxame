@@ -67,9 +67,22 @@ class TransformToolConfig(BaseModel):
     The expression is *fixed per tool*. JMESPath has no variable binding, so it cannot be
     parameterised by the call — the agent chooses which data to apply the transform to,
     never how. A registration that wants two shapes is two tools.
+
+    **The expression is evaluated against ``{"data": …}``**, so it starts at ``data``:
+    ``max(data.hourly.temperature_2m)``, never ``max(hourly.temperature_2m)``. Written
+    without the prefix it compiles — every name is legal in JMESPath — and then answers
+    ``null`` against real data, which an aggregate turns into a type error naming a function
+    rather than the mistake. Stated here because this is the docstring behind the field a
+    registrant is filling in; the interface's own example carries the prefix too.
     """
 
-    expression: str = Field(min_length=1)
+    expression: str = Field(
+        min_length=1,
+        description=(
+            "A JMESPath expression over {\"data\": …} — start it at 'data', as in "
+            "'max(data.hourly.temperature_2m)'."
+        ),
+    )
     max_output_bytes: int = Field(default=262_144, gt=0)
 
     @field_validator("expression")
@@ -112,9 +125,14 @@ TRANSFORM_INPUT_SCHEMA: dict[str, Any] = {
         "source_step": {
             "type": "integer",
             "description": (
-                "Ordinal of an earlier step in this run whose result should be "
-                "transformed. Prefer this over 'data': the step's contents are read "
-                "directly and never pass through the conversation."
+                # "the step where I called it" is the reading that produced three failed
+                # calls in one live run — a call and its result are two steps, and the
+                # ordinal that works is the result's. Said here because this is the text the
+                # model reads while choosing the number.
+                "Ordinal of the tool_result step holding the data to transform — the step "
+                "*after* the call that produced it, not the call itself. Prefer this over "
+                "'data': the step's contents are read directly and never pass through the "
+                "conversation."
             ),
         },
         "data": {

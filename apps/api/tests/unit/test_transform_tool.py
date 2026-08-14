@@ -163,6 +163,30 @@ async def test_a_step_whose_call_failed_is_refused_rather_than_transformed() -> 
     assert "2" in result.content
 
 
+async def test_pointing_at_the_call_instead_of_its_result_says_so_and_says_where() -> None:
+    """Observed live, three times in one run, and the run still reported success.
+
+    A tool call and its result are two steps, and the call comes first — so "the step where
+    I fetched the forecast" is, to a model, the ordinal of the *call*. Its payload has no
+    ``content``, so the old behaviour handed the call's own bookkeeping to the expression and
+    the failure arrived as ``In function max(), invalid type for value: None`` — a JMESPath
+    type error that says nothing about having pointed one step too early.
+
+    The model then re-fetched and tried again, twice, paying for the HTTP call each time,
+    before answering from the raw JSON in its context — which is the one thing ``source_step``
+    exists to avoid. Naming the next ordinal is what turns three wasted iterations into one
+    correction.
+    """
+    steps = FakeSteps({(RUN, 1): {"tool_name": "get_forecast", "tool_use_id": "c1", "input": {}}})
+
+    result = await executor(steps).execute(make_tool(), {"source_step": 1}, IN_RUN)
+
+    assert result.is_error is True
+    assert "get_forecast" in result.content
+    # The ordinal to correct to, not merely a complaint about the one given.
+    assert "2" in result.content
+
+
 @pytest.mark.parametrize(
     ("payload", "reason"),
     [
