@@ -29,7 +29,8 @@ from sqlalchemy import func, select
 from enxame.api.main import create_app
 from enxame.api.routes import agents as routes
 from enxame.db.base import get_session_factory
-from enxame.db.models import AgentRow, RunRow
+from enxame.db.models import AgentRow, KnowledgeBaseRow, RunRow
+from enxame.db.repositories import AgentRepository
 
 pytestmark = pytest.mark.integration
 
@@ -87,6 +88,80 @@ async def test_create_then_read_an_agent_with_a_tool_attached() -> None:
 
     assert fetched.json()["tool_ids"] == [tool_id]
     assert fetched.json()["status"] == "active"
+
+
+async def a_base(model: str = "a-model", dim: int = 384) -> uuid.UUID:
+    """A knowledge base written directly: its route is Task 11's, this needs only the row."""
+    async with get_session_factory()() as session:
+        base = KnowledgeBaseRow(
+            name=unique("base"),
+            description="Operational runbooks.",
+            embedding_provider="fastembed",
+            embedding_model=model,
+            embedding_dim=dim,
+        )
+        session.add(base)
+        await session.commit()
+        return base.id
+
+
+async def test_an_agent_comes_back_holding_the_bases_it_was_created_with() -> None:
+    """The same refresh the tools depend on, over the second relationship.
+
+    Both are loaded ``selectin`` for the worker's sake — it builds a graph from an agent long
+    after the session is gone — so this is also where that eager load is exercised end to end.
+    """
+    base_id = str(await a_base())
+
+    async with await client() as http:
+        created = await http.post(
+            "/api/v1/agents", json=agent_body(unique("agent"), knowledge_base_ids=[base_id])
+        )
+        assert created.status_code == 201
+        assert created.json()["knowledge_base_ids"] == [base_id]
+
+        fetched = await http.get(f"/api/v1/agents/{created.json()['id']}")
+
+    assert fetched.json()["knowledge_base_ids"] == [base_id]
+
+
+async def test_an_agent_loaded_for_a_run_carries_its_bases() -> None:
+    """``to_agent`` is what the worker builds a graph from, and the search tool comes from
+    ``agent.knowledge_bases``. A relationship that did not load leaves an agent that quietly
+    has no search tool — a capability missing with nothing reporting it."""
+    base_id = await a_base()
+
+    async with await client() as http:
+        created = await http.post(
+            "/api/v1/agents", json=agent_body(unique("agent"), knowledge_base_ids=[str(base_id)])
+        )
+
+    async with get_session_factory()() as session:
+        agent = await AgentRepository(session).get_domain(uuid.UUID(created.json()["id"]))
+
+    assert agent is not None
+    assert [base.id for base in agent.knowledge_bases] == [str(base_id)]
+    assert agent.knowledge_bases[0].embedding_dim == 384
+
+
+async def test_two_bases_on_different_models_leave_no_agent_behind() -> None:
+    """§4.5 refused against the real rows, and refused *before* anything is written.
+
+    Registering the same name afterwards is how "wrote nothing" is observed at all.
+    """
+    name = unique("agent")
+    first = str(await a_base(model="a-model"))
+    second = str(await a_base(model="another-model", dim=384))
+
+    async with await client() as http:
+        refused = await http.post(
+            "/api/v1/agents", json=agent_body(name, knowledge_base_ids=[first, second])
+        )
+        retried = await http.post("/api/v1/agents", json=agent_body(name))
+
+    assert refused.status_code == 422
+    assert "same embedding model" in refused.json()["detail"]
+    assert retried.status_code == 201
 
 
 async def test_a_repeated_name_is_a_conflict() -> None:

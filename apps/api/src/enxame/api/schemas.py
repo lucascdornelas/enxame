@@ -175,6 +175,10 @@ class AgentCreate(BaseModel):
     # that only knows about database errors — so ``tool_ids: ["nonsense"]`` arrives as a
     # 500 instead of a 422 naming the element that is wrong.
     tool_ids: list[uuid.UUID] = Field(default_factory=list)
+    # The bases this agent may search. Validated in the handler rather than here, because the
+    # rule that matters — every base on the same embedding model (§4.5) — is a fact about the
+    # stored rows rather than about the request, and this model has no session to read them.
+    knowledge_base_ids: list[uuid.UUID] = Field(default_factory=list)
 
     @model_validator(mode="before")
     @classmethod
@@ -303,6 +307,7 @@ class AgentOut(BaseModel):
     max_iterations: int
     status: str
     tool_ids: list[str]
+    knowledge_base_ids: list[str]
     created_at: datetime
 
 

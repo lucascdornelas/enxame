@@ -42,12 +42,16 @@ from celery.exceptions import SoftTimeLimitExceeded
 from redis.exceptions import RedisError
 from sqlalchemy.exc import SQLAlchemyError
 
+from enxame.adapters.embedders import build_embedder
 from enxame.adapters.langgraph_runtime import LangGraphRuntime
 from enxame.adapters.redis_bus import RedisEventBus
 from enxame.adapters.tool_dispatch import build_dispatcher
+from enxame.config import get_settings
 from enxame.db.base import dispose_engine, get_session_factory
+from enxame.services.db_knowledge_search import DbChunkSearch
 from enxame.services.db_run_store import DbRunStore
 from enxame.services.db_step_reader import DbStepReader
+from enxame.services.knowledge import KnowledgeSearcher
 from enxame.services.run_executor import RunExecutor
 from enxame.tasks.celery_app import celery_app
 
@@ -81,13 +85,22 @@ async def _run(run_id: str) -> None:
     # between them — or shared with the run executor writing steps through it — is not safe
     # for concurrent use. See ``services.db_step_reader``.
     dispatcher = build_dispatcher(DbStepReader(get_session_factory()))
+    settings = get_settings()
+    # Built for every run, and used only by an agent that holds a base — the graph binds no
+    # search tool otherwise (D8). Nothing is loaded eagerly: ``build_embedder`` defers both
+    # its import and the model load to the first search, so a worker that never searches
+    # never brings ONNX into the process.
+    searcher = KnowledgeSearcher(
+        chunks=DbChunkSearch(get_session_factory()),
+        embedder_for=lambda provider, model: build_embedder(provider, model, settings),
+    )
     try:
         async with get_session_factory()() as session:
             store = DbRunStore(session)
             executor = RunExecutor(
                 store=store,
                 bus=bus,
-                runtime=LangGraphRuntime(dispatcher=dispatcher),
+                runtime=LangGraphRuntime(dispatcher=dispatcher, searcher=searcher),
                 # The one Celery type that crosses into the service layer, and it crosses as
                 # an argument rather than as an import: ``services`` may not know what a
                 # broker is. This is what makes ``soft_time_limit_exceeded`` reachable — see

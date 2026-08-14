@@ -13,6 +13,7 @@ than from callbacks, so the sequence a consumer sees is the sequence the graph c
 
 from __future__ import annotations
 
+import json
 from collections.abc import AsyncIterator
 from typing import Any
 
@@ -25,6 +26,7 @@ from enxame.domain.events import AgentEvent, StepType, Usage
 from enxame.domain.models import Agent
 from enxame.domain.protocols import ToolContext
 from enxame.graph.builder import build_graph
+from enxame.graph.knowledge_tool import SEARCH_TOOL_NAME, KnowledgeSearch
 from enxame.graph.tools import ERROR_PREFIX
 
 
@@ -64,12 +66,20 @@ class LangGraphRuntime:
         *,
         dispatcher: KindExecutor,
         chat_model: BaseChatModel | None = None,
+        searcher: KnowledgeSearch | None = None,
     ) -> None:
         self._dispatcher = dispatcher
         # Injected only by tests and by a caller that has already built one; a production
         # run has no model until it has an agent, since the agent names the provider.
         self._chat_model = chat_model
+        # ``None`` is legitimate: a deployment where nothing was ever configured for
+        # embeddings still runs agents, and an agent with no base never asks. What it must not
+        # do is bind a search tool that cannot answer — see ``build_graph``.
+        self._searcher = searcher
         self._final_output = ""
+        # Reset per run in ``stream``; declared here so the attribute exists for the lifetime
+        # of the object rather than from the first run onwards.
+        self._search_calls: set[str] = set()
 
     @property
     def final_output(self) -> str:
@@ -101,8 +111,18 @@ class LangGraphRuntime:
         # its own — a plausible sentence attributed to a run that never said it.
         self._final_output = ""
 
+        # Which call ids belong to the search tool, learned from the reply that made them.
+        #
+        # A ``ToolMessage`` carries ``tool_call_id`` and *not* the name of the tool that
+        # produced it, so nothing about a result says it came from a search. Cleared per run
+        # for the reason ``_final_output`` is: ids are unique per reply in practice, but a map
+        # that grew for the life of the process would be a leak whose only symptom is memory.
+        self._search_calls: set[str] = set()
+
         model = self._chat_model or build_chat_model(agent)
-        graph = build_graph(agent, model, self._dispatcher, ToolContext(run_id=run_id))
+        graph = build_graph(
+            agent, model, self._dispatcher, ToolContext(run_id=run_id), searcher=self._searcher
+        )
 
         iteration = 0
         initial: dict[str, Any] = {
@@ -126,13 +146,22 @@ class LangGraphRuntime:
             return self._translate_ai(message, iteration)
         if isinstance(message, ToolMessage):
             content = str(message.content)
+            failed = _failed(message, content)
+            # A failed search is *not* a retrieval with no hits, and the difference is what an
+            # operator would conclude: an empty retrieval says the documents do not cover the
+            # question, while what happened is that the provider refused. It stays a
+            # ``tool_result``, error-marked, like every other tool that failed.
+            if message.tool_call_id in self._search_calls and not failed:
+                retrieval = self._translate_retrieval(content, iteration)
+                if retrieval is not None:
+                    return retrieval
             return [
                 AgentEvent(
                     type=StepType.TOOL_RESULT,
                     iteration=iteration,
                     payload={
                         "tool_use_id": message.tool_call_id,
-                        "is_error": _failed(message, content),
+                        "is_error": failed,
                         # The prefix stays. This is the record of the turn as the model
                         # received it, and the model received the prefix; stripping it
                         # would leave the step history disagreeing with the transcript
@@ -144,6 +173,28 @@ class LangGraphRuntime:
                 )
             ]
         return []
+
+    def _translate_retrieval(self, content: str, iteration: int) -> list[AgentEvent] | None:
+        """A search result as the step type §4.6 gives it, or ``None`` if it is not one.
+
+        The payload is the tool's own JSON, parsed rather than rebuilt: it was written to be
+        both the text the model reads and the step an operator reads, so parsing keeps the two
+        the same thing. Rebuilding it here would be a second construction of the same shape,
+        free to drift, with both versions looking plausible.
+
+        ``None`` means "this is not something I can describe as a retrieval", and the caller
+        falls back to an ordinary ``tool_result``. It should be unreachable — the only writer
+        of this string is ``KnowledgeSearcher`` — but the alternative to the fallback is
+        dropping the step, and a step that vanishes from a timeline is worse than one filed
+        under the more general type.
+        """
+        try:
+            payload = json.loads(content)
+        except json.JSONDecodeError:
+            return None
+        if not isinstance(payload, dict):
+            return None
+        return [AgentEvent(type=StepType.RETRIEVAL, iteration=iteration, payload=payload)]
 
     def _translate_ai(self, message: AIMessage, iteration: int) -> list[AgentEvent]:
         events: list[AgentEvent] = []
@@ -167,6 +218,11 @@ class LangGraphRuntime:
             )
 
         for call in message.tool_calls or []:
+            if call["name"] == SEARCH_TOOL_NAME:
+                # Remembered here because this is the only message that says so. The result
+                # arrives later carrying the id and nothing else, and by then the name is
+                # gone.
+                self._search_calls.add(call["id"])
             events.append(
                 AgentEvent(
                     type=StepType.TOOL_CALL,

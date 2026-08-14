@@ -68,6 +68,13 @@ class AgentRow(Base):
     )
 
     tools: Mapped[list[ToolRow]] = relationship(secondary="agent_tools", lazy="selectin")
+    # ``selectin`` like the tools, and for the same reason: the run executor loads an agent
+    # outside a request and then builds a graph from it, so a lazy load would fire against a
+    # session that is already closed — and ``MissingGreenlet`` from inside a worker names
+    # nothing that leads back to here. Phase 2 already paid for that lesson once.
+    knowledge_bases: Mapped[list[KnowledgeBaseRow]] = relationship(
+        secondary="agent_knowledge_bases", lazy="selectin"
+    )
 
 
 class AgentToolRow(Base):

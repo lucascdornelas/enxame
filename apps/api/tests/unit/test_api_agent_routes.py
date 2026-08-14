@@ -35,12 +35,21 @@ from enxame.api import main
 from enxame.api.deps import get_session
 from enxame.api.routes import agents as routes
 from enxame.config import get_settings
-from enxame.db.models import AgentRow, AgentToolRow, RunRow, ToolRow
+from enxame.db.models import (
+    AgentKnowledgeBaseRow,
+    AgentRow,
+    AgentToolRow,
+    KnowledgeBaseRow,
+    RunRow,
+    ToolRow,
+)
 from enxame.db.repositories import to_agent
 
 AGENT_ID = uuid.UUID("0192f0c0-0000-7000-8000-0000000000a1")
 TOOL_ID = uuid.UUID("0192f0c0-0000-7000-8000-0000000000b1")
 MISSING_TOOL_ID = uuid.UUID("0192f0c0-0000-7000-8000-0000000000ff")
+BASE_ID = uuid.UUID("0192f0c0-0000-7000-8000-0000000000c1")
+OTHER_BASE_ID = uuid.UUID("0192f0c0-0000-7000-8000-0000000000c2")
 
 PAYLOAD: dict[str, Any] = {
     "name": "support",
@@ -128,12 +137,14 @@ class FakeSession:
         rows: list[AgentRow] | None = None,
         found: AgentRow | None = None,
         known_tool_ids: list[uuid.UUID] | None = None,
+        bases: list[KnowledgeBaseRow] | None = None,
         raises: Exception | None = None,
         abandoned: bool = True,
     ) -> None:
         self._rows = rows or []
         self.found = found
         self._known_tool_ids = known_tool_ids if known_tool_ids is not None else [TOOL_ID]
+        self._bases = bases or []
         self._raises = raises
         self._abandoned = abandoned
         self.added: list[Any] = []
@@ -146,10 +157,13 @@ class FakeSession:
             return FakeResult(rowcount=1 if self._abandoned else 0)
         assert isinstance(statement, Select)
         self.selects.append(statement)
-        # The two selects this suite triggers are told apart by what they read: agents as
-        # whole rows, tools as bare ids.
-        if statement.column_descriptions[0]["entity"] is ToolRow:
+        # The selects this suite triggers are told apart by what they read: agents as whole
+        # rows, tools as bare ids, knowledge bases as whole rows of their own.
+        entity = statement.column_descriptions[0]["entity"]
+        if entity is ToolRow:
             return FakeResult(list(self._known_tool_ids))
+        if entity is KnowledgeBaseRow:
+            return FakeResult(list(self._bases))
         return FakeResult(list(self._rows))
 
     async def get(self, entity: Any, identity: Any) -> AgentRow | None:
@@ -277,6 +291,71 @@ async def test_creating_an_agent_writes_the_agent_and_its_links(api: ModuleType)
     assert isinstance(session.added[0], AgentRow)
     assert [link.tool_id for link in session.added[1:]] == [TOOL_ID]
     assert session.calls == ["flush", "flush", "commit"]
+
+
+def make_base_row(base_id: uuid.UUID = BASE_ID, *, model: str = "a-model") -> KnowledgeBaseRow:
+    return KnowledgeBaseRow(
+        id=base_id,
+        name=f"base-{base_id.hex[-4:]}",
+        description="Operational runbooks.",
+        embedding_provider="fastembed",
+        embedding_model=model,
+        embedding_dim=384,
+    )
+
+
+async def test_creating_an_agent_attaches_the_bases_it_names(api: ModuleType) -> None:
+    session = FakeSession(bases=[make_base_row()])
+
+    async with client(api, session) as http:
+        response = await http.post(
+            "/api/v1/agents", json={**PAYLOAD, "knowledge_base_ids": [str(BASE_ID)]}
+        )
+
+    assert response.status_code == 201
+    links = [row for row in session.added if isinstance(row, AgentKnowledgeBaseRow)]
+    assert [link.knowledge_base_id for link in links] == [BASE_ID]
+    # That the *response* carries the ids back needs a session whose ``refresh`` reloads the
+    # relationship, which this double does not do — see ``tests/integration/test_api_agents``.
+
+
+async def test_naming_a_base_that_does_not_exist_is_refused_by_id(api: ModuleType) -> None:
+    """Checked before the write, like the tools are, and for the same reason.
+
+    The link row's foreign key would refuse it at flush as an ``IntegrityError`` — the same
+    exception a duplicate name produces — and the handler would answer 409 "an agent with that
+    name already exists" to a request whose name was fine.
+    """
+    session = FakeSession(bases=[])
+
+    async with client(api, session) as http:
+        response = await http.post(
+            "/api/v1/agents", json={**PAYLOAD, "knowledge_base_ids": [str(BASE_ID)]}
+        )
+
+    assert response.status_code == 422
+    assert str(BASE_ID) in response.json()["detail"]
+
+
+async def test_two_bases_on_different_embedding_models_are_refused(api: ModuleType) -> None:
+    """§4.5, enforced where it can still be repaired.
+
+    Allowed through, the agent works: both bases answer, every score is plausible, and the
+    ranking between them is arbitrary. The only symptom is an agent that cites the wrong
+    document, and nothing in a run's timeline points at the embedding model.
+    """
+    session = FakeSession(
+        bases=[make_base_row(), make_base_row(OTHER_BASE_ID, model="another-model")]
+    )
+
+    async with client(api, session) as http:
+        response = await http.post(
+            "/api/v1/agents",
+            json={**PAYLOAD, "knowledge_base_ids": [str(BASE_ID), str(OTHER_BASE_ID)]},
+        )
+
+    assert response.status_code == 422
+    assert "same embedding model" in response.json()["detail"]
 
 
 async def test_creating_an_agent_never_takes_a_column_from_the_body(api: ModuleType) -> None:

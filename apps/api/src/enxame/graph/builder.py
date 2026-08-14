@@ -23,6 +23,7 @@ from langgraph.prebuilt import ToolNode
 from enxame.adapters.tool_dispatch import KindExecutor
 from enxame.domain.models import Agent
 from enxame.domain.protocols import ToolContext
+from enxame.graph.knowledge_tool import KnowledgeSearch, build_knowledge_tool
 from enxame.graph.state import AgentState
 from enxame.graph.tools import build_structured_tools
 
@@ -37,7 +38,12 @@ class IterationLimitExceeded(Exception):
 
 
 def build_graph(
-    agent: Agent, chat_model: BaseChatModel, dispatcher: KindExecutor, context: ToolContext
+    agent: Agent,
+    chat_model: BaseChatModel,
+    dispatcher: KindExecutor,
+    context: ToolContext,
+    *,
+    searcher: KnowledgeSearch | None = None,
 ) -> CompiledStateGraph:
     """Compile the agent's graph.
 
@@ -45,8 +51,19 @@ def build_graph(
     what the module docstring above already claims of everything here: a graph is a pure
     function of what it was built from. A run id read at call time instead would be the
     one thing in this graph that is not.
+
+    ``searcher`` is optional and its absence is not an error: it is built by the worker's
+    composition root, so anything else that compiles a graph has none. An agent with bases but
+    no searcher is offered no search tool rather than a tool that cannot run — a bound tool
+    whose call fails is a failed step in the middle of a run, over a dependency the model had
+    no part in.
     """
     structured_tools = build_structured_tools(agent.tools, dispatcher, context)
+    # Appended after the registered tools, and only when there is something to search (D8).
+    # A search tool over no base answers "nothing found" to every question, which the model
+    # reads as a fact about the world rather than about this deployment.
+    if agent.knowledge_bases and searcher is not None:
+        structured_tools.append(build_knowledge_tool(agent.knowledge_bases, searcher))
     model = chat_model.bind_tools(structured_tools) if structured_tools else chat_model
     system = SystemMessage(content=agent.system_prompt())
 

@@ -534,18 +534,27 @@ pelo claim e só ocuparia worker.
 recusas do *upload*, e a rota que os aplica é da Task 11 — adicioná-los agora seria configuração
 que nada lê.
 
-## Task 10: Busca semântica e o passo `retrieval` (F3.4)
+## Task 10: Busca semântica e o passo `retrieval` (F3.4) — **feito**
 
-**Arquivos:** `services/knowledge.py`, `graph/tools.py`, `adapters/langgraph_runtime.py`
+**Arquivos:** `domain/models.py`, `services/knowledge.py`, `services/db_knowledge_search.py`,
+`graph/knowledge_tool.py`, `graph/builder.py`, `adapters/langgraph_runtime.py`,
+`db/repositories.py`, `api/routes/agents.py`, `api/schemas.py`, `tasks/runs.py`
 
-- [ ] **Passo 1: A restrição de dimensão única por agente**
+- [x] **Passo 1: A restrição de dimensão única por agente**
 
 Todas as bases anexadas a um agente usam o mesmo modelo de embedding, validado **na associação**
 (§4.5). Sem isso, uma busca multi-base ordena por distâncias de cosseno que não são grandezas
 comparáveis — e produz ranking arbitrário com aparência de correção. É a validação mais
 importante da tarefa e a menos evidente.
 
-- [ ] **Passo 2: A ferramenta sintética**
+Implementada como `domain.models.one_embedding(bases)`, consultada em **dois** lugares: na
+associação (`POST /agents`, 422 com os nomes das bases e seus modelos) e de novo dentro da
+busca. A repetição é deliberada — a associação é onde se *pega* o erro, a busca é onde ele
+faria estrago, e linhas podem ser editadas por algo que não seja o formulário que validou.
+Compara por provedor **e** modelo: um modelo hospedado e um local podem ter o mesmo nome e não
+compartilham espaço vetorial.
+
+- [x] **Passo 2: A ferramenta sintética**
 
 `search_knowledge_base(query)`, construída pelo runtime a partir das bases anexadas e **não
 persistida** em `tools` (§4.2). Exposta só quando há base anexada. A `description` enumera as
@@ -555,7 +564,14 @@ bases e suas descrições — é o texto que decide se o modelo busca.
 da §5.4.2 literalmente: `k = 5`, score mínimo `0.3`, e o `filename` no resultado — sem a origem o
 agente não pode citar a fonte.
 
-- [ ] **Passo 3: O passo `retrieval` na timeline**
+Ficou em `graph/knowledge_tool.py`, ao lado de `graph/tools.py` e não dentro dele: aquele
+módulo traduz o JSON Schema de uma ferramenta *cadastrada* e roteia para um dispatcher; este
+tem schema fixo e um destino só. `search_knowledge_base` virou também um **nome reservado** em
+`RESERVED_TOOL_NAMES` — uma ferramenta cadastrada com esse nome seria vinculada ao lado da
+sintética, duas ferramentas com um nome, e a chamada resolveria para a que a biblioteca
+alcançasse primeiro.
+
+- [x] **Passo 3: O passo `retrieval` na timeline**
 
 Aqui está o desenho que a spec não resolve. Uma ferramenta sintética volta como `ToolMessage` como
 qualquer outra, e vira `TOOL_RESULT` — mas a §4.6 quer um passo `retrieval` com
@@ -568,6 +584,18 @@ o nome da ferramenta de busca, emite `RETRIEVAL` com o JSON já parseado em vez 
 **O `TOOL_CALL` continua sendo emitido**, e isso é deliberado: `usage` viaja no primeiro evento que
 a mensagem produz (ver o comentário em `_translate_ai`), e suprimir o `tool_call` da busca perderia
 os tokens daquela iteração. A `query` é ecoada pela própria ferramenta no JSON de resultado.
+
+**Uma distinção que o plano não previa: busca que falhou ≠ busca sem resultado.** Só um resultado
+*bem-sucedido* vira `RETRIEVAL`; uma falha continua `TOOL_RESULT` com `is_error`. Um `retrieval`
+vazio diz "os documentos não cobrem a pergunta"; se o provedor de embedding recusou, é outra
+coisa, e o operador leria a primeira como um fato sobre os seus documentos.
+
+**Um defeito que o teste pegou:** a ferramenta sintética deixava exceção escapar para dentro do
+grafo. `graph/tools.py` promete ao modelo texto legível em vez de exceção para toda ferramenta
+cadastrada; a sintética não cumpria essa promessa, e um provedor de embedding recusando uma
+requisição derrubaria a execução inteira — com o erro da execução nomeando o provedor, não a
+busca. Agora ela devolve `ERROR_PREFIX + motivo`, o mesmo formato de fio que o runtime já
+decodifica como `is_error`.
 
 ## Task 11: Rotas de conhecimento
 

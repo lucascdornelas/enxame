@@ -35,8 +35,13 @@ from enxame.api.schemas import (
     RunOut,
 )
 from enxame.db.models import AgentRow, RunRow
-from enxame.db.repositories import AgentRepository, RunRepository, ToolRepository
-from enxame.domain.models import AGENT_PAUSED
+from enxame.db.repositories import (
+    AgentRepository,
+    KnowledgeBaseRepository,
+    RunRepository,
+    ToolRepository,
+)
+from enxame.domain.models import AGENT_PAUSED, MixedEmbeddingModelsError, one_embedding
 
 logger = structlog.get_logger(__name__)
 
@@ -102,6 +107,7 @@ def _out(row: AgentRow) -> AgentOut:
         max_iterations=row.max_iterations,
         status=row.status,
         tool_ids=[str(tool.id) for tool in row.tools],
+        knowledge_base_ids=[str(base.id) for base in row.knowledge_bases],
         created_at=row.created_at,
     )
 
@@ -150,9 +156,28 @@ async def create_agent(payload: AgentCreate, session: SessionDep) -> AgentOut:
             detail="no tool is registered under: " + ", ".join(unknown),
         )
 
+    # The same check for the bases, and one more on top of it. Existence is refused for the
+    # reason above; the embedding model is refused because §4.5 makes it the difference
+    # between a search that ranks and one that only appears to — see ``one_embedding``.
+    bases = await KnowledgeBaseRepository(session).refs(payload.knowledge_base_ids)
+    attached = {base.id for base in bases}
+    missing = sorted(
+        str(base_id) for base_id in payload.knowledge_base_ids if str(base_id) not in attached
+    )
+    if missing:
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="no knowledge base is registered under: " + ", ".join(missing),
+        )
+    try:
+        one_embedding(bases)
+    except MixedEmbeddingModelsError as exc:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc)) from exc
+
     try:
         row = await AgentRepository(session).create(
             tool_ids=payload.tool_ids,
+            knowledge_base_ids=payload.knowledge_base_ids,
             name=payload.name,
             objective=payload.objective,
             guidance=payload.guidance,

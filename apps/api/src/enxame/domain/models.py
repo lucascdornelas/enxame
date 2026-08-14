@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import secrets
+from collections.abc import Sequence
 from datetime import datetime
 from enum import StrEnum
 from typing import Any, Literal
@@ -170,6 +171,15 @@ def validate_input_schema(value: dict[str, Any]) -> dict[str, Any]:
     return value
 
 
+# Names the platform builds a tool under, and which a registered tool may therefore not take.
+#
+# ``search_knowledge_base`` is assembled per run from the agent's bases and never stored
+# (§4.2). A stored tool under the same name would be bound alongside it — two tools, one name,
+# and a call that resolves to whichever the library reached first. Refused here, at
+# registration, where the operator can still rename it.
+RESERVED_TOOL_NAMES = frozenset({"search_knowledge_base"})
+
+
 class Tool(BaseModel):
     id: str
     kind: ToolKind
@@ -178,6 +188,13 @@ class Tool(BaseModel):
     input_schema: dict[str, Any]
     config: dict[str, Any]
     enabled: bool = True
+
+    @field_validator("name")
+    @classmethod
+    def name_must_not_be_reserved(cls, value: str) -> str:
+        if value in RESERVED_TOOL_NAMES:
+            raise ValueError(f"the name {value} is reserved by the platform")
+        return value
 
     @field_validator("input_schema")
     @classmethod
@@ -194,6 +211,76 @@ class Tool(BaseModel):
         if model is None:
             raise ValueError(f"kind has no supported configuration in this phase: {self.kind}")
         return model.model_validate(self.config)
+
+
+class KnowledgeBaseRef(BaseModel):
+    """A base as an agent holds it: enough to search it and to describe it to the model.
+
+    ``description`` carries the same weight as a tool's — the platform puts it in front of the
+    model verbatim, and it is the text that decides whether the agent searches at all.
+
+    The three embedding fields travel together because they are one fact. The model decides
+    the vector space, and the dimension decides the *table*; carrying only the dimension would
+    let two bases on different models look interchangeable because they are both 384 wide.
+    """
+
+    id: str
+    name: str
+    description: str
+    embedding_provider: str
+    embedding_model: str
+    embedding_dim: int
+
+
+class Hit(BaseModel):
+    """One passage a search returned, in the shape §4.6 stores it in.
+
+    ``document`` is the filename rather than an id, because the point of carrying it is that
+    the agent can cite its source — an id cites nothing a reader can open.
+
+    ``excerpt`` is the whole chunk, not a window around the match. A chunk is already sized to
+    what the embedding model could read (§5.4.1), and trimming it further would hand the model
+    a fragment of the passage its own score was computed from.
+    """
+
+    document: str
+    score: float
+    excerpt: str
+
+
+class MixedEmbeddingModelsError(ValueError):
+    """Bases on more than one embedding model were asked to be searched together."""
+
+
+def one_embedding(bases: Sequence[KnowledgeBaseRef]) -> tuple[str, str, int] | None:
+    """The provider, model and dimension shared by every base — or a refusal.
+
+    §4.5's constraint, in the one place both the association and the search consult. Nothing
+    fails when it is broken: each base answers, every score is between 0 and 1, and the list
+    comes back confidently ordered. But cosine distances from two different models are not
+    comparable quantities, so the order across the two bases means nothing, and what the
+    operator sees is an agent quoting the wrong document for no visible reason.
+
+    ``None`` for an agent with no base — not an error, just nothing to resolve.
+
+    Compared by provider *and* model: a hosted model and a local one may share a name, and
+    will not share a vector space.
+    """
+    if not bases:
+        return None
+
+    spaces = {(base.embedding_provider, base.embedding_model) for base in bases}
+    if len(spaces) > 1:
+        described = ", ".join(
+            f"{base.name} ({base.embedding_provider}/{base.embedding_model})" for base in bases
+        )
+        raise MixedEmbeddingModelsError(
+            "every knowledge base attached to an agent must use the same embedding model, "
+            f"because scores from different models are not comparable: {described}"
+        )
+
+    first = bases[0]
+    return first.embedding_provider, first.embedding_model, first.embedding_dim
 
 
 class Agent(BaseModel):
@@ -215,6 +302,10 @@ class Agent(BaseModel):
     status: Literal["active", "paused"] = "active"
     paused_reason: str | None = None
     tools: list[Tool] = Field(default_factory=list)
+    # The bases this agent may search. Empty is the ordinary case, and it is what decides
+    # whether ``search_knowledge_base`` is offered to the model at all (D8) — an agent with no
+    # base is not given a tool that can only answer "nothing found".
+    knowledge_bases: list[KnowledgeBaseRef] = Field(default_factory=list)
 
     def system_prompt(self) -> str:
         blocks = [self.objective]

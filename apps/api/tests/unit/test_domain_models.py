@@ -29,6 +29,24 @@ def test_tool_parses_config_by_kind():
     assert isinstance(tool.parsed_config(), HttpToolConfig)
 
 
+def test_tool_cannot_take_the_name_the_platform_builds_for_itself():
+    """``search_knowledge_base`` is assembled per run and never stored (§4.2).
+
+    A registered tool under that name would be bound alongside it: two tools, one name, and a
+    model call that resolves to whichever the library reached first. Refused at registration,
+    where the operator can rename it, rather than at the run, where nobody can.
+    """
+    with pytest.raises(ValueError, match="reserved"):
+        Tool(
+            id="0192f0c0-0000-7000-8000-000000000003",
+            kind=ToolKind.HTTP,
+            name="search_knowledge_base",
+            description="x",
+            input_schema={"type": "object", "properties": {}},
+            config={"method": "GET", "url_template": "https://example.com"},
+        )
+
+
 def test_tool_rejects_input_schema_that_is_not_object():
     with pytest.raises(ValueError, match="type: object"):
         Tool(

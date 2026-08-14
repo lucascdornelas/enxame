@@ -36,6 +36,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from enxame.db.models import (
     CHUNK_ROWS,
+    AgentKnowledgeBaseRow,
     AgentRow,
     AgentToolRow,
     DocumentRow,
@@ -50,6 +51,8 @@ from enxame.domain.models import (
     WORKER_LOST,
     Agent,
     DocumentStatus,
+    Hit,
+    KnowledgeBaseRef,
     RunStatus,
     Tool,
     ToolKind,
@@ -110,6 +113,18 @@ def to_agent(row: AgentRow) -> Agent:
         # route instead would leave the executor's own path — which loads the agent
         # directly — binding a tool the operator had already withdrawn.
         tools=[to_tool(t) for t in row.tools if t.enabled],
+        knowledge_bases=[to_knowledge_base(base) for base in row.knowledge_bases],
+    )
+
+
+def to_knowledge_base(row: KnowledgeBaseRow) -> KnowledgeBaseRef:
+    return KnowledgeBaseRef(
+        id=str(row.id),
+        name=row.name,
+        description=row.description,
+        embedding_provider=row.embedding_provider,
+        embedding_model=row.embedding_model,
+        embedding_dim=row.embedding_dim,
     )
 
 
@@ -294,6 +309,40 @@ def _agent_tool_links(agent_id: uuid.UUID, tool_ids: list[uuid.UUID]) -> list[Ag
     return [AgentToolRow(agent_id=agent_id, tool_id=tool_id) for tool_id in dict.fromkeys(tool_ids)]
 
 
+def _agent_base_links(
+    agent_id: uuid.UUID, base_ids: list[uuid.UUID]
+) -> list[AgentKnowledgeBaseRow]:
+    """The same shape as ``_agent_tool_links``, and deduplicated for the same reason."""
+    return [
+        AgentKnowledgeBaseRow(agent_id=agent_id, knowledge_base_id=base_id)
+        for base_id in dict.fromkeys(base_ids)
+    ]
+
+
+class KnowledgeBaseRepository:
+    def __init__(self, session: AsyncSession) -> None:
+        self._session = session
+
+    async def refs(self, base_ids: list[uuid.UUID]) -> list[KnowledgeBaseRef]:
+        """The bases among these ids that exist, as the domain sees them.
+
+        Refs rather than a membership set — the difference from ``ToolRepository.existing_ids``
+        next door, and the reason is §4.5: the caller has two questions, whether the bases
+        exist and whether they share an embedding model, and the second one needs the rows.
+        One round trip answers both.
+
+        Ordered by the caller's list so that a refusal names the bases in the order the
+        operator wrote them.
+        """
+        if not base_ids:
+            return []
+        result = await self._session.execute(
+            select(KnowledgeBaseRow).where(KnowledgeBaseRow.id.in_(base_ids))
+        )
+        found = {row.id: to_knowledge_base(row) for row in result.scalars()}
+        return [found[base_id] for base_id in dict.fromkeys(base_ids) if base_id in found]
+
+
 class AgentRepository:
     def __init__(self, session: AsyncSession) -> None:
         self._session = session
@@ -309,14 +358,20 @@ class AgentRepository:
         row = await self.get_row(agent_id)
         return to_agent(row) if row else None
 
-    async def create(self, tool_ids: list[uuid.UUID], **fields: Any) -> AgentRow:
-        """Insert an agent and its tool links. See ``ToolRepository.create`` on ``fields``."""
+    async def create(
+        self,
+        tool_ids: list[uuid.UUID],
+        knowledge_base_ids: list[uuid.UUID] | None = None,
+        **fields: Any,
+    ) -> AgentRow:
+        """Insert an agent and its links. See ``ToolRepository.create`` on ``fields``."""
         row = AgentRow(**fields)
         self._session.add(row)
         # Flushed before the links because their foreign key needs the agent's id, which
         # the ORM assigns on insert.
         await self._session.flush()
         self._session.add_all(_agent_tool_links(row.id, tool_ids))
+        self._session.add_all(_agent_base_links(row.id, knowledge_base_ids or []))
         await self._session.flush()
         # The links were written as rows, not through the relationship, so ``row.tools``
         # is still the empty collection a new instance starts with. Without the refresh
@@ -725,3 +780,54 @@ class DocumentRepository:
             .where(DocumentRow.id == document_id)
             .values(status=str(DocumentStatus.FAILED), error=error)
         )
+
+
+class ChunkRepository:
+    """The read side of a knowledge base: the passages nearest to a vector (§5.4.2)."""
+
+    def __init__(self, session: AsyncSession) -> None:
+        self._session = session
+
+    async def nearest(
+        self, *, dim: int, base_ids: list[str], vector: list[float], limit: int
+    ) -> list[Hit]:
+        """The ``limit`` closest passages in these bases, nearest first.
+
+        The table comes from ``dim`` through ``CHUNK_ROWS`` — a key read from a constrained
+        column, never from a request (§5.4.2). Nothing here interpolates a name into SQL: the
+        mapped class carries it, so a value that is not one of the three dimensions raises a
+        ``KeyError`` here rather than reaching Postgres as a relation name.
+
+        ``score`` is ``1 - cosine_distance``, which is the similarity the design's floor is
+        expressed in. Returning the distance instead would order identically and invert the
+        floor — every weak match passing 0.3 and every strong one dropped.
+
+        ``status = 'ready'`` is part of the join, not a filter applied afterwards: chunks
+        exist for a document whose ingestion has not finished, and a half-ingested document
+        answering a search is worse than one that answers nothing, because it looks complete.
+        """
+        if not base_ids:
+            # An empty ``ANY`` array would be a legal query returning nothing, but building it
+            # at all means opening a connection to prove what the caller already knows.
+            return []
+
+        chunk_row = CHUNK_ROWS[dim]
+        distance = chunk_row.embedding.cosine_distance(vector)
+        result = await self._session.execute(
+            select(
+                DocumentRow.filename,
+                chunk_row.content,
+                (1 - distance).label("score"),
+            )
+            .join(DocumentRow, chunk_row.document_id == DocumentRow.id)
+            .where(
+                DocumentRow.knowledge_base_id.in_([uuid.UUID(base_id) for base_id in base_ids]),
+                DocumentRow.status == str(DocumentStatus.READY),
+            )
+            .order_by(distance)
+            .limit(limit)
+        )
+        return [
+            Hit(document=row.filename, score=float(row.score), excerpt=row.content)
+            for row in result
+        ]

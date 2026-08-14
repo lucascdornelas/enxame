@@ -21,7 +21,8 @@ from langchain_core.messages import AIMessage
 
 from enxame.adapters.langgraph_runtime import LangGraphRuntime
 from enxame.domain.events import AgentEvent, StepType
-from enxame.domain.models import Agent
+from enxame.domain.models import Agent, KnowledgeBaseRef
+from enxame.graph.knowledge_tool import SEARCH_TOOL_NAME
 from enxame.graph.tools import ERROR_PREFIX
 from tests.fakes import FakeChatModel
 from tests.unit.test_graph_builder import StubDispatcher, make_agent
@@ -259,6 +260,192 @@ async def test_a_call_to_a_tool_that_does_not_exist_is_recorded_as_an_error() ->
     assert result.payload["is_error"] is True
     assert not result.payload["content"].startswith(ERROR_PREFIX)
     assert "no_such_tool" in result.payload["content"]
+
+
+# --- The retrieval step ------------------------------------------------------------
+
+
+class StubSearcher:
+    def __init__(self, hits: list[dict[str, Any]] | None = None) -> None:
+        self._hits = (
+            hits
+            if hits is not None
+            else [{"document": "runbook.md", "score": 0.81, "excerpt": "Restart the worker."}]
+        )
+
+    async def search_as_json(self, bases: list[Any], query: str) -> str:
+        return json.dumps({"query": query, "hits": self._hits})
+
+
+def reading_agent() -> Agent:
+    agent = make_agent()
+    return agent.model_copy(
+        update={
+            "knowledge_bases": [
+                KnowledgeBaseRef(
+                    id="kb-1",
+                    name="runbooks",
+                    description="Operational runbooks.",
+                    embedding_provider="fastembed",
+                    embedding_model="a-model",
+                    embedding_dim=384,
+                )
+            ]
+        }
+    )
+
+
+def searches(query: str = "restart") -> AIMessage:
+    return AIMessage(
+        content="",
+        tool_calls=[
+            {
+                "name": SEARCH_TOOL_NAME,
+                "args": {"query": query},
+                "id": "call-1",
+                "type": "tool_call",
+            }
+        ],
+        usage_metadata=USAGE,
+    )
+
+
+async def test_a_search_result_becomes_a_retrieval_step_rather_than_a_tool_result() -> None:
+    """§4.6 gives retrieval its own step type, and the timeline reads it differently.
+
+    A ``ToolMessage`` carries ``tool_call_id`` and **not** the name of the tool that produced
+    it, so recognising one means remembering the id→name pairs from the reply that asked —
+    which is why this cannot be decided by looking at the result alone.
+    """
+    runtime = LangGraphRuntime(
+        chat_model=FakeChatModel(responses=[searches(), AIMessage(content="Restart it.")]),
+        dispatcher=StubDispatcher(),
+        searcher=StubSearcher(),
+    )
+
+    events = await collect(runtime, agent=reading_agent())
+    types = [event.type for event in events]
+
+    assert StepType.RETRIEVAL in types
+    assert StepType.TOOL_RESULT not in types
+
+
+async def test_the_retrieval_payload_is_the_query_and_its_hits() -> None:
+    """Parsed rather than rebuilt: the step an operator reads is the text the model got."""
+    runtime = LangGraphRuntime(
+        chat_model=FakeChatModel(responses=[searches("how do I restart"), AIMessage(content="ok")]),
+        dispatcher=StubDispatcher(),
+        searcher=StubSearcher(),
+    )
+
+    events = await collect(runtime, agent=reading_agent())
+    retrieval = next(event for event in events if event.type == StepType.RETRIEVAL)
+
+    assert retrieval.payload == {
+        "query": "how do I restart",
+        "hits": [{"document": "runbook.md", "score": 0.81, "excerpt": "Restart the worker."}],
+    }
+
+
+async def test_the_call_that_asked_for_the_search_is_still_recorded() -> None:
+    """Deliberate, and it is about the tokens rather than about the timeline.
+
+    Usage rides on the first event a reply produces. A model that searches without writing
+    any text produces its ``tool_call`` first — suppressing it to keep the timeline tidy
+    would drop that iteration's tokens from the run's total, and nothing would report a
+    number that is merely too low.
+    """
+    runtime = LangGraphRuntime(
+        chat_model=FakeChatModel(responses=[searches(), AIMessage(content="ok")]),
+        dispatcher=StubDispatcher(),
+        searcher=StubSearcher(),
+    )
+
+    events = await collect(runtime, agent=reading_agent())
+    call = next(event for event in events if event.type == StepType.TOOL_CALL)
+
+    assert call.payload["tool_name"] == SEARCH_TOOL_NAME
+    assert call.usage.input_tokens == USAGE["input_tokens"]
+
+
+async def test_an_ordinary_tool_in_the_same_run_is_still_a_tool_result() -> None:
+    """The id→name map has to select, not blanket.
+
+    Both messages come back the same way; only the one whose call named the search tool is a
+    retrieval. A translator that keyed off "the last call" would reclassify whichever result
+    happened to arrive next.
+    """
+    runtime = LangGraphRuntime(
+        chat_model=FakeChatModel(
+            responses=[
+                AIMessage(
+                    content="",
+                    tool_calls=[
+                        {
+                            "name": SEARCH_TOOL_NAME,
+                            "args": {"query": "restart"},
+                            "id": "call-1",
+                            "type": "tool_call",
+                        },
+                        {
+                            "name": "get_order",
+                            "args": {"id": "42"},
+                            "id": "call-2",
+                            "type": "tool_call",
+                        },
+                    ],
+                    usage_metadata=USAGE,
+                ),
+                AIMessage(content="ok"),
+            ]
+        ),
+        dispatcher=StubDispatcher(),
+        searcher=StubSearcher(),
+    )
+
+    events = await collect(runtime, agent=reading_agent())
+    types = [event.type for event in events]
+
+    assert types.count(StepType.RETRIEVAL) == 1
+    assert types.count(StepType.TOOL_RESULT) == 1
+
+
+async def test_a_search_that_answered_nothing_is_still_a_retrieval() -> None:
+    """An empty result is an answer, and the operator needs to see that the agent looked."""
+    runtime = LangGraphRuntime(
+        chat_model=FakeChatModel(responses=[searches(), AIMessage(content="I don't know.")]),
+        dispatcher=StubDispatcher(),
+        searcher=StubSearcher(hits=[]),
+    )
+
+    events = await collect(runtime, agent=reading_agent())
+    retrieval = next(event for event in events if event.type == StepType.RETRIEVAL)
+
+    assert retrieval.payload["hits"] == []
+
+
+async def test_a_search_that_failed_is_reported_as_a_tool_result_not_an_empty_retrieval() -> None:
+    """A retrieval with no hits says "the base has nothing"; a failure says something else.
+
+    Recording a broken search as an empty retrieval would tell the operator their documents
+    do not cover the question, when what happened is that the embedding provider refused.
+    """
+
+    class BrokenSearcher:
+        async def search_as_json(self, bases: list[Any], query: str) -> str:
+            raise RuntimeError("the embedding provider refused the request")
+
+    runtime = LangGraphRuntime(
+        chat_model=FakeChatModel(responses=[searches(), AIMessage(content="I could not look.")]),
+        dispatcher=StubDispatcher(),
+        searcher=BrokenSearcher(),
+    )
+
+    events = await collect(runtime, agent=reading_agent())
+    result = next(event for event in events if event.type == StepType.TOOL_RESULT)
+
+    assert result.payload["is_error"] is True
+    assert not any(event.type == StepType.RETRIEVAL for event in events)
 
 
 async def test_no_langgraph_type_crosses_the_boundary() -> None:

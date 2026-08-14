@@ -1,4 +1,11 @@
-"""Ingestion: an uploaded file becomes searchable chunks (spec §5.4.1).
+"""Knowledge: an uploaded file becomes searchable chunks, and a question finds them.
+
+The two halves are here together because they are two ends of one decision — the base's
+embedding model. Ingestion writes vectors with it; search has to ask its question in the same
+vector space, through the same table, or the numbers it ranks by are not comparable. Splitting
+them across modules would put a matched pair in two files.
+
+## Ingestion (spec §5.4.1)
 
 ``pending`` → ``processing`` → chunks written → ``ready``, or ``failed`` with the reason in
 the row. The status is what makes ingestion observable: without it a PDF that failed
@@ -16,18 +23,32 @@ ends in ``failed`` — the ``except`` below is deliberately blind for the same r
 no redelivery will pick it up again, exactly as a killed run used to be stuck in ``running``.
 Runs got a sweep in Phase 2; documents have none, and the recovery is to upload the file
 again.
+
+## Search (spec §5.4.2)
+
+``KnowledgeSearcher`` answers one question against every base an agent holds. Two numbers
+govern it and both are the design's: five hits, and a score floor of 0.3. The floor is the
+one that matters — nearest-neighbour search always returns *something*, so without it a
+question the base has nothing to say about comes back with its five least-unrelated passages,
+which the model then quotes as though they were an answer.
 """
 
 from __future__ import annotations
 
 import asyncio
+import json
 from dataclasses import dataclass
 from typing import Protocol
 
 import structlog
 
 from enxame.adapters.text_extraction import UnsupportedDocumentError, extract_text
-from enxame.domain.models import SOFT_TIME_LIMIT_EXCEEDED
+from enxame.domain.models import (
+    SOFT_TIME_LIMIT_EXCEEDED,
+    Hit,
+    KnowledgeBaseRef,
+    one_embedding,
+)
 from enxame.domain.protocols import Embedder
 
 logger = structlog.get_logger(__name__)
@@ -238,3 +259,82 @@ async def ingest_document(
         # entitled to let past without leaving the document in a state somebody can read.
         await store.mark_failed(document_id, f"{type(exc).__name__}: {exc}")
         log.exception("ingestion.failed")
+
+
+# How many passages a search returns, and how close one has to be to count (§5.4.2).
+#
+# The floor is the load-bearing one. A nearest-neighbour search has no notion of "no answer":
+# asked about something the base never mentions, it returns the five least-unrelated passages
+# it has, and the model quotes them. The floor is what turns that into an empty result the
+# model can report as such.
+SEARCH_LIMIT = 5
+MIN_SCORE = 0.3
+
+
+class ChunkSearch(Protocol):
+    """The nearest passages to a vector — the one thing search needs from the database.
+
+    Declared beside its consumer like ``KnowledgeStore`` above, and satisfied structurally by
+    an implementation that never imports it.
+    """
+
+    async def nearest(
+        self, *, dim: int, base_ids: list[str], vector: list[float], limit: int
+    ) -> list[Hit]: ...
+
+
+class KnowledgeSearcher:
+    """One question, every base an agent holds, one ranked answer.
+
+    The bases are the caller's rather than this object's: a searcher is built once per worker
+    process, and which bases are in play is a property of the agent being run.
+    """
+
+    def __init__(self, *, chunks: ChunkSearch, embedder_for: EmbedderFactory) -> None:
+        self._chunks = chunks
+        self._embedder_for = embedder_for
+
+    async def search(self, bases: list[KnowledgeBaseRef], query: str) -> list[Hit]:
+        """The passages worth reading, or an empty list — never an exception for an empty base.
+
+        ``one_embedding`` is consulted here as well as at the association, and the repetition
+        is deliberate: the association is where a mixed set is *caught*, and this is where it
+        would do damage. Rows can be edited by something other than the form that validated
+        them, and a ranking across two vector spaces is wrong in a way no reader can see.
+        """
+        space = one_embedding(bases)
+        if space is None:
+            # Unreachable by design — the tool is not offered without a base — and cheap to
+            # state, because the alternative is paying a provider to embed a query that will
+            # be compared against nothing.
+            return []
+
+        provider, model, dim = space
+        # ``embed_query``, not ``embed_passages``. The E5 family is trained with a different
+        # marker on each side, and using the wrong one degrades retrieval silently — the whole
+        # reason ``Embedder`` has two methods (§5.4.2).
+        vector = await self._embedder_for(provider, model).embed_query(query)
+
+        hits = await self._chunks.nearest(
+            dim=dim,
+            base_ids=[base.id for base in bases],
+            vector=vector,
+            limit=SEARCH_LIMIT,
+        )
+        return [hit for hit in hits if hit.score >= MIN_SCORE]
+
+    async def search_as_json(self, bases: list[KnowledgeBaseRef], query: str) -> str:
+        """The same search, in the shape the model reads and the timeline stores.
+
+        One shape, not two: this JSON is exactly the ``retrieval`` payload of §4.6, so the step
+        an operator reads is the text the model actually received. Building the payload
+        separately in the runtime would let the two drift apart, and the drift would be
+        invisible — both would look plausible.
+
+        The query is echoed because the ``ToolMessage`` that carries this result does not:
+        without it the timeline would show hits and no question.
+        """
+        hits = await self.search(bases, query)
+        return json.dumps(
+            {"query": query, "hits": [hit.model_dump() for hit in hits]}, ensure_ascii=False
+        )
