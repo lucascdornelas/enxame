@@ -32,7 +32,7 @@ import uuid
 from typing import Annotated
 
 import structlog
-from fastapi import APIRouter, HTTPException, Query, UploadFile, status
+from fastapi import APIRouter, Query, UploadFile, status
 from sqlalchemy.exc import IntegrityError
 
 from enxame.adapters.embedders import (
@@ -45,6 +45,7 @@ from enxame.adapters.embedders import (
 from enxame.adapters.local_storage import LocalStorage
 from enxame.adapters.text_extraction import SUPPORTED_EXTENSIONS, is_supported
 from enxame.api.deps import SessionDep
+from enxame.api.errors import ApiError, ErrorCode
 from enxame.api.schemas import (
     DocumentList,
     DocumentOut,
@@ -120,7 +121,7 @@ def _document_out(row: DocumentRow) -> DocumentOut:
 async def _require(session: SessionDep, base_id: uuid.UUID) -> KnowledgeBaseRow:
     row = await KnowledgeBaseRepository(session).get(base_id)
     if row is None:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, detail=BASE_NOT_FOUND)
+        raise ApiError(status.HTTP_404_NOT_FOUND, ErrorCode.BASE_NOT_FOUND, BASE_NOT_FOUND)
     return row
 
 
@@ -145,7 +146,11 @@ async def create_base(payload: KnowledgeBaseCreate, session: SessionDep) -> Know
         EmbeddingModelNotSupportedError,
         EmbeddingProviderNotConfiguredError,
     ) as exc:
-        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc)) from exc
+        raise ApiError(
+            status.HTTP_422_UNPROCESSABLE_CONTENT,
+            ErrorCode.EMBEDDING_MODEL_NOT_SUPPORTED,
+            str(exc),
+        ) from exc
 
     try:
         row = await KnowledgeBaseRepository(session).create(
@@ -158,8 +163,10 @@ async def create_base(payload: KnowledgeBaseCreate, session: SessionDep) -> Know
         await session.commit()
     except IntegrityError as exc:
         await session.rollback()
-        raise HTTPException(
-            status.HTTP_409_CONFLICT, detail="a knowledge base with that name already exists"
+        raise ApiError(
+            status.HTTP_409_CONFLICT,
+            ErrorCode.BASE_NAME_TAKEN,
+            "a knowledge base with that name already exists",
         ) from exc
 
     return _out(row, 0)
@@ -183,8 +190,10 @@ async def delete_base(base_id: uuid.UUID, session: SessionDep) -> None:
         # database refuses rather than quietly stripping a capability from every agent that
         # holds it — which would go on describing a search it can no longer perform.
         await session.rollback()
-        raise HTTPException(
-            status.HTTP_409_CONFLICT, detail="the knowledge base is in use by an agent"
+        raise ApiError(
+            status.HTTP_409_CONFLICT,
+            ErrorCode.BASE_IN_USE,
+            "the knowledge base is in use by an agent",
         ) from exc
 
     # After the commit, and only for a delete that succeeded. The rows are gone either way
@@ -235,24 +244,28 @@ async def upload_document(base_id: uuid.UUID, file: UploadFile, session: Session
 
     filename = file.filename or ""
     if not is_supported(filename):
-        raise HTTPException(
+        raise ApiError(
             status.HTTP_422_UNPROCESSABLE_CONTENT,
-            detail=f"this platform cannot read {filename or 'that file'}: "
+            ErrorCode.DOCUMENT_FORMAT_UNSUPPORTED,
+            f"this platform cannot read {filename or 'that file'}: "
             f"supported formats are {', '.join(SUPPORTED_EXTENSIONS)}",
         )
 
     documents = DocumentRepository(session)
     if await documents.count(base_id) >= settings.documents_per_base:
-        raise HTTPException(
+        raise ApiError(
             status.HTTP_409_CONFLICT,
-            detail=f"this knowledge base already holds {settings.documents_per_base} documents",
+            ErrorCode.DOCUMENTS_PER_BASE_EXCEEDED,
+            f"this knowledge base already holds {settings.documents_per_base} documents",
         )
 
     data = await _read_capped(file, settings.document_max_bytes)
     if not data:
         # It can only ever end as ``failed`` — there is nothing to extract — so the operator
         # is told now rather than by a row in a list minutes later.
-        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, detail="the file is empty")
+        raise ApiError(
+            status.HTTP_422_UNPROCESSABLE_CONTENT, ErrorCode.DOCUMENT_EMPTY, "the file is empty"
+        )
 
     storage = LocalStorage(settings.knowledge_storage_root)
     # The file first: a row pointing at a file that was never written fails ingestion for a
@@ -280,8 +293,10 @@ async def upload_document(base_id: uuid.UUID, file: UploadFile, session: Session
         logger.exception("knowledge.ingestion_not_queued", document_id=document_id)
         await DocumentRepository(session).mark_failed(row.id, INGESTION_NOT_QUEUED)
         await session.commit()
-        raise HTTPException(
-            status.HTTP_503_SERVICE_UNAVAILABLE, detail=INGESTION_NOT_QUEUED
+        raise ApiError(
+            status.HTTP_503_SERVICE_UNAVAILABLE,
+            ErrorCode.INGESTION_NOT_QUEUED,
+            INGESTION_NOT_QUEUED,
         ) from exc
 
     return _document_out(row)
@@ -308,9 +323,10 @@ async def _read_capped(file: UploadFile, limit: int) -> bytes:
     while chunk := await file.read(64 * 1024):
         size += len(chunk)
         if size > limit:
-            raise HTTPException(
+            raise ApiError(
                 status.HTTP_413_CONTENT_TOO_LARGE,
-                detail=f"the file is larger than the {limit} byte ceiling",
+                ErrorCode.DOCUMENT_TOO_LARGE,
+                f"the file is larger than the {limit} byte ceiling",
             )
         chunks.append(chunk)
     return b"".join(chunks)
@@ -329,7 +345,7 @@ async def delete_document(base_id: uuid.UUID, document_id: uuid.UUID, session: S
     # The base is in the ``WHERE`` as well as the id: a document addressed through a base it
     # does not belong to is not found, rather than deleted from somewhere else.
     if row is None or row.knowledge_base_id != base_id:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, detail=DOCUMENT_NOT_FOUND)
+        raise ApiError(status.HTTP_404_NOT_FOUND, ErrorCode.DOCUMENT_NOT_FOUND, DOCUMENT_NOT_FOUND)
 
     await documents.delete(row)
     await session.commit()

@@ -28,11 +28,12 @@ import uuid
 from datetime import UTC, datetime
 
 import structlog
-from fastapi import APIRouter, HTTPException, status
+from fastapi import APIRouter, status
 from fastapi.concurrency import run_in_threadpool
 from sqlalchemy.exc import IntegrityError
 
 from enxame.api.deps import SessionDep
+from enxame.api.errors import ApiError, ErrorCode
 from enxame.api.routes.agents import AGENT_NOT_ACTIVE, AGENT_NOT_FOUND, enqueue_run
 from enxame.api.schemas import (
     CronPreview,
@@ -121,12 +122,18 @@ async def create_trigger(payload: TriggerCreate, session: SessionDep) -> Trigger
         # Checked rather than left to the foreign key: an ``IntegrityError`` does not carry
         # which constraint refused in any form this layer can read, so the handler below
         # would answer with the wrong sentence.
-        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, detail=AGENT_NOT_FOUND)
+        raise ApiError(
+            status.HTTP_422_UNPROCESSABLE_CONTENT, ErrorCode.AGENT_NOT_FOUND, AGENT_NOT_FOUND
+        )
     if (
         payload.source_agent_id is not None
         and await agents.get_row(payload.source_agent_id) is None
     ):
-        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, detail="source agent not found")
+        raise ApiError(
+            status.HTTP_422_UNPROCESSABLE_CONTENT,
+            ErrorCode.SOURCE_AGENT_NOT_FOUND,
+            "source agent not found",
+        )
 
     warning = None
     if payload.type is TriggerType.AGENT_COMPLETION and payload.source_agent_id is not None:
@@ -159,8 +166,10 @@ async def create_trigger(payload: TriggerCreate, session: SessionDep) -> Trigger
         await session.commit()
     except IntegrityError as exc:
         await session.rollback()
-        raise HTTPException(
-            status.HTTP_409_CONFLICT, detail="the trigger conflicts with one already stored"
+        raise ApiError(
+            status.HTTP_409_CONFLICT,
+            ErrorCode.TRIGGER_CONFLICT,
+            "the trigger conflicts with one already stored",
         ) from exc
 
     if warning:
@@ -172,7 +181,7 @@ async def create_trigger(payload: TriggerCreate, session: SessionDep) -> Trigger
 async def get_trigger(trigger_id: uuid.UUID, session: SessionDep) -> TriggerOut:
     row = await TriggerRepository(session).get(trigger_id)
     if row is None:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, detail=TRIGGER_NOT_FOUND)
+        raise ApiError(status.HTTP_404_NOT_FOUND, ErrorCode.TRIGGER_NOT_FOUND, TRIGGER_NOT_FOUND)
     return _out(row)
 
 
@@ -184,7 +193,7 @@ async def patch_trigger(
     repo = TriggerRepository(session)
     row = await repo.get(trigger_id)
     if row is None:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, detail=TRIGGER_NOT_FOUND)
+        raise ApiError(status.HTTP_404_NOT_FOUND, ErrorCode.TRIGGER_NOT_FOUND, TRIGGER_NOT_FOUND)
 
     changes = payload.model_dump(exclude_unset=True)
     for field, value in changes.items():
@@ -202,7 +211,9 @@ async def patch_trigger(
             )
         except ScheduleError as exc:
             await session.rollback()
-            raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc)) from exc
+            raise ApiError(
+                status.HTTP_422_UNPROCESSABLE_CONTENT, ErrorCode.SCHEDULE_INVALID, str(exc)
+            ) from exc
 
     await session.commit()
     return _out(row)
@@ -219,7 +230,7 @@ async def delete_trigger(trigger_id: uuid.UUID, session: SessionDep) -> None:
     repo = TriggerRepository(session)
     row = await repo.get(trigger_id)
     if row is None:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, detail=TRIGGER_NOT_FOUND)
+        raise ApiError(status.HTTP_404_NOT_FOUND, ErrorCode.TRIGGER_NOT_FOUND, TRIGGER_NOT_FOUND)
     await repo.delete(row)
     await session.commit()
 
@@ -239,16 +250,20 @@ async def fire_trigger(
     """
     row = await TriggerRepository(session).get(trigger_id)
     if row is None:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, detail=TRIGGER_NOT_FOUND)
+        raise ApiError(status.HTTP_404_NOT_FOUND, ErrorCode.TRIGGER_NOT_FOUND, TRIGGER_NOT_FOUND)
 
     outcome = await fire(session, row, {"payload": payload.payload}, publish=publish)
     if outcome.refusal == trigger_firing.AGENT_NOT_ACTIVE:
-        raise HTTPException(status.HTTP_409_CONFLICT, detail=AGENT_NOT_ACTIVE)
+        raise ApiError(status.HTTP_409_CONFLICT, ErrorCode.AGENT_NOT_ACTIVE, AGENT_NOT_ACTIVE)
     if outcome.refusal == trigger_firing.RUN_NOT_QUEUED:
-        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, detail=outcome.refusal)
+        raise ApiError(
+            status.HTTP_503_SERVICE_UNAVAILABLE, ErrorCode.RUN_NOT_QUEUED, outcome.refusal or ""
+        )
     if outcome.run is None:
-        raise HTTPException(
-            status.HTTP_500_INTERNAL_SERVER_ERROR, detail=outcome.refusal or TRIGGER_NOT_FOUND
+        raise ApiError(
+            status.HTTP_500_INTERNAL_SERVER_ERROR,
+            ErrorCode.FIRING_FAILED,
+            outcome.refusal or TRIGGER_NOT_FOUND,
         )
     return {"run_id": str(outcome.run.id), "status": outcome.run.status}
 
@@ -268,9 +283,9 @@ async def regenerate_token(trigger_id: uuid.UUID, session: SessionDep) -> Trigge
     repo = TriggerRepository(session)
     row = await repo.get(trigger_id)
     if row is None:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, detail=TRIGGER_NOT_FOUND)
+        raise ApiError(status.HTTP_404_NOT_FOUND, ErrorCode.TRIGGER_NOT_FOUND, TRIGGER_NOT_FOUND)
     if row.type != str(TriggerType.WEBHOOK):
-        raise HTTPException(status.HTTP_409_CONFLICT, detail=NOT_A_WEBHOOK)
+        raise ApiError(status.HTTP_409_CONFLICT, ErrorCode.TRIGGER_NOT_A_WEBHOOK, NOT_A_WEBHOOK)
 
     row.webhook_token = new_webhook_token()
     await session.commit()
@@ -293,5 +308,7 @@ async def preview_cron(payload: CronPreview) -> CronPreviewOut:
     except ScheduleError as exc:
         # Reachable despite the validators: an expression can be well formed and still name
         # no instant that exists — 30 February, or a minute the zone deletes every year.
-        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc)) from exc
+        raise ApiError(
+            status.HTTP_422_UNPROCESSABLE_CONTENT, ErrorCode.SCHEDULE_INVALID, str(exc)
+        ) from exc
     return CronPreviewOut(occurrences=occurrences)

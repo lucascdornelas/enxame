@@ -27,6 +27,7 @@ from sqlalchemy import text
 
 from enxame.adapters.chat_models import PROVIDERS, configured_providers
 from enxame.adapters.redis_bus import RedisEventBus
+from enxame.api.errors import ApiError, handle_api_error
 from enxame.api.routes import agents, hooks, knowledge, providers, runs, tools, triggers
 from enxame.config import get_settings
 from enxame.db.base import get_engine
@@ -166,6 +167,12 @@ def create_app() -> FastAPI:
         allow_methods=["*"],
         allow_headers=["*"],
     )
+
+    # Registered before the routers only for readability; Starlette consults the registry at
+    # request time, so order buys nothing. What it must not do is stay unregistered — an
+    # ``ApiError`` with no handler is a 500 with a stack trace where a 409 belonged, which is
+    # what ``tests/unit/test_api_errors.py`` builds the real application to rule out.
+    app.add_exception_handler(ApiError, handle_api_error)
 
     app.include_router(tools.router, prefix=API_PREFIX)
     app.include_router(agents.router, prefix=API_PREFIX)

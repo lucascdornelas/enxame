@@ -952,6 +952,7 @@ async def test_reading_a_run_that_is_not_there_is_a_404(api: ModuleType) -> None
 
     assert response.status_code == 404
     assert response.json()["detail"] == "run not found"
+    assert response.json()["code"] == "run_not_found"
 
 
 async def test_streaming_a_run_that_is_not_there_is_a_404(
@@ -973,6 +974,7 @@ async def test_streaming_a_run_that_is_not_there_is_a_404(
 
     assert response.status_code == 404
     assert response.json()["detail"] == "run not found"
+    assert response.json()["code"] == "run_not_found"
 
 
 async def test_the_stream_starts_from_the_last_event_the_client_saw(

@@ -21,11 +21,12 @@ from __future__ import annotations
 import uuid
 
 import structlog
-from fastapi import APIRouter, HTTPException, status
+from fastapi import APIRouter, status
 from fastapi.concurrency import run_in_threadpool
 from sqlalchemy.exc import IntegrityError
 
 from enxame.api.deps import SessionDep
+from enxame.api.errors import ApiError, ErrorCode
 from enxame.api.schemas import (
     AgentCreate,
     AgentList,
@@ -158,9 +159,10 @@ async def create_agent(payload: AgentCreate, session: SessionDep) -> AgentOut:
     known = await ToolRepository(session).existing_ids(payload.tool_ids)
     unknown = sorted(str(tool_id) for tool_id in payload.tool_ids if tool_id not in known)
     if unknown:
-        raise HTTPException(
+        raise ApiError(
             status.HTTP_422_UNPROCESSABLE_CONTENT,
-            detail="no tool is registered under: " + ", ".join(unknown),
+            ErrorCode.UNKNOWN_TOOL_IDS,
+            "no tool is registered under: " + ", ".join(unknown),
         )
 
     # The same check for the bases, and one more on top of it. Existence is refused for the
@@ -172,14 +174,17 @@ async def create_agent(payload: AgentCreate, session: SessionDep) -> AgentOut:
         str(base_id) for base_id in payload.knowledge_base_ids if str(base_id) not in attached
     )
     if missing:
-        raise HTTPException(
+        raise ApiError(
             status.HTTP_422_UNPROCESSABLE_CONTENT,
-            detail="no knowledge base is registered under: " + ", ".join(missing),
+            ErrorCode.UNKNOWN_KNOWLEDGE_BASES,
+            "no knowledge base is registered under: " + ", ".join(missing),
         )
     try:
         one_embedding(bases)
     except MixedEmbeddingModelsError as exc:
-        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc)) from exc
+        raise ApiError(
+            status.HTTP_422_UNPROCESSABLE_CONTENT, ErrorCode.MIXED_EMBEDDING_MODELS, str(exc)
+        ) from exc
 
     try:
         row = await AgentRepository(session).create(
@@ -202,8 +207,10 @@ async def create_agent(payload: AgentCreate, session: SessionDep) -> AgentOut:
         # cost against a window that requires someone to delete a tool in the same instant
         # as an agent is created to claim it.
         await session.rollback()
-        raise HTTPException(
-            status.HTTP_409_CONFLICT, detail="an agent with that name already exists"
+        raise ApiError(
+            status.HTTP_409_CONFLICT,
+            ErrorCode.AGENT_NAME_TAKEN,
+            "an agent with that name already exists",
         ) from exc
 
     return _out(row)
@@ -213,7 +220,7 @@ async def create_agent(payload: AgentCreate, session: SessionDep) -> AgentOut:
 async def get_agent(agent_id: uuid.UUID, session: SessionDep) -> AgentOut:
     row = await AgentRepository(session).get_row(agent_id)
     if row is None:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, detail=AGENT_NOT_FOUND)
+        raise ApiError(status.HTTP_404_NOT_FOUND, ErrorCode.AGENT_NOT_FOUND, AGENT_NOT_FOUND)
     return _out(row)
 
 
@@ -234,7 +241,7 @@ async def patch_agent(agent_id: uuid.UUID, payload: AgentPatch, session: Session
     """
     row = await AgentRepository(session).get_row(agent_id)
     if row is None:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, detail=AGENT_NOT_FOUND)
+        raise ApiError(status.HTTP_404_NOT_FOUND, ErrorCode.AGENT_NOT_FOUND, AGENT_NOT_FOUND)
 
     fields = payload.model_dump(exclude_unset=True)
     for field, value in fields.items():
@@ -258,13 +265,13 @@ async def run_agent(agent_id: uuid.UUID, payload: RunCreate, session: SessionDep
     """Record a run and hand it to a worker. 202: nothing has executed when this returns."""
     agent = await AgentRepository(session).get_row(agent_id)
     if agent is None:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, detail=AGENT_NOT_FOUND)
+        raise ApiError(status.HTTP_404_NOT_FOUND, ErrorCode.AGENT_NOT_FOUND, AGENT_NOT_FOUND)
     # ``!= "active"`` rather than ``== "paused"``, matching ``RunExecutor`` exactly. This is
     # a refusal gate: read as an equality it starts running the agents it was written to
     # stop on the day a third status arrives — archived, over budget — and the two gates
     # would begin disagreeing about the same agent, one refusing and one not.
     if agent.status != "active":
-        raise HTTPException(status.HTTP_409_CONFLICT, detail=AGENT_NOT_ACTIVE)
+        raise ApiError(status.HTTP_409_CONFLICT, ErrorCode.AGENT_NOT_ACTIVE, AGENT_NOT_ACTIVE)
 
     run = await RunRepository(session).create(agent_id, payload.input)
     # Committed before the task is published, not after. A worker can claim the run between
@@ -292,7 +299,9 @@ async def run_agent(agent_id: uuid.UUID, payload: RunCreate, session: SessionDep
         # already executing it.
         if await RunRepository(session).abandon(run.id, RUN_NOT_QUEUED):
             await session.commit()
-            raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, detail=RUN_NOT_QUEUED) from exc
+            raise ApiError(
+                status.HTTP_503_SERVICE_UNAVAILABLE, ErrorCode.RUN_NOT_QUEUED, RUN_NOT_QUEUED
+            ) from exc
         # It was no longer pending, so the message did reach the broker and a worker has
         # already started the run — the call raised on something that happened afterwards.
         # Reporting failure here would send the operator to resubmit work that is running,

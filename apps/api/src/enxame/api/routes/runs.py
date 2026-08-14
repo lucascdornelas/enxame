@@ -54,11 +54,12 @@ from contextlib import asynccontextmanager
 from typing import Annotated
 
 import structlog
-from fastapi import APIRouter, Header, HTTPException, Query, status
+from fastapi import APIRouter, Header, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
 from sse_starlette.sse import EventSourceResponse
 
 from enxame.api.deps import BusDep, SessionDep
+from enxame.api.errors import ApiError, ErrorCode
 from enxame.api.pagination import decode_cursor, encode_cursor
 from enxame.api.schemas import RunList, RunOut, RunStatusOut, RunStepOut
 from enxame.db.base import get_session_factory
@@ -335,8 +336,10 @@ async def list_runs(
             # 400 rather than starting from the top. A client walking ``next_cursor`` that
             # was quietly handed the first page again would loop for ever over the same rows
             # — a failure that looks like working software, and the harder one to notice.
-            raise HTTPException(
-                status.HTTP_400_BAD_REQUEST, detail="cursor is not one this API issued"
+            raise ApiError(
+                status.HTTP_400_BAD_REQUEST,
+                ErrorCode.CURSOR_INVALID,
+                "cursor is not one this API issued",
             )
 
     page = await RunRepository(session).list(agent_id, after, limit)
@@ -367,7 +370,7 @@ async def get_run(run_id: uuid.UUID, session: SessionDep) -> RunOut:
     repo = RunRepository(session)
     row = await repo.get(run_id)
     if row is None:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, detail=RUN_NOT_FOUND)
+        raise ApiError(status.HTTP_404_NOT_FOUND, ErrorCode.RUN_NOT_FOUND, RUN_NOT_FOUND)
     return _out(row, [_step_out(step) for step in await repo.list_steps(run_id)])
 
 
@@ -384,7 +387,7 @@ async def stream_run(
     and the only way left to say it is a frame nobody has agreed on.
     """
     if await read_state(run_id) is None:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, detail=RUN_NOT_FOUND)
+        raise ApiError(status.HTTP_404_NOT_FOUND, ErrorCode.RUN_NOT_FOUND, RUN_NOT_FOUND)
     return EventSourceResponse(
         run_event_stream(run_id, bus, after=_resume_from(last_event_id)), ping=PING_SECONDS
     )

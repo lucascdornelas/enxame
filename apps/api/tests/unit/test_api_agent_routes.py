@@ -255,6 +255,7 @@ async def test_getting_an_agent_that_is_not_there_is_a_404(api: ModuleType) -> N
 
     assert response.status_code == 404
     assert response.json()["detail"] == "agent not found"
+    assert response.json()["code"] == "agent_not_found"
 
 
 async def test_the_agent_page_shows_a_tool_that_is_attached_but_switched_off(
@@ -335,6 +336,7 @@ async def test_naming_a_base_that_does_not_exist_is_refused_by_id(api: ModuleTyp
 
     assert response.status_code == 422
     assert str(BASE_ID) in response.json()["detail"]
+    assert response.json()["code"] == "unknown_knowledge_bases"
 
 
 async def test_two_bases_on_different_embedding_models_are_refused(api: ModuleType) -> None:
@@ -356,6 +358,7 @@ async def test_two_bases_on_different_embedding_models_are_refused(api: ModuleTy
 
     assert response.status_code == 422
     assert "same embedding model" in response.json()["detail"]
+    assert response.json()["code"] == "mixed_embedding_models"
 
 
 async def test_creating_an_agent_never_takes_a_column_from_the_body(api: ModuleType) -> None:
@@ -405,6 +408,7 @@ async def test_a_duplicate_name_is_a_conflict(api: ModuleType) -> None:
 
     assert response.status_code == 409
     assert response.json()["detail"] == "an agent with that name already exists"
+    assert response.json()["code"] == "agent_name_taken"
     assert session.calls[-1] == "rollback"
 
 
@@ -427,6 +431,7 @@ async def test_naming_a_tool_that_is_not_registered_is_not_reported_as_a_name_co
 
     assert response.status_code == 422
     assert str(MISSING_TOOL_ID) in response.json()["detail"]
+    assert response.json()["code"] == "unknown_tool_ids"
     # Nothing was written, and no transaction was opened to write it.
     assert session.added == []
     assert session.calls == []
@@ -568,6 +573,7 @@ async def test_an_agent_that_is_not_active_does_not_run(
 
     assert response.status_code == 409
     assert response.json()["detail"] == "agent_paused"
+    assert response.json()["code"] == "agent_not_active"
     assert queue == []
     assert session.added == []
 
@@ -612,6 +618,7 @@ async def test_a_run_that_could_not_be_queued_is_failed_rather_than_left_pending
 
     assert response.status_code == 503
     assert response.json()["detail"] == routes.RUN_NOT_QUEUED
+    assert response.json()["code"] == "run_not_queued"
     assert session.calls == ["flush", "commit", "abandon", "commit"]
 
 

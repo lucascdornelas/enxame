@@ -255,6 +255,7 @@ async def test_a_paused_agent_is_refused_the_way_the_manual_route_refuses(
 
     assert response.status_code == 409
     assert response.json()["detail"] == "agent_paused"
+    assert response.json()["code"] == "agent_not_active"
 
 
 async def test_a_body_over_the_ceiling_is_refused(

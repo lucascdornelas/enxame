@@ -39,14 +39,24 @@ const BROWSER_BASE = "/api";
 
 const RUNS_ARE_TERMINAL_IN = ["succeeded", "failed", "exhausted", "cancelled"];
 
-/** A response the API refused, carrying the status so a caller can tell 409 from 500. */
+/**
+ * A response the API refused, carrying the status so a caller can tell 409 from 500.
+ *
+ * `code` is the API's stable name for the *condition* (`api/errors.py`), and it is what the
+ * interface translates — the message beside it is English and always will be, because the
+ * project keeps its source in one language. It is optional because not every refusal has
+ * one: FastAPI raises its own for an unknown path, a proxy can answer with an HTML page, and
+ * a crashed worker can answer with nothing at all. Those fall back to the message.
+ */
 export class ApiError extends Error {
   readonly status: number;
+  readonly code?: string;
 
-  constructor(status: number, message: string) {
+  constructor(status: number, message: string, code?: string) {
     super(message);
     this.name = "ApiError";
     this.status = status;
+    this.code = code;
   }
 }
 
@@ -117,11 +127,30 @@ function fieldError(error: unknown): string {
   return where ? `${where}: ${why}` : why;
 }
 
+/** The API's error code, when the body is ours and carries one. */
+function codeOf(body: string): string | undefined {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(body);
+  } catch {
+    return undefined;
+  }
+  const code = (parsed as { code?: unknown } | null)?.code;
+  // The type check is not paranoia about our own API: this body can also come from a proxy,
+  // a gateway, or anything else that answers on the way. A non-string reaching a dictionary
+  // lookup reads as a missing translation rather than as a malformed response, which is the
+  // harder of the two to notice.
+  return typeof code === "string" ? code : undefined;
+}
+
 async function failure(response: Response): Promise<ApiError> {
-  const message = describe(await response.text());
+  // Read once: `Response.text()` consumes the stream, so the two extractions below work off
+  // the same string rather than off a body the second call would find already used.
+  const body = await response.text();
+  const message = describe(body);
   // A last resort rather than a normal path: an empty 500 from a crashed worker still has to
   // read as something. The status is on the error either way.
-  return new ApiError(response.status, message || `HTTP ${response.status}`);
+  return new ApiError(response.status, message || `HTTP ${response.status}`, codeOf(body));
 }
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {

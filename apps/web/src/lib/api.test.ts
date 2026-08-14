@@ -315,6 +315,36 @@ describe("failures", () => {
 
     expect(error.message).toBe("HTTP 500");
   });
+
+  test("the API's code survives on the error, which is what gets translated", async () => {
+    respondWith(json({ detail: "the tool is in use by an agent", code: "tool_in_use" }, 409));
+
+    const error = await refusal(api.deleteTool("t1"));
+
+    expect(error.code).toBe("tool_in_use");
+  });
+
+  test("a refusal with no code leaves it undefined rather than inventing one", async () => {
+    // FastAPI's own refusals — an unknown path, a method that is not allowed — carry no
+    // code, and neither does a proxy's HTML error page. `undefined` is what makes the
+    // translation table fall back to the sentence instead of matching some catch-all entry.
+    respondWith(json({ detail: "Not Found" }, 404));
+
+    const error = await refusal(api.listTools());
+
+    expect(error.code).toBeUndefined();
+  });
+
+  test("a code of the wrong type is treated as absent", async () => {
+    // Nothing upstream should send one, and that is the point: a number here would reach a
+    // dictionary lookup as `dict[3]` and read as a missing translation rather than as a
+    // malformed response.
+    respondWith(json({ detail: "odd", code: 3 }, 500));
+
+    const error = await refusal(api.listTools());
+
+    expect(error.code).toBeUndefined();
+  });
 });
 
 describe("run statuses", () => {

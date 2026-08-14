@@ -197,6 +197,18 @@ describe("sorting a thrown value", () => {
       source: "server",
       status: 409,
       detail: "a tool with that name already exists",
+      code: undefined,
+    });
+  });
+
+  test("the refusal carries the code the interface translates", () => {
+    expect(
+      failureFrom(new ApiError(409, "a tool with that name already exists", "tool_name_taken")),
+    ).toEqual({
+      source: "server",
+      status: 409,
+      detail: "a tool with that name already exists",
+      code: "tool_name_taken",
     });
   });
 

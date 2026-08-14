@@ -210,6 +210,10 @@ async def test_a_duplicate_name_is_a_conflict(api: ModuleType) -> None:
 
     assert response.status_code == 409
     assert response.json()["detail"] == "a tool with that name already exists"
+    # The code beside it is what the interface translates. Asserted next to the sentence
+    # rather than instead of it: the sentence is still the API's answer to a human reading a
+    # response by hand, and a route that stopped sending one would pass a code-only check.
+    assert response.json()["code"] == "tool_name_taken"
     assert session.calls[-1] == "rollback"
 
 
@@ -246,6 +250,7 @@ async def test_deleting_a_tool_that_is_not_there_is_a_404(api: ModuleType) -> No
 
     assert response.status_code == 404
     assert response.json()["detail"] == "tool not found"
+    assert response.json()["code"] == "tool_not_found"
 
 
 async def test_deleting_a_tool_an_agent_holds_is_a_conflict(api: ModuleType) -> None:
@@ -261,6 +266,7 @@ async def test_deleting_a_tool_an_agent_holds_is_a_conflict(api: ModuleType) -> 
 
     assert response.status_code == 409
     assert response.json()["detail"] == "the tool is in use by an agent"
+    assert response.json()["code"] == "tool_in_use"
     assert session.calls[-1] == "rollback"
 
 

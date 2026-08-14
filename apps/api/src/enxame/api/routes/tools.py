@@ -12,11 +12,12 @@ from __future__ import annotations
 
 import uuid
 
-from fastapi import APIRouter, HTTPException, status
+from fastapi import APIRouter, status
 from sqlalchemy.exc import IntegrityError
 
 from enxame.adapters.tool_dispatch import build_dispatcher
 from enxame.api.deps import SessionDep
+from enxame.api.errors import ApiError, ErrorCode
 from enxame.api.schemas import (
     ToolCreate,
     ToolList,
@@ -80,8 +81,10 @@ async def create_tool(payload: ToolCreate, session: SessionDep) -> ToolOut:
         # an agent's tool list is written against — so a collision is a client error to
         # correct, not a failure to report.
         await session.rollback()
-        raise HTTPException(
-            status.HTTP_409_CONFLICT, detail="a tool with that name already exists"
+        raise ApiError(
+            status.HTTP_409_CONFLICT,
+            ErrorCode.TOOL_NAME_TAKEN,
+            "a tool with that name already exists",
         ) from exc
 
     return _out(row)
@@ -105,7 +108,7 @@ async def patch_tool(tool_id: uuid.UUID, payload: ToolPatch, session: SessionDep
     repo = ToolRepository(session)
     row = await repo.get(tool_id)
     if row is None:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, detail=TOOL_NOT_FOUND)
+        raise ApiError(status.HTTP_404_NOT_FOUND, ErrorCode.TOOL_NOT_FOUND, TOOL_NOT_FOUND)
 
     for field, value in payload.model_dump(exclude_unset=True).items():
         setattr(row, field, value)
@@ -118,7 +121,7 @@ async def delete_tool(tool_id: uuid.UUID, session: SessionDep) -> None:
     repo = ToolRepository(session)
     row = await repo.get(tool_id)
     if row is None:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, detail=TOOL_NOT_FOUND)
+        raise ApiError(status.HTTP_404_NOT_FOUND, ErrorCode.TOOL_NOT_FOUND, TOOL_NOT_FOUND)
     try:
         await repo.delete(row)
         await session.commit()
@@ -126,8 +129,8 @@ async def delete_tool(tool_id: uuid.UUID, session: SessionDep) -> None:
         # ``agent_tools`` references the tool with ON DELETE RESTRICT, so the database
         # refuses rather than quietly stripping a capability from every agent holding it.
         await session.rollback()
-        raise HTTPException(
-            status.HTTP_409_CONFLICT, detail="the tool is in use by an agent"
+        raise ApiError(
+            status.HTTP_409_CONFLICT, ErrorCode.TOOL_IN_USE, "the tool is in use by an agent"
         ) from exc
 
 
@@ -150,7 +153,7 @@ async def test_tool(
     """
     row = await ToolRepository(session).get(tool_id)
     if row is None:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, detail=TOOL_NOT_FOUND)
+        raise ApiError(status.HTTP_404_NOT_FOUND, ErrorCode.TOOL_NOT_FOUND, TOOL_NOT_FOUND)
 
     dispatcher = build_dispatcher(DbStepReader(get_session_factory()))
     result = await dispatcher.execute(to_tool(row), payload.input, ToolContext())

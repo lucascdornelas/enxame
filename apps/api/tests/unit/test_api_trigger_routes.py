@@ -435,6 +435,7 @@ async def test_firing_a_trigger_of_a_paused_agent_is_refused(api: ModuleType) ->
 
     assert response.status_code == 409
     assert response.json()["detail"] == "agent_paused"
+    assert response.json()["code"] == "agent_not_active"
 
 
 async def test_regenerating_a_token_replaces_the_old_one(api: ModuleType) -> None:

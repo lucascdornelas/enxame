@@ -33,10 +33,18 @@ import {
   type TriggerType,
 } from "./api";
 
-/** Why a submission did not go through — and, the point of the type, whose problem it is. */
+/**
+ * Why a submission did not go through — and, the point of the type, whose problem it is.
+ *
+ * A server refusal carries `code` alongside the sentence: the API names conditions
+ * (`api/errors.py`), the interface names them in the operator's language, and `detail` is
+ * the English fallback for a condition nobody has translated yet. Only this variant has one
+ * — a field failure was composed here and is already in the right language, and a transport
+ * failure is the browser's own message about a request that never arrived.
+ */
 export type Failure =
   | { source: "field"; field: string; problem: string }
-  | { source: "server"; status: number; detail: string }
+  | { source: "server"; status: number; detail: string; code?: string }
   | { source: "transport"; detail: string };
 
 /** What the operator reads. One wording per source, so the three forms cannot drift. */
@@ -58,7 +66,7 @@ export function describeFailure(failure: Failure): string {
 /** Sort a thrown value into a failure. `ApiError` is the only one that answered at all. */
 export function failureFrom(error: unknown): Failure {
   if (error instanceof ApiError) {
-    return { source: "server", status: error.status, detail: error.message };
+    return { source: "server", status: error.status, detail: error.message, code: error.code };
   }
   // Everything else is the request never arriving — a dropped connection, a DNS failure,
   // the proxy route itself throwing. Deliberately not reported as a server refusal: there

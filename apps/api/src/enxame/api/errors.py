@@ -1,0 +1,119 @@
+"""Refusals that a machine can read as well as a person.
+
+Every refusal this API issues carries two things from here on: the sentence it always
+carried, in English, and a **code** — a short, stable identifier for the *condition*. The
+sentence is for whoever is reading a response by hand; the code is for the interface, which
+translates it into the operator's language.
+
+**Why the code is a sibling of ``detail`` and not its replacement.** The tidier design is
+``{"detail": {"code": …, "message": …}}``, and it breaks every client written against the
+first three phases at once — including this project's own web app, which reads ``detail`` as
+a string in `lib/forms.ts`. So the body grows a field instead of changing one:
+
+    {"detail": "a tool with that name already exists", "code": "tool_name_taken"}
+
+**Why not translate here.** The project's rule is that everything inside a source file is
+English (`CLAUDE.md`), and a server that formats sentences per language needs to know who is
+asking — a header, a preference, a fallback chain — for text the interface is better placed
+to own. The code is the seam: the API names conditions, the web names them in a language.
+
+**Why an enum rather than string literals at the raise sites.** The web keys a dictionary on
+these values, and nothing connects the two repositories. What can be checked on this side is
+that the vocabulary is enumerable and well spelled, which is what ``tests/unit/test_api_errors.py``
+does. A literal typed at a raise site is a code that exists for exactly one response and
+matches no entry anywhere.
+
+``HTTPException`` is deliberately still available and still used for refusals FastAPI itself
+raises. A response with no ``code`` is not a fault; it is a refusal nobody has had reason to
+name yet, and the web falls back to the sentence.
+"""
+
+from __future__ import annotations
+
+from enum import StrEnum
+
+from fastapi import Request
+from fastapi.responses import JSONResponse
+
+
+class ErrorCode(StrEnum):
+    """The conditions this API refuses on, named once.
+
+    Grouped by the resource that raises them. A code names the *condition*, not the status:
+    ``AGENT_NOT_FOUND`` is a 404 from ``/agents/{id}`` and a 422 from trigger registration —
+    same condition, different thing to do about it — and the interface wants one sentence for
+    both.
+    """
+
+    # --- agents -------------------------------------------------------------------
+    AGENT_NOT_FOUND = "agent_not_found"
+    AGENT_NOT_ACTIVE = "agent_not_active"
+    AGENT_NAME_TAKEN = "agent_name_taken"
+    UNKNOWN_TOOL_IDS = "unknown_tool_ids"
+    UNKNOWN_KNOWLEDGE_BASES = "unknown_knowledge_bases"
+    MIXED_EMBEDDING_MODELS = "mixed_embedding_models"
+
+    # --- runs ---------------------------------------------------------------------
+    RUN_NOT_FOUND = "run_not_found"
+    RUN_NOT_QUEUED = "run_not_queued"
+    CURSOR_INVALID = "cursor_invalid"
+
+    # --- tools --------------------------------------------------------------------
+    TOOL_NOT_FOUND = "tool_not_found"
+    TOOL_NAME_TAKEN = "tool_name_taken"
+    TOOL_IN_USE = "tool_in_use"
+
+    # --- triggers -----------------------------------------------------------------
+    TRIGGER_NOT_FOUND = "trigger_not_found"
+    TRIGGER_CONFLICT = "trigger_conflict"
+    TRIGGER_NOT_A_WEBHOOK = "trigger_not_a_webhook"
+    SOURCE_AGENT_NOT_FOUND = "source_agent_not_found"
+    SCHEDULE_INVALID = "schedule_invalid"
+    FIRING_FAILED = "firing_failed"
+
+    # --- knowledge ----------------------------------------------------------------
+    BASE_NOT_FOUND = "base_not_found"
+    BASE_NAME_TAKEN = "base_name_taken"
+    BASE_IN_USE = "base_in_use"
+    EMBEDDING_MODEL_NOT_SUPPORTED = "embedding_model_not_supported"
+    DOCUMENT_NOT_FOUND = "document_not_found"
+    DOCUMENT_FORMAT_UNSUPPORTED = "document_format_unsupported"
+    DOCUMENT_EMPTY = "document_empty"
+    DOCUMENT_TOO_LARGE = "document_too_large"
+    DOCUMENTS_PER_BASE_EXCEEDED = "documents_per_base_exceeded"
+    INGESTION_NOT_QUEUED = "ingestion_not_queued"
+
+    # --- webhook ingress ----------------------------------------------------------
+    WEBHOOK_NOT_FOUND = "webhook_not_found"
+    WEBHOOK_BODY_TOO_LARGE = "webhook_body_too_large"
+    WEBHOOK_BODY_NOT_JSON = "webhook_body_not_json"
+
+
+class ApiError(Exception):
+    """A refusal with a status, a code and a sentence.
+
+    Not a subclass of ``HTTPException``, and that is the whole design: FastAPI registers a
+    handler for that class, so inheriting would mean either overriding the framework's
+    handler for every refusal or having ours skipped depending on registration order. A
+    distinct type gets a distinct handler, and the two coexist.
+    """
+
+    def __init__(self, status_code: int, code: ErrorCode, message: str) -> None:
+        self.status_code = status_code
+        self.code = code
+        self.message = message
+        super().__init__(message)
+
+
+async def handle_api_error(request: Request, exc: Exception) -> JSONResponse:
+    """Render the refusal. ``exc`` is typed loosely because Starlette's registry is.
+
+    ``add_exception_handler`` types its handlers as ``(Request, Exception) -> Response``, so
+    the parameter cannot be narrowed in the signature however narrow the registration is.
+    The ``isinstance`` is what recovers the type for the two lines below; it can only fail if
+    this handler is registered for a second class, which is the mistake it would then name.
+    """
+    assert isinstance(exc, ApiError)
+    return JSONResponse(
+        status_code=exc.status_code, content={"detail": exc.message, "code": exc.code}
+    )

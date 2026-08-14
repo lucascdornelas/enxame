@@ -42,11 +42,12 @@ import json
 from typing import Annotated, Any
 
 import structlog
-from fastapi import APIRouter, Header, HTTPException, Request, status
+from fastapi import APIRouter, Header, Request, status
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse
 
 from enxame.api.deps import SessionDep
+from enxame.api.errors import ApiError, ErrorCode
 from enxame.api.routes.agents import enqueue_run
 from enxame.config import get_settings
 from enxame.db.repositories import TriggerRepository
@@ -84,14 +85,20 @@ async def read_capped_body(request: Request, limit: int) -> bytes:
     """
     declared = request.headers.get("content-length")
     if declared is not None and declared.isdigit() and int(declared) > limit:
-        raise HTTPException(status.HTTP_413_CONTENT_TOO_LARGE, detail=BODY_TOO_LARGE)
+        raise ApiError(
+            status.HTTP_413_CONTENT_TOO_LARGE, ErrorCode.WEBHOOK_BODY_TOO_LARGE, BODY_TOO_LARGE
+        )
 
     chunks: list[bytes] = []
     size = 0
     async for chunk in request.stream():
         size += len(chunk)
         if size > limit:
-            raise HTTPException(status.HTTP_413_CONTENT_TOO_LARGE, detail=BODY_TOO_LARGE)
+            raise ApiError(
+                status.HTTP_413_CONTENT_TOO_LARGE,
+                ErrorCode.WEBHOOK_BODY_TOO_LARGE,
+                BODY_TOO_LARGE,
+            )
         chunks.append(chunk)
     return b"".join(chunks)
 
@@ -107,7 +114,9 @@ def parse_payload(body: bytes) -> Any:
     try:
         return json.loads(body)
     except ValueError as exc:
-        raise HTTPException(status.HTTP_400_BAD_REQUEST, detail=BODY_NOT_JSON) from exc
+        raise ApiError(
+            status.HTTP_400_BAD_REQUEST, ErrorCode.WEBHOOK_BODY_NOT_JSON, BODY_NOT_JSON
+        ) from exc
 
 
 def idempotency_key(header: str | None, body: bytes) -> str:
@@ -139,7 +148,7 @@ async def receive(
             trigger_id=str(trigger.id) if trigger else None,
             reason="disabled" if trigger else "unknown_token",
         )
-        raise HTTPException(status.HTTP_404_NOT_FOUND, detail=HOOK_NOT_FOUND)
+        raise ApiError(status.HTTP_404_NOT_FOUND, ErrorCode.WEBHOOK_NOT_FOUND, HOOK_NOT_FOUND)
 
     outcome = await fire(
         session,
@@ -152,12 +161,16 @@ async def receive(
     if outcome.refusal == trigger_firing.AGENT_NOT_ACTIVE:
         # The same 409 the manual route answers, and the same word — an operator reading a
         # sender's error and an operator reading a rejected click should see one refusal.
-        raise HTTPException(status.HTTP_409_CONFLICT, detail=outcome.refusal)
+        raise ApiError(status.HTTP_409_CONFLICT, ErrorCode.AGENT_NOT_ACTIVE, outcome.refusal or "")
     if outcome.refusal == trigger_firing.RUN_NOT_QUEUED:
-        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, detail=outcome.refusal)
+        raise ApiError(
+            status.HTTP_503_SERVICE_UNAVAILABLE, ErrorCode.RUN_NOT_QUEUED, outcome.refusal or ""
+        )
     if outcome.run is None:
-        raise HTTPException(
-            status.HTTP_500_INTERNAL_SERVER_ERROR, detail=outcome.refusal or HOOK_NOT_FOUND
+        raise ApiError(
+            status.HTTP_500_INTERNAL_SERVER_ERROR,
+            ErrorCode.FIRING_FAILED,
+            outcome.refusal or HOOK_NOT_FOUND,
         )
 
     # 202 for a run that was created, 200 for one a previous delivery of the same key already
