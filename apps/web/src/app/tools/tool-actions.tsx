@@ -62,6 +62,22 @@ export function ToolActions({ tool }: { tool: Tool }) {
     }
   }
 
+  async function toggleEnabled() {
+    if (pending) return;
+    setPending(true);
+    setError(null);
+    try {
+      await api.patchTool(id, { enabled: !tool.enabled });
+      router.refresh();
+    } catch (thrown) {
+      // Reported rather than dropped. The kill switch failing silently leaves a tool an
+      // operator believes is off, which is the whole thing this button exists to prevent.
+      setError(describeFailure(failureFrom(thrown), t));
+    } finally {
+      setPending(false);
+    }
+  }
+
   async function remove() {
     if (pending) return;
     // A tool is deleted by one click on a row among rows, and nothing brings it back.
@@ -103,7 +119,7 @@ export function ToolActions({ tool }: { tool: Tool }) {
         </button>
         <button
           type="button"
-          onClick={() => void api.patchTool(id, { enabled: !tool.enabled }).then(router.refresh)}
+          onClick={toggleEnabled}
           disabled={pending}
           className="rounded border border-foreground/20 px-3 py-1 text-sm disabled:opacity-50"
         >
