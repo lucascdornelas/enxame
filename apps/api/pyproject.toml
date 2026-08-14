@@ -37,6 +37,10 @@ dependencies = [
     # Text extraction, one library per format the platform accepts.
     "pypdf>=5.1",
     "python-docx>=1.1",
+    # Multipart parsing, which FastAPI requires *at import* to declare an ``UploadFile``
+    # parameter — not at request time. Without it the whole application fails to build, so a
+    # missing dependency here takes out `/health` as well.
+    "python-multipart>=0.0.32",
 ]
 
 [dependency-groups]

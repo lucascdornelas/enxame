@@ -37,6 +37,7 @@ from enxame.config import get_settings
 from enxame.domain.models import (
     CONFIG_BY_KIND,
     TRANSFORM_INPUT_SCHEMA,
+    Hit,
     RunStatus,
     ToolKind,
     TriggerType,
@@ -632,3 +633,87 @@ class RunStatusOut(BaseModel):
 
     status: str
     iterations: int
+
+
+class KnowledgeBaseCreate(BaseModel):
+    """A new base, and the one thing a client may not send: the dimension.
+
+    ``embedding_dim`` is resolved from the model by ``adapters.embedders.dimensions_of``. A
+    client-supplied width would be a second answer to a question the registry already
+    answers, and the two would disagree exactly where it matters — vectors of one width in
+    the table of another, which is a ``CHECK`` violation at best and a silent mismatch at
+    worst.
+
+    Provider and model default to the deployment's, read per request for the reason
+    ``AgentCreate`` reads its own defaults per request: a literal here would be frozen into
+    the OpenAPI document at import and would ignore the operator's `.env`.
+    """
+
+    name: str = Field(min_length=1, max_length=128)
+    # Read by the agent when deciding whether to search, so it carries the same weight as a
+    # tool's description — a minimum length because an empty one leaves the model no basis
+    # for choosing the base at all.
+    description: str = Field(min_length=1)
+    embedding_provider: str | None = None
+    embedding_model: str | None = None
+
+    @model_validator(mode="before")
+    @classmethod
+    def fall_back_to_this_deployments_defaults(cls, data: Any) -> Any:
+        if not isinstance(data, dict):
+            return data
+        settings = get_settings()
+        return {
+            **data,
+            "embedding_provider": data.get("embedding_provider")
+            or settings.default_embedding_provider,
+            "embedding_model": data.get("embedding_model") or settings.default_embedding_model,
+        }
+
+
+class KnowledgeBaseOut(BaseModel):
+    id: str
+    name: str
+    description: str
+    embedding_provider: str
+    embedding_model: str
+    embedding_dim: int
+    # An aggregate rather than a column. A stored counter would be a second answer to a
+    # question the rows already answer, and the two drift the first time a document is
+    # deleted by anything that forgets to decrement it.
+    document_count: int
+    created_at: datetime
+
+
+class KnowledgeBaseList(BaseModel):
+    items: list[KnowledgeBaseOut]
+
+
+class DocumentOut(BaseModel):
+    id: str
+    filename: str
+    content_type: str
+    size_bytes: int
+    # The four of §5.4.1, and ``error`` beside it. Together they are what makes ingestion
+    # observable: a file that failed extraction is otherwise indistinguishable from one still
+    # being processed, and the base answers an empty search with no explanation.
+    status: str
+    error: str | None
+    chunk_count: int
+    created_at: datetime
+
+
+class DocumentList(BaseModel):
+    items: list[DocumentOut]
+
+
+class SearchResponse(BaseModel):
+    """The debug search, in the same shape the agent's tool returns (§4.6).
+
+    One shape for both readers. An operator comparing what the screen shows against what a
+    run's ``retrieval`` step recorded is comparing like with like — which is the entire point
+    of having a debug search at all.
+    """
+
+    query: str
+    hits: list[Hit]

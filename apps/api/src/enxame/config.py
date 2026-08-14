@@ -70,6 +70,15 @@ class Settings(BaseSettings):
     # ever named by a request.
     knowledge_storage_root: str = "/data/files"
 
+    # The two upload ceilings of §7.3.4, applied by the route that accepts the file.
+    #
+    # The size is the one with teeth: the bytes are read into the process before anything can
+    # look at them, and a 20 MiB file is also minutes of embedding on the worker it shares
+    # with every scheduled run. The per-base count is a bound on the same thing seen from the
+    # other end — a base nobody meant to fill.
+    document_max_bytes: int = 20 * 1024 * 1024
+    documents_per_base: int = 200
+
     # The ingestion's own ceiling, separate from a run's and much larger.
     #
     # It shares a worker with ``execute_run`` (§5.4.1 and the phase 3 plan: separate queues are

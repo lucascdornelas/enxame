@@ -597,15 +597,40 @@ requisição derrubaria a execução inteira — com o erro da execução nomean
 busca. Agora ela devolve `ERROR_PREFIX + motivo`, o mesmo formato de fio que o runtime já
 decodifica como `is_error`.
 
-## Task 11: Rotas de conhecimento
+## Task 11: Rotas de conhecimento — **feito**
 
-**Arquivos:** `api/routes/knowledge.py`, `api/schemas.py`
+**Arquivos:** `api/routes/knowledge.py`, `api/schemas.py`, `api/main.py`, `config.py`,
+`db/repositories.py`, `.env.example`
 
-`GET`/`POST` `/knowledge-bases`, `POST /knowledge-bases/{id}/documents` (multipart, enfileira a
-ingestão), `GET /knowledge-bases/{id}/search` (depuração).
+- [x] `GET`/`POST` `/knowledge-bases`, `POST /knowledge-bases/{id}/documents` (multipart,
+  enfileira a ingestão), `GET /knowledge-bases/{id}/search` (depuração).
+- [x] Os limites da §7.3.4 que a Task 9 adiou: `DOCUMENT_MAX_BYTES` (20 MiB) e
+  `DOCUMENTS_PER_BASE` (200), aplicados por esta rota, que é quem recusa o upload.
 
 **Troca de modelo de embedding é destrutiva** (§4.5): invalida todos os vetores e exige
-reprocessamento. Tratar como tal — não é um `PATCH` comum.
+reprocessamento. Tratar como tal — não é um `PATCH` comum. **Resolvido não oferecendo rota
+nenhuma de edição.** Base cadastrada no modelo errado se apaga e se cria de novo, que é a mesma
+quantidade de reprocessamento dita honestamente. Um `PATCH` que aceitasse os outros campos
+convidaria a pergunta "e por que não este?" toda vez.
+
+**Três rotas além do que o plano listou**, cada uma porque a alternativa era um beco:
+
+- `GET /knowledge-bases/{id}/documents` — a tela da Task 12 precisa do status por documento;
+  sem ela não há o que renderizar.
+- `DELETE /knowledge-bases/{id}/documents/{id}` — "reprocessar é reenviar" (§5.4.1) enche a
+  base de falhas que alguém já corrigiu, e nada as tirava.
+- `DELETE /knowledge-bases/{id}` — é a **única** forma de corrigir uma base cadastrada no modelo
+  de embedding errado, dado que não há edição. Recusa com 409 quando um agente a segura
+  (`RESTRICT`), como `DELETE /tools/{id}` já faz.
+
+**Uma dependência que faltava e derrubaria tudo:** `python-multipart`. O FastAPI a exige no
+*import* para declarar um parâmetro `UploadFile`, não no request — sem ela a aplicação inteira
+falha ao subir, inclusive o `/health`, que é o endpoint que existe para dizer o que quebrou.
+
+**O teto de tamanho é honesto sobre o que é.** Lê em pedaços com total corrente, então um
+arquivo muito acima do teto custa um pedaço de memória em vez de todo ele — mas quando o
+handler roda, o Starlette já recebeu o corpo multipart inteiro. É um teto sobre o que o
+processo segura e o worker será mandado embutir, não sobre o que o socket aceita.
 
 ## Task 12: Upload através do proxy do web, e a tela (F3.6)
 

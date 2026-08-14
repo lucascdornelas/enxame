@@ -342,6 +342,35 @@ class KnowledgeBaseRepository:
         found = {row.id: to_knowledge_base(row) for row in result.scalars()}
         return [found[base_id] for base_id in dict.fromkeys(base_ids) if base_id in found]
 
+    async def list_with_counts(self) -> list[tuple[KnowledgeBaseRow, int]]:
+        """Every base, newest first, each with how many documents it holds.
+
+        An outer join and a count rather than a stored counter on the base: the rows already
+        answer the question, and a counter is a second answer that drifts the first time
+        something deletes a document without decrementing it. ``LEFT`` so a base with no
+        documents is still listed — which is exactly the base an operator is looking at when
+        they wonder why their agent found nothing.
+        """
+        result = await self._session.execute(
+            select(KnowledgeBaseRow, func.count(DocumentRow.id))
+            .outerjoin(DocumentRow, DocumentRow.knowledge_base_id == KnowledgeBaseRow.id)
+            .group_by(KnowledgeBaseRow.id)
+            .order_by(KnowledgeBaseRow.created_at.desc())
+        )
+        return [(row, count) for row, count in result]
+
+    async def get(self, base_id: uuid.UUID) -> KnowledgeBaseRow | None:
+        return await self._session.get(KnowledgeBaseRow, base_id)
+
+    async def create(self, **fields: Any) -> KnowledgeBaseRow:
+        row = KnowledgeBaseRow(**fields)
+        self._session.add(row)
+        await self._session.flush()
+        return row
+
+    async def delete(self, row: KnowledgeBaseRow) -> None:
+        await self._session.delete(row)
+
 
 class AgentRepository:
     def __init__(self, session: AsyncSession) -> None:
@@ -716,6 +745,33 @@ class DocumentRepository:
 
     def __init__(self, session: AsyncSession) -> None:
         self._session = session
+
+    async def list(self, base_id: uuid.UUID) -> list[DocumentRow]:
+        """One base's documents, newest first. Uncapped, because the base is (200 per base)."""
+        result = await self._session.execute(
+            select(DocumentRow)
+            .where(DocumentRow.knowledge_base_id == base_id)
+            .order_by(DocumentRow.created_at.desc())
+        )
+        return list(result.scalars())
+
+    async def count(self, base_id: uuid.UUID) -> int:
+        result = await self._session.execute(
+            select(func.count(DocumentRow.id)).where(DocumentRow.knowledge_base_id == base_id)
+        )
+        return result.scalar_one()
+
+    async def get(self, document_id: uuid.UUID) -> DocumentRow | None:
+        return await self._session.get(DocumentRow, document_id)
+
+    async def create(self, **fields: Any) -> DocumentRow:
+        row = DocumentRow(**fields)
+        self._session.add(row)
+        await self._session.flush()
+        return row
+
+    async def delete(self, row: DocumentRow) -> None:
+        await self._session.delete(row)
 
     async def claim(self, document_id: uuid.UUID) -> Row[Any] | None:
         """Take the document from ``pending`` to ``processing``, answering how to ingest it.
