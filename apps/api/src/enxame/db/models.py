@@ -4,7 +4,9 @@ import uuid
 from datetime import datetime
 from typing import Any
 
+from pgvector.sqlalchemy import Vector
 from sqlalchemy import (
+    BigInteger,
     Boolean,
     DateTime,
     ForeignKey,
@@ -173,6 +175,121 @@ class RunRow(Base):
             postgresql_where=text("idempotency_key IS NOT NULL"),
         ),
     )
+
+
+class KnowledgeBaseRow(Base):
+    """A collection of documents an agent may search (spec §4.5).
+
+    The embedding model is **per base**, not per deployment, so a private base on a local
+    model can sit beside a higher-precision one on a hosted provider. The cost of that is the
+    dimension: pgvector needs a fixed one per column to build an index, which is why the
+    chunks live in one table per dimension and why ``embedding_dim`` is stored here — it is
+    what a reader resolves the table from.
+    """
+
+    __tablename__ = "knowledge_bases"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=_uuid)
+    name: Mapped[str] = mapped_column(Text, nullable=False, unique=True)
+    # Read by the agent when deciding whether to search, so it carries the same weight as a
+    # tool's description — the platform puts it in front of the model verbatim.
+    description: Mapped[str] = mapped_column(Text, nullable=False)
+    embedding_provider: Mapped[str] = mapped_column(String(32), nullable=False)
+    embedding_model: Mapped[str] = mapped_column(String(128), nullable=False)
+    embedding_dim: Mapped[int] = mapped_column(Integer, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class AgentKnowledgeBaseRow(Base):
+    """Which bases an agent may search.
+
+    ``RESTRICT`` on the base, like ``agent_tools`` does on the tool: deleting a base an agent
+    still lists would strip a capability from it silently, and the agent would go on
+    describing a search it can no longer perform.
+    """
+
+    __tablename__ = "agent_knowledge_bases"
+
+    agent_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("agents.id", ondelete="CASCADE"), primary_key=True
+    )
+    knowledge_base_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("knowledge_bases.id", ondelete="RESTRICT"),
+        primary_key=True,
+    )
+
+
+class DocumentRow(Base):
+    """One uploaded file and how far its ingestion got.
+
+    ``status`` is what makes ingestion observable. Without it a PDF that failed extraction is
+    indistinguishable from one still processing, and the base answers an empty search with no
+    explanation — which reads as the base being wrong rather than the file.
+    """
+
+    __tablename__ = "documents"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=_uuid)
+    knowledge_base_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("knowledge_bases.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    filename: Mapped[str] = mapped_column(Text, nullable=False)
+    content_type: Mapped[str] = mapped_column(Text, nullable=False)
+    size_bytes: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    storage_path: Mapped[str] = mapped_column(Text, nullable=False)
+    status: Mapped[str] = mapped_column(String(16), nullable=False, default="pending")
+    error: Mapped[str | None] = mapped_column(Text)
+    chunk_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+# The dimensions this deployment can store, and therefore the tables that exist.
+#
+# One table per dimension because pgvector fixes the dimension on the column: an HNSW index
+# cannot be built over a column whose width varies, and the index is the whole reason to use
+# pgvector rather than a float array. 768 has no embedding model behind it in this phase and
+# is created anyway — the three are generated from one template, so the third is free, and
+# the alternative is a migration every time a model of a new width is added.
+EMBEDDING_DIMS = (384, 768, 1536)
+
+
+def _chunk_model(dim: int) -> type[Base]:
+    """Build the ORM class for ``chunks_<dim>``.
+
+    Generated rather than written three times, for the reason the migration generates the
+    tables: they differ in exactly one number, and three hand-written copies are three places
+    for a later column to be added to two of them.
+    """
+    return type(
+        f"Chunk{dim}Row",
+        (Base,),
+        {
+            "__tablename__": f"chunks_{dim}",
+            "id": mapped_column(UUID(as_uuid=True), primary_key=True, default=_uuid),
+            "document_id": mapped_column(
+                UUID(as_uuid=True),
+                ForeignKey("documents.id", ondelete="CASCADE"),
+                nullable=False,
+            ),
+            "ordinal": mapped_column(Integer, nullable=False),
+            "content": mapped_column(Text, nullable=False),
+            "token_count": mapped_column(Integer, nullable=False),
+            "embedding": mapped_column(Vector(dim), nullable=False),
+            "created_at": mapped_column(DateTime(timezone=True), server_default=func.now()),
+            "__table_args__": (
+                UniqueConstraint("document_id", "ordinal", name=f"uq_chunks_{dim}_ordinal"),
+            ),
+        },
+    )
+
+
+# Keyed by dimension because that is how a reader arrives: a base stores its ``embedding_dim``
+# and everything downstream resolves the table from it. The key is never taken from user
+# input — §5.4.2 is explicit — it comes from a column this schema constrains.
+CHUNK_ROWS: dict[int, type[Base]] = {dim: _chunk_model(dim) for dim in EMBEDDING_DIMS}
 
 
 class RunStepRow(Base):

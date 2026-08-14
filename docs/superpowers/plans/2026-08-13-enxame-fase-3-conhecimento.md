@@ -402,7 +402,7 @@ e onde as duas podem ser trocadas sem nada reclamar.
 
 # Bloco C — Conhecimento (F3.1 a F3.4, F3.6)
 
-## Task 7: Schema de conhecimento (F3.1)
+## Task 7: Schema de conhecimento (F3.1) — **feito**
 
 **Arquivos:** `db/models.py`, `alembic/versions/0003_knowledge.py`
 
@@ -419,6 +419,33 @@ para `document_status`. Duas grafias do mesmo vocabulário num schema é o que a
 evitou, e vale igual aqui.
 
 `upgrade` e `downgrade` verificados contra o Postgres do compose.
+
+- [x] `CREATE EXTENSION IF NOT EXISTS vector`. A imagem carrega o pgvector, mas extensão é
+  **por banco** — nada tinha criado. `IF NOT EXISTS` para que reaplicar num banco onde já
+  existe não seja erro.
+- [x] `pgvector>=0.3` entrou no `pyproject.toml` — só o tipo `VECTOR(n)` para o SQLAlchemy e o
+  codec do asyncpg. A extensão continua sendo do banco.
+- [x] Cinco tabelas: `knowledge_bases`, `agent_knowledge_bases`, `documents` e os três
+  `chunks_*`, com índice HNSW `vector_cosine_ops` em cada. `agent_knowledge_bases` entrou aqui
+  porque tabela é schema, e schema é da tarefa de schema.
+- [x] Portão `M` cumprido **duas vezes**: uma com o schema vazio e outra com nove bases e
+  documentos populados pelos testes. Desce exatamente as cinco tabelas e devolve o schema à
+  forma da Fase 2.
+
+**Duas decisões além do que a §4.5 pede:**
+
+- **`CHECK` em `embedding_dim`.** A spec não pede. É o valor de que todo leitor deriva um
+  **nome de tabela**, então um número sem tabela por trás seria aceito calado e apareceria como
+  `relation "chunks_1024" does not exist` de dentro de uma busca — mensagem sobre o schema para
+  um defeito que é de uma linha.
+- **A extensão não é derrubada no `downgrade`.** É do banco inteiro, não desta migração: outro
+  schema pode estar usando, um deployment pode tê-la criado antes desta migração existir, e
+  derrubá-la levaria junto toda coluna `vector` do banco. Deixar custa uma linha de catálogo.
+
+**Um achado ao testar:** SQL cru (`text(...)`) devolve o vetor como **string** — o codec do
+pgvector está registrado no *tipo* SQLAlchemy, não na conexão. Um teste que lesse por ali
+compararia texto que apenas parece certo. A asserção passou a ser pela coluna mapeada, que é o
+caminho que a produção toma.
 
 ## Task 8: Protocolo `Embedder` e as duas implementações (F3.3)
 

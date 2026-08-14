@@ -9,6 +9,10 @@ dependencies = [
     "pydantic-settings>=2.6",
     "sqlalchemy[asyncio]>=2.0",
     "asyncpg>=0.30",
+    # The `VECTOR(n)` column type for SQLAlchemy and the asyncpg codec that reads one back.
+    # Only the type mapping: the extension itself is the database's, created by migration
+    # 0003, and the image already carries it (`pgvector/pgvector:pg16`).
+    "pgvector>=0.3",
     "alembic>=1.14",
     "celery[redis]>=5.4",
     "redis>=5.2",
