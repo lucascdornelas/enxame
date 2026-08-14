@@ -1,9 +1,9 @@
-"""Phase 4 governance: the monthly ceiling (§5.5) and the handle that cancels a run
+"""Phase 4 governance: the monthly ceiling (§5.5)
 
 Revision ID: 0005
 Revises: 0004
 
-Four columns, three on ``agents`` and one on ``runs``.
+Three columns on ``agents``.
 
 **``monthly_cap_cents`` is nullable, and null means no ceiling.** Not zero: zero is a
 legitimate ceiling meaning "this agent must not spend", and a default of zero would pause
@@ -19,17 +19,17 @@ spend does not go down when an agent is resumed, so without a mark the next run 
 same excess and pauses it again. Both are text rather than dates because the granularity
 *is* the month, and comparing ``YYYY-MM`` needs no timezone.
 
-**``runs.celery_task_id`` is the handle a cancellation needs.** A run's row has never carried
-one, so a running task could only be stopped by finding it in the broker by hand. It is
-nullable because a run is committed before its task is published (deliberately — see
-``routes.agents.run_agent``), so there is a moment when the row exists and the id does not,
-and because every run written before this migration has none.
+**No column for a cancellation handle**, although the first draft of this migration had one.
+``POST /runs/{id}/cancel`` revokes by task id, and the task is published *named after the
+run* (``routes.agents.enqueue_run``) — so the handle is the row's own primary key. A column
+would have been a copy of it, written in a second statement, leaving a window where the run
+exists and its handle does not: exactly the window somebody presses cancel in.
 
 ``agents.status`` gains ``archived`` in this phase and needs no migration for it: the column
 is ``String(16)`` with no ``CHECK``, and the word fits. Recorded here because its absence
 from this file is the kind of thing that reads as an omission.
 
-The downgrade drops all four. The two marks are recoverable — the next run recomputes them —
+The downgrade drops all three. The two marks are recoverable — the next run recomputes them —
 and the ceiling is not: it is an operator's decision and there is nowhere else to keep it.
 """
 
@@ -49,11 +49,9 @@ def upgrade() -> None:
     op.add_column("agents", sa.Column("monthly_cap_cents", sa.Numeric(12, 4)))
     op.add_column("agents", sa.Column("cap_warned_month", sa.String(7)))
     op.add_column("agents", sa.Column("cap_override_month", sa.String(7)))
-    op.add_column("runs", sa.Column("celery_task_id", sa.Text))
 
 
 def downgrade() -> None:
-    op.drop_column("runs", "celery_task_id")
     op.drop_column("agents", "cap_override_month")
     op.drop_column("agents", "cap_warned_month")
     op.drop_column("agents", "monthly_cap_cents")

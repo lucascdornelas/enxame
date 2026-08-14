@@ -67,6 +67,9 @@ class ErrorCode(StrEnum):
     RUN_NOT_FOUND = "run_not_found"
     RUN_NOT_QUEUED = "run_not_queued"
     CURSOR_INVALID = "cursor_invalid"
+    # Asked to cancel a run that had already reached a terminal state. Not a fault: the thing
+    # the operator wanted has happened, by other means.
+    RUN_ALREADY_FINISHED = "run_already_finished"
 
     # --- tools --------------------------------------------------------------------
     TOOL_NOT_FOUND = "tool_not_found"

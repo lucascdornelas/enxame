@@ -669,6 +669,26 @@ def _abandon_update(run_id: uuid.UUID, error: str) -> Update:
     )
 
 
+def _cancel_update(run_id: uuid.UUID) -> Update:
+    """The statement that stops a run, conditional like the claim and the abandon.
+
+    ``WHERE status IN ('pending', 'running')`` is what makes this safe to issue against a run
+    whose state is changing underneath it. A run that finished a moment ago is left exactly as
+    it finished — overwriting a ``succeeded`` row with ``cancelled`` would erase the answer the
+    operator was about to read — and a run still pending is taken out of reach of every
+    worker in one statement, because ``claim`` only accepts ``pending``.
+
+    This is the first writer ``RunStatus.CANCELLED`` has ever had. Phase 1 named the status
+    and left it unwritten: a revoked task is killed, so the process that would have recorded
+    the cancellation is the one being killed.
+    """
+    return (
+        update(RunRow)
+        .where(RunRow.id == run_id, RunRow.status.in_(("pending", "running")))
+        .values(status=str(RunStatus.CANCELLED), finished_at=datetime.now(UTC))
+    )
+
+
 class RunRepository:
     def __init__(self, session: AsyncSession) -> None:
         self._session = session
@@ -786,6 +806,15 @@ class RunRepository:
         caller's only correct response is to leave it alone.
         """
         result = await self._session.execute(_abandon_update(run_id, error))
+        return result.rowcount == 1
+
+    async def cancel(self, run_id: uuid.UUID) -> bool:
+        """Stop a run that has not finished, reporting whether this caller did it.
+
+        ``False`` means it had already reached a terminal state, which is not an error: the
+        operator asked for something that has already happened by other means.
+        """
+        result = await self._session.execute(_cancel_update(run_id))
         return result.rowcount == 1
 
     async def finish(

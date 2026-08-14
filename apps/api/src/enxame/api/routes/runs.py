@@ -55,6 +55,7 @@ from typing import Annotated
 
 import structlog
 from fastapi import APIRouter, Header, Query, status
+from fastapi.concurrency import run_in_threadpool
 from sqlalchemy.ext.asyncio import AsyncSession
 from sse_starlette.sse import EventSourceResponse
 
@@ -372,6 +373,70 @@ async def get_run(run_id: uuid.UUID, session: SessionDep) -> RunOut:
     if row is None:
         raise ApiError(status.HTTP_404_NOT_FOUND, ErrorCode.RUN_NOT_FOUND, RUN_NOT_FOUND)
     return _out(row, [_step_out(step) for step in await repo.list_steps(run_id)])
+
+
+def revoke_task(task_id: str) -> None:
+    """Ask the broker to drop the message, and the worker holding it to stop.
+
+    Named at module level for the reason ``routes.agents.enqueue_run`` is: one seam a test
+    can replace, and an import inside the function so that the web process does not build the
+    worker's Celery application to answer an unrelated request.
+
+    ``terminate=True`` kills the child process running the task. That is blunt and it is the
+    only lever there is — a soft cancellation would need the run loop to poll for it, which
+    would put a database read between every model call of every run to serve a button that is
+    pressed rarely.
+    """
+    from enxame.tasks.celery_app import celery_app
+
+    celery_app.control.revoke(task_id, terminate=True)
+
+
+@router.post("/{run_id}/cancel", response_model=RunOut)
+async def cancel_run(run_id: uuid.UUID, session: SessionDep) -> RunOut:
+    """Stop a run that has not finished (§6.1).
+
+    **The row moves first, then the worker is told.** The transition is conditional on the
+    run not having finished, so it is safe against a run that is ending as this arrives — and
+    doing it first is what takes a *pending* run out of reach of every worker, since ``claim``
+    accepts only ``pending``. That half is exact: a pending run that is cancelled never runs.
+
+    **The running half is best effort, and saying so is the point.** ``revoke(terminate=True)``
+    kills the worker's child process, so the run stops — but a run that happened to finish
+    between the update above and the signal will have written its own terminal state over the
+    cancellation, which is the honest outcome: it did succeed. And a worker that never
+    receives the signal — a broker that is down — leaves a row marked ``cancelled`` beside a
+    process still working, until the run ends and records what it did.
+
+    **The task is named after the run**, by ``routes.agents.enqueue_run``, so there is no
+    handle to look up and no window where a run exists without one.
+    """
+    repo = RunRepository(session)
+    row = await repo.get(run_id)
+    if row is None:
+        raise ApiError(status.HTTP_404_NOT_FOUND, ErrorCode.RUN_NOT_FOUND, RUN_NOT_FOUND)
+
+    if not await repo.cancel(run_id):
+        raise ApiError(
+            status.HTTP_409_CONFLICT,
+            ErrorCode.RUN_ALREADY_FINISHED,
+            f"this run has already finished ({row.status}) and cannot be cancelled",
+        )
+    await session.commit()
+
+    try:
+        # In a worker thread, like the enqueue: the control command is a blocking publish,
+        # and an unreachable broker would otherwise stop this process's event loop.
+        await run_in_threadpool(revoke_task, str(run_id))
+    except Exception:
+        # The row already says cancelled and no worker can claim it now. A broker that
+        # cannot be reached leaves a process that may still be working, which the run's own
+        # terminal write or the tick's sweep will settle — neither of which is worth failing
+        # this request over.
+        logger.warning("run.revoke_failed", run_id=str(run_id), exc_info=True)
+
+    await session.refresh(row)
+    return _out(row)
 
 
 @router.get("/{run_id}/events")

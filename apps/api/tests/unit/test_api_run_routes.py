@@ -30,7 +30,7 @@ from typing import Any, Self
 
 import pytest
 from httpx import ASGITransport, AsyncClient
-from sqlalchemy import Select
+from sqlalchemy import Select, Update
 from structlog.testing import capture_logs
 
 from enxame.api import main
@@ -771,8 +771,9 @@ def test_the_resumption_point_falls_back_to_the_whole_history(
 
 
 class FakeResult:
-    def __init__(self, rows: list[Any] | None = None) -> None:
+    def __init__(self, rows: list[Any] | None = None, rowcount: int = 0) -> None:
         self._rows = rows or []
+        self.rowcount = rowcount
 
     def scalars(self) -> list[Any]:
         return self._rows
@@ -787,21 +788,36 @@ class FakeSession:
         rows: list[RunRow] | None = None,
         found: RunRow | None = None,
         steps: list[RunStepRow] | None = None,
+        cancels: bool = True,
     ) -> None:
         self._rows = rows or []
         self._found = found
         self._steps = steps or []
+        self._cancels = cancels
         self.selects: list[Any] = []
+        self.updates: list[Any] = []
+        self.calls: list[str] = []
 
     async def get(self, entity: Any, identity: Any) -> RunRow | None:
         return self._found
 
     async def execute(self, statement: Any) -> FakeResult:
+        if isinstance(statement, Update):
+            # The conditional cancellation. `rowcount` is the whole answer: 1 means this
+            # caller moved the run, 0 means it had already finished.
+            self.updates.append(statement)
+            return FakeResult(rowcount=1 if self._cancels else 0)
         assert isinstance(statement, Select)
         self.selects.append(statement)
         if statement.column_descriptions[0]["entity"] is RunStepRow:
             return FakeResult(list(self._steps))
         return FakeResult(list(self._rows))
+
+    async def commit(self) -> None:
+        self.calls.append("commit")
+
+    async def refresh(self, row: Any) -> None:
+        return None
 
 
 @pytest.fixture
@@ -1129,3 +1145,80 @@ async def test_the_bus_is_closed_even_when_the_client_hangs_up(
     await drive_until_disconnect(app, f"/api/v1/runs/{RUN_ID}/events")
 
     assert closed == ["closed"]
+
+
+class TestCancellingARun:
+    """`POST /runs/{id}/cancel` — the first writer `RunStatus.CANCELLED` has ever had.
+
+    Phase 1 named the status and left it unwritten, and said why in `tasks.runs`: a revoked
+    task is killed, so the process that would have recorded the cancellation is the one being
+    killed. Writing it from the route is what closes that.
+
+    Two halves with different guarantees, and the tests keep them apart. A *pending* run that
+    is cancelled never runs — the transition is atomic and `claim` accepts only `pending`. A
+    *running* one is signalled, which is best effort and stays best effort.
+    """
+
+    async def test_a_pending_run_is_taken_out_of_reach_of_every_worker(
+        self, api: ModuleType, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        revoked: list[str] = []
+        monkeypatch.setattr(routes, "revoke_task", revoked.append)
+        run = make_run_row(status="pending")
+        session = FakeSession(found=run)
+
+        async with client(api, session) as http:
+            response = await http.post(f"/api/v1/runs/{RUN_ID}/cancel")
+
+        assert response.status_code == 200
+        # The row moves before the worker is told, which is what makes the pending half
+        # exact: `claim` accepts only `pending`, so a run that is no longer pending cannot
+        # be started by the delivery that is still in the queue.
+        # Revoked by the run's own id: the task was published under it, so there is no
+        # handle to look up and no window where a run exists without one.
+        assert revoked == [str(RUN_ID)]
+        # Asserted on the statement, not on the outcome. The double answers `rowcount` from
+        # its own flag and cannot evaluate a `WHERE`, so a version of this that checked only
+        # the response would pass with the condition deleted — which would let a cancellation
+        # overwrite a run that had already succeeded. Whether Postgres honours the clause is
+        # the integration suite's claim; that the clause is *sent* is this one's.
+        assert "status IN" in " ".join(str(session.updates[0]).split())
+
+    async def test_a_run_that_already_finished_is_left_exactly_as_it_finished(
+        self, api: ModuleType, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Overwriting a `succeeded` row with `cancelled` would erase the answer the operator
+        was about to read."""
+        revoked: list[str] = []
+        monkeypatch.setattr(routes, "revoke_task", revoked.append)
+        session = FakeSession(found=make_run_row(status="succeeded"), cancels=False)
+
+        async with client(api, session) as http:
+            response = await http.post(f"/api/v1/runs/{RUN_ID}/cancel")
+
+        assert response.status_code == 409
+        assert response.json()["code"] == "run_already_finished"
+        assert revoked == []
+
+    async def test_a_broker_that_cannot_be_reached_does_not_fail_the_request(
+        self, api: ModuleType, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """The row already says cancelled and no worker can claim it. A process that may
+        still be working is settled by its own terminal write or by the tick's sweep, and
+        neither is worth failing this request over."""
+
+        def explode(task_id: str) -> None:
+            raise OSError("connection refused")
+
+        monkeypatch.setattr(routes, "revoke_task", explode)
+        async with client(api, FakeSession(found=make_run_row(status="running"))) as http:
+            response = await http.post(f"/api/v1/runs/{RUN_ID}/cancel")
+
+        assert response.status_code == 200
+
+    async def test_cancelling_a_run_that_is_not_there_is_a_404(self, api: ModuleType) -> None:
+        async with client(api, FakeSession(found=None)) as http:
+            response = await http.post(f"/api/v1/runs/{RUN_ID}/cancel")
+
+        assert response.status_code == 404
+        assert response.json()["code"] == "run_not_found"

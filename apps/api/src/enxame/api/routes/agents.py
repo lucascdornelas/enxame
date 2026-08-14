@@ -100,7 +100,12 @@ def enqueue_run(run_id: str) -> None:
     """
     from enxame.tasks.runs import execute_run
 
-    execute_run.delay(run_id)
+    # The task is named after the run, and that is what makes a cancellation possible: a
+    # revoke needs a task id, and the alternative — reading one back off ``delay`` and
+    # writing it to a column — leaves a window where the run exists and its handle does not,
+    # which is exactly the window somebody presses cancel in. Run ids are UUIDs, so no two
+    # tasks ever share one, and a retry keeps the id it was published under.
+    execute_run.apply_async(args=[run_id], task_id=run_id)
 
 
 def _out(row: AgentRow, spent: Decimal | None = None) -> AgentOut:

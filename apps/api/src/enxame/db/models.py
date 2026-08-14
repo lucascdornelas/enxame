@@ -186,10 +186,6 @@ class RunRow(Base):
     output_tokens: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     cache_read_tokens: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     cost_cents: Mapped[float] = mapped_column(Numeric(12, 4), nullable=False, default=0)
-    # The handle a cancellation revokes. Nullable because the row is committed *before* the
-    # task is published — deliberately, so no worker can claim a run that does not yet exist
-    # to load — which leaves a moment where the run exists and its task id does not.
-    celery_task_id: Mapped[str | None] = mapped_column(Text)
     started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())

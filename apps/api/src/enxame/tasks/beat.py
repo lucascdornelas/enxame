@@ -51,7 +51,11 @@ async def _publish(run_id: str) -> None:
     """
     from enxame.tasks.runs import execute_run
 
-    execute_run.delay(run_id)
+    # Named after the run, like every other publish of this task. ``POST /runs/{id}/cancel``
+    # revokes by task id and derives it from the run's, so a publish that let Celery generate
+    # one would leave a run nobody could stop — moved to ``cancelled`` in the row while its
+    # worker carried on.
+    execute_run.apply_async(args=[run_id], task_id=run_id)
 
 
 async def _tick() -> None:
