@@ -744,7 +744,12 @@ nunca escreveu, e não vê-lo é o que torna um agente que aprendeu algo errado 
 
 ---
 
-## Task 14: Verificação da fase
+## Task 14: Verificação da fase — **feita**, registrada em `docs/2026-08-14-fase-3-verificacao.md`
+
+Dois defeitos expostos e corrigidos (`source_step` apontando para a chamada; a API sem permissão
+de escrita no próprio volume), mais um terceiro registrado e não corrigido (`gemini-3.5-pro` no
+catálogo respondendo 404 para esta chave). O roteiro rodou em `gemini-3.5-flash-lite`: a cota
+diária do `flash` já estava esgotada quando a verificação começou.
 
 1. Suíte unitária verde, sem tocar em provedor nem em rede
 2. Suíte de integração com Postgres e Redis de pé
