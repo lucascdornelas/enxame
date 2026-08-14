@@ -11,7 +11,7 @@ def test_defaults_are_applied(monkeypatch):
     settings = Settings(_env_file=None)
 
     assert settings.default_provider == "google"
-    assert settings.default_model == "gemini-2.5-pro"
+    assert settings.default_model == "gemini-3.5-flash"
     assert settings.max_iterations == 15
     assert settings.tool_timeout == 30
     assert settings.tool_allow_private_ips is False

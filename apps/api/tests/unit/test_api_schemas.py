@@ -362,8 +362,46 @@ def test_a_provider_param_the_adapter_would_refuse_is_refused_at_creation(
 def test_the_tuning_parameters_the_adapter_accepts_are_accepted_here(provider: str) -> None:
     """The two checks read one registry, so this cannot become a rule the adapter disagrees with."""
     for param in allowed_params_for(provider):
-        agent = AgentCreate(name="a", objective="b", provider=provider, provider_params={param: 1})
+        agent = AgentCreate(
+            name="a",
+            objective="b",
+            provider=provider,
+            # Named alongside the provider, because they are now validated together: an
+            # omitted model resolves to the deployment's default, which belongs to whichever
+            # provider that deployment prefers and not necessarily to this one.
+            model=PROVIDERS[provider].default_model,
+            provider_params={param: 1},
+        )
         assert agent.provider_params == {param: 1}
+
+
+def test_a_model_from_another_provider_is_refused_at_the_form() -> None:
+    """The exact registration that cost a run in each of the first two live verifications.
+
+    It used to be accepted with a 201 and discovered as a ``404 NOT_FOUND`` inside a worker
+    minutes later, phrased in the vendor's words rather than in terms of anything the
+    operator had typed. The message names the catalogue because the operator's next question
+    is what to pick instead.
+    """
+    with pytest.raises(ValidationError) as caught:
+        AgentCreate(name="a", objective="b", provider=ANTHROPIC, model="gemini-3.5-flash")
+
+    message = str(caught.value)
+    assert "gemini-3.5-flash" in message
+    assert PROVIDERS[ANTHROPIC].default_model in message
+
+
+def test_a_misspelled_provider_is_reported_without_a_second_complaint_about_the_model() -> None:
+    """One mistake, one message.
+
+    The model check stands aside when the provider it depends on never validated — otherwise
+    a typo in ``provider`` produces a second error about a model whose only fault is that
+    nobody knows which catalogue to judge it against.
+    """
+    with pytest.raises(ValidationError) as caught:
+        AgentCreate(name="a", objective="b", provider="anthropiq", model="claude-opus-5")
+
+    assert locations(caught.value) == [("provider",)]
 
 
 def test_the_list_applied_is_the_one_for_the_provider_that_was_named() -> None:
@@ -378,12 +416,20 @@ def test_the_list_applied_is_the_one_for_the_provider_that_was_named() -> None:
         name="a", objective="b", provider=GOOGLE, provider_params={"max_output_tokens": 8000}
     ).provider_params == {"max_output_tokens": 8000}
     assert AgentCreate(
-        name="a", objective="b", provider=ANTHROPIC, provider_params={"thinking": {}}
+        name="a",
+        objective="b",
+        provider=ANTHROPIC,
+        model=PROVIDERS[ANTHROPIC].default_model,
+        provider_params={"thinking": {}},
     ).provider_params == {"thinking": {}}
 
     with pytest.raises(ValidationError, match="max_output_tokens"):
         AgentCreate(
-            name="a", objective="b", provider=ANTHROPIC, provider_params={"max_output_tokens": 1}
+            name="a",
+            objective="b",
+            provider=ANTHROPIC,
+            model=PROVIDERS[ANTHROPIC].default_model,
+            provider_params={"max_output_tokens": 1},
         )
     with pytest.raises(ValidationError, match="thinking"):
         AgentCreate(name="a", objective="b", provider=GOOGLE, provider_params={"thinking": {}})

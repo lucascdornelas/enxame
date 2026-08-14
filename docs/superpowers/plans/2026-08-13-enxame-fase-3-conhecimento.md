@@ -260,7 +260,7 @@ execução em volta. Agora começa em `{"data": []}`.
 
 # Bloco B — Registro de provedores e custo
 
-## Task 4: Catálogo de modelos e `cheap_model` (item 3, prepara F3.5)
+## Task 4: Catálogo de modelos e `cheap_model` (item 3, prepara F3.5) — **feito**
 
 **Arquivos:** `adapters/chat_models.py`, `api/routes/providers.py`, `api/schemas.py`,
 `apps/web/src/app/agents/agent-form.tsx`
@@ -278,6 +278,29 @@ que é exatamente o que a leitura literal da §5.3 (`claude-haiku-4-5` fixo) pro
 
 `GET /providers` publica `models`; o formulário vira select (D4). Manter o `configured: bool` do
 `ProviderOut` como está — ele é o motivo de a rota não ter campo capaz de conter uma chave.
+
+- [x] IDs Anthropic vindos do skill `claude-api` (13/08/2026); IDs Google de
+  `ai.google.dev/gemini-api/docs/models` (13/08/2026). Fonte e data citadas no registro, para
+  que o próximo leitor **confira** em vez de confiar. Só modelos de chat: os dois fornecedores
+  publicam embeddings, imagem, TTS, vídeo e robótica, e nenhum serve um turno de agente.
+- [x] `cheap_model`: `claude-haiku-4-5` e `gemini-3.5-flash-lite`. Três testes parametrizados
+  sobre o registro exigem que `default_model` e `cheap_model` estejam **dentro** de `models`, e
+  que os catálogos de dois provedores sejam disjuntos.
+- [x] `AgentCreate` ganhou `model_must_belong_to_the_provider` — `model_validator`, não
+  `field_validator`: a checagem precisa dos dois campos, e ler `provider` de `info.data` puliria
+  a checagem justamente quando `provider` falhou, que é quando o modelo errado é mais provável.
+
+**Um defeito que esta tarefa achou e consertou, fora do previsto.** Os três defaults do código
+(`Settings.default_model`, `ProviderSpec` do google, `Agent.model`) apontavam para
+`gemini-2.5-pro` — o modelo que a §3 do doc de melhorias registra respondendo **404**. O `.env`
+real já rodava `gemini-3.5-flash`, e o teste que "pina os três juntos" passava porque o `.env`
+sobrescreve em runtime. Ou seja: o default publicado era um valor que ninguém usava e nada
+servia, e um deployment novo que copiasse o `.env.example` nasceria quebrado. Os três (mais
+`db/models.py`, `.env.example` e seis arquivos de teste) foram alinhados em `gemini-3.5-flash`.
+
+E `gemini-2.5-pro` ficou **fora** do catálogo, apesar de o Google ainda documentá-lo como
+estável: um catálogo que oferece um modelo que este projeto já viu falhar faz o oposto do que
+existe para fazer. Readmiti-lo é uma linha, e o comentário no registro diz isso.
 
 ## Task 5: Preços e `cost_cents` (item 8, antecipa F4.1)
 

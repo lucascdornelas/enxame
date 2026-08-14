@@ -39,7 +39,7 @@ def make_agent_row(agent_id: uuid.UUID = AGENT_ID, status: str = "active") -> Ag
         objective="Answer questions about orders.",
         guidance=None,
         provider="google",
-        model="gemini-2.5-pro",
+        model="gemini-3.5-flash",
         provider_params={},
         max_iterations=15,
         status=status,

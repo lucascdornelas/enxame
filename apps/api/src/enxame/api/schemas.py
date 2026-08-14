@@ -229,6 +229,33 @@ class AgentCreate(BaseModel):
             )
         return value
 
+    @model_validator(mode="after")
+    def model_must_belong_to_the_provider(self) -> AgentCreate:
+        """Refuse a model the chosen provider does not serve.
+
+        The failure this closes has cost a live run in each of the first two verifications:
+        ``provider: anthropic, model: gemini-2.5-pro`` was accepted with a 201 and surfaced
+        as a ``404 NOT_FOUND`` inside a worker, minutes later, phrased in the vendor's words
+        rather than in terms of anything the operator had typed.
+
+        A model validator rather than a field one, because the check needs both fields and
+        ``provider`` is validated first only by declaration order — reading it out of
+        ``info.data`` would silently skip the check on every request where ``provider``
+        itself failed, which is precisely when a wrong model is most likely.
+
+        The message lists the catalogue. It is short, it is the same list the form's select
+        was built from, and an operator whose model was refused wants to know what to pick,
+        not that they were wrong.
+        """
+        # Absent only when ``provider`` failed above, which already reported the real fault.
+        spec = PROVIDERS.get(self.provider)
+        if spec is None or self.model in spec.models:
+            return self
+        raise ValueError(
+            f"model not available from {self.provider}: {self.model} "
+            f"(offered: {', '.join(sorted(spec.models))})"
+        )
+
     @field_validator("provider_params")
     @classmethod
     def provider_params_must_be_tuning_knobs(
@@ -301,6 +328,10 @@ class ProviderOut(BaseModel):
     configured: bool
     key_env_var: str
     default_model: str
+    # Sorted, so the select box does not reorder itself between releases for the same reason
+    # the provider list is sorted: ``models`` is a ``frozenset`` and its iteration order is
+    # not the order anybody wrote.
+    models: list[str]
 
 
 class ProviderList(BaseModel):

@@ -310,34 +310,31 @@ export function defaultModelFor(catalogue: ProviderCatalogue, provider: string):
   );
 }
 
-/** Whether a model string is one this form could have put in the box itself. */
-function isOffered(catalogue: ProviderCatalogue, model: string): boolean {
-  return (
-    model === catalogue.default_model ||
-    catalogue.items.some((provider) => provider.default_model === model)
-  );
+/** Every model a provider offers, or nothing at all for a name in no catalogue. */
+export function modelsFor(catalogue: ProviderCatalogue, provider: string): string[] {
+  return catalogue.items.find((entry) => entry.name === provider)?.models ?? [];
 }
 
 /**
  * What the model box should hold after the operator picks `provider`.
  *
- * The rule is that the box follows the provider until the operator overrules it, and what
- * counts as overruling is decided from the value rather than from a `touched` flag beside
- * it. The flag was the first shape and it is wrong in the case that matters: it treats a
- * default the operator merely retyped as their own, so switching provider then keeps a
- * model identifier the new provider has never heard of — the exact mistake this rule is
- * meant to correct. Reading the value has one cost, that hand-typing another provider's
- * default is not recognised as deliberate, and that is a value the form is right to
- * replace anyway.
+ * One rule now that the box is a select: keep the current model if the new provider offers
+ * it, otherwise take that provider's default. Every value in the box came from some
+ * provider's catalogue, so "does this provider serve it" is the only question left.
+ *
+ * The rule this replaces was subtler and no longer has anything to decide. It tried to tell
+ * a default the form had put there from a model the operator had typed, so that a
+ * hand-typed identifier survived a provider switch — a distinction that mattered only while
+ * the box was free text and the operator could type something no catalogue listed.
  */
 export function modelForProvider(
   catalogue: ProviderCatalogue,
   provider: string,
   current: string,
 ): string {
-  // Whitespace only is not a choice, and `required` on the input does not catch it.
-  const typed = current.trim();
-  if (typed !== "" && !isOffered(catalogue, typed)) return current;
+  // Trimmed because the previous value may have come from the old free-text box, and
+  // whitespace passes `required` while being no choice at all.
+  if (modelsFor(catalogue, provider).includes(current.trim())) return current.trim();
   return defaultModelFor(catalogue, provider);
 }
 

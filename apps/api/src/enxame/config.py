@@ -44,7 +44,12 @@ class Settings(BaseSettings):
     # ``AgentCreate`` and ``domain.models.Agent`` for a body that omits them, and a test
     # pins the three together so a change here cannot leave the other two behind.
     default_provider: str = "google"
-    default_model: str = "gemini-2.5-pro"
+    # Was ``gemini-2.5-pro`` until Phase 3. Google no longer serves that model to new users
+    # and it answered ``404 NOT_FOUND`` in a live run (`docs/2026-08-13-melhorias-propostas.md`),
+    # while this deployment's own `.env` had quietly moved on — so the shipped default was a
+    # value nobody used and nothing served. It is now a model in the provider's catalogue,
+    # which a test enforces.
+    default_model: str = "gemini-3.5-flash"
     max_iterations: int = 15
     run_soft_time_limit: int = 600
 

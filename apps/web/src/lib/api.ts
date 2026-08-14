@@ -183,6 +183,16 @@ export type Provider = {
   configured: boolean;
   key_env_var: string;
   default_model: string;
+  /**
+   * Every model this provider may be asked for, sorted by the API.
+   *
+   * It is what turns the model field into a select. A free text box let
+   * `provider: anthropic, model: gemini-…` through, which the API accepted with a 201 and
+   * the worker discovered as a 404 minutes later — twice, in two live verifications. The
+   * API refuses that combination now too; this list is what stops the interface from
+   * offering it in the first place.
+   */
+  models: string[];
 };
 
 /** The catalogue, plus what a fresh agent form should start on. */

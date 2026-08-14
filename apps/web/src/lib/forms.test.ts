@@ -17,6 +17,7 @@ import {
   describeFailure,
   failureFrom,
   modelForProvider,
+  modelsFor,
   parseJsonObject,
   nextRunLabel,
   providerChoice,
@@ -294,6 +295,7 @@ function anthropic(configured: boolean): Provider {
     configured,
     key_env_var: "ANTHROPIC_API_KEY",
     default_model: "claude-opus-5",
+    models: ["claude-haiku-4-5", "claude-opus-5", "claude-sonnet-5"],
   };
 }
 
@@ -302,7 +304,8 @@ function google(configured: boolean): Provider {
     name: "google",
     configured,
     key_env_var: "GOOGLE_API_KEY",
-    default_model: "gemini-2.5-pro",
+    default_model: "gemini-3.5-flash",
+    models: ["gemini-2.5-flash", "gemini-3.5-flash", "gemini-3.5-flash-lite"],
   };
 }
 
@@ -315,7 +318,7 @@ function google(configured: boolean): Provider {
 function catalogue(overrides: Partial<ProviderCatalogue> = {}): ProviderCatalogue {
   return {
     default_provider: "google",
-    default_model: "gemini-2.5-pro",
+    default_model: "gemini-3.5-flash",
     items: [anthropic(true), google(true)],
     ...overrides,
   };
@@ -336,7 +339,7 @@ describe("where the agent form starts", () => {
     const choice = usable(providerChoice(catalogue()));
 
     expect(choice.provider).toBe("google");
-    expect(choice.model).toBe("gemini-2.5-pro");
+    expect(choice.model).toBe("gemini-3.5-flash");
   });
 
   test("only a provider with a key is offered, and the other one is still listed", () => {
@@ -371,7 +374,7 @@ describe("where the agent form starts", () => {
     expect(choice.provider).toBe("google");
     // And the model follows the provider it landed on, rather than staying on the default
     // model of the provider it refused to start with.
-    expect(choice.model).toBe("gemini-2.5-pro");
+    expect(choice.model).toBe("gemini-3.5-flash");
   });
 
   test("with no key anywhere there is no form, and every variable is named", () => {
@@ -408,41 +411,52 @@ describe("the model a provider defaults to", () => {
   });
 
   test("a name in no catalogue falls back rather than producing undefined", () => {
-    expect(defaultModelFor(catalogue(), "openai")).toBe("gemini-2.5-pro");
+    expect(defaultModelFor(catalogue(), "openai")).toBe("gemini-3.5-flash");
   });
 });
 
 describe("the model box following the provider", () => {
-  test("a default the form put there is replaced by the new provider's", () => {
-    expect(modelForProvider(catalogue(), "anthropic", "gemini-2.5-pro")).toBe("claude-opus-5");
+  test("a model the new provider does not offer is replaced by its default", () => {
+    expect(modelForProvider(catalogue(), "anthropic", "gemini-3.5-flash")).toBe("claude-opus-5");
   });
 
-  test("a model the operator typed is kept", () => {
+  test("a model the new provider does offer is kept", () => {
+    // Re-picking the same provider, or any switch where both catalogues happen to contain
+    // the value, must not move a deliberate choice.
     expect(modelForProvider(catalogue(), "anthropic", "claude-haiku-4-5")).toBe("claude-haiku-4-5");
+    expect(modelForProvider(catalogue(), "google", "gemini-2.5-flash")).toBe("gemini-2.5-flash");
   });
 
   test("an empty box takes the default rather than staying empty", () => {
     expect(modelForProvider(catalogue(), "anthropic", "")).toBe("claude-opus-5");
   });
 
-  test("a box holding only spaces is not a choice either", () => {
-    // `required` on the input accepts it, and it would be stored as a model no provider
-    // offers.
-    expect(modelForProvider(catalogue(), "google", "   ")).toBe("gemini-2.5-pro");
-  });
-
-  test("the deployment's default counts as the form's, not as the operator's", () => {
-    // It is what the box was opened on, so switching provider has to move it — even though
-    // no provider entry lists it as its own default.
+  test("the deployment's default is kept only where the provider actually offers it", () => {
+    // `DEFAULT_MODEL` and the key variables are separate lines in `.env` and nothing makes
+    // them agree, so the deployment's default may belong to neither catalogue.
     const deployment = catalogue({ default_model: "gemini-2.5-flash" });
 
     expect(modelForProvider(deployment, "anthropic", "gemini-2.5-flash")).toBe("claude-opus-5");
+    expect(modelForProvider(deployment, "google", "gemini-2.5-flash")).toBe("gemini-2.5-flash");
   });
 
-  test("re-picking the provider already selected leaves a typed model alone", () => {
-    expect(modelForProvider(catalogue(), "google", "gemini-3-pro-preview")).toBe(
-      "gemini-3-pro-preview",
-    );
+  test("a provider in no catalogue falls back rather than producing undefined", () => {
+    // Unreachable from a select, and a crash here would take out the whole form.
+    expect(modelForProvider(catalogue(), "openai", "claude-opus-5")).toBe("gemini-3.5-flash");
+  });
+});
+
+describe("the models a provider offers", () => {
+  test("the list is the catalogue's, so the select cannot offer a refused model", () => {
+    expect(modelsFor(catalogue(), "anthropic")).toEqual([
+      "claude-haiku-4-5",
+      "claude-opus-5",
+      "claude-sonnet-5",
+    ]);
+  });
+
+  test("a provider in no catalogue offers nothing rather than throwing", () => {
+    expect(modelsFor(catalogue(), "openai")).toEqual([]);
   });
 });
 

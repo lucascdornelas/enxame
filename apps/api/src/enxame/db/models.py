@@ -55,7 +55,7 @@ class AgentRow(Base):
     # the others so a direct writer — a fixture, a script — does not silently create agents
     # on a provider the deployment stopped defaulting to.
     provider: Mapped[str] = mapped_column(String(32), nullable=False, default="google")
-    model: Mapped[str] = mapped_column(String(64), nullable=False, default="gemini-2.5-pro")
+    model: Mapped[str] = mapped_column(String(64), nullable=False, default="gemini-3.5-flash")
     provider_params: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, default=dict)
     max_iterations: Mapped[int] = mapped_column(Integer, nullable=False, default=15)
     status: Mapped[str] = mapped_column(String(16), nullable=False, default="active")

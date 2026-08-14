@@ -36,6 +36,7 @@ async def list_providers() -> ProviderList:
                 configured=name in available,
                 key_env_var=spec.key_env_var,
                 default_model=spec.default_model,
+                models=sorted(spec.models),
             )
             # Sorted so the select box does not reorder itself between deployments or
             # between releases; ``PROVIDERS`` is a dict and its order is the order somebody

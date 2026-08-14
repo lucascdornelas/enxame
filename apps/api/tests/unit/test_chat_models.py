@@ -123,6 +123,45 @@ def test_each_provider_is_given_its_own_key_and_not_another_ones(
     assert key_on(build_chat_model(for_provider(GOOGLE)), GOOGLE) == "goog-google-only"
 
 
+@pytest.mark.parametrize("provider", EVERY_PROVIDER)
+def test_a_provider_offers_the_model_it_defaults_to(provider: str) -> None:
+    """The catalogue must contain the value the form starts on.
+
+    Otherwise the agent form opens on a model its own validation refuses — the exact shape
+    of failure this catalogue exists to remove, reproduced one layer up.
+    """
+    spec = PROVIDERS[provider]
+
+    assert spec.default_model in spec.models
+
+
+@pytest.mark.parametrize("provider", EVERY_PROVIDER)
+def test_a_provider_offers_the_cheap_model_the_summariser_will_ask_for(provider: str) -> None:
+    """Memory summarisation runs on ``cheap_model`` (§5.3), so it has to be a real model.
+
+    Pinned per provider rather than fixed at ``claude-haiku-4-5`` as the design writes it:
+    a deployment holding only a Google key would otherwise have no memory at all, because
+    the one model named for the job belongs to a provider it cannot call.
+    """
+    spec = PROVIDERS[provider]
+
+    assert spec.cheap_model in spec.models
+
+
+@pytest.mark.parametrize("provider", EVERY_PROVIDER)
+def test_no_provider_offers_a_model_belonging_to_another(provider: str) -> None:
+    """The failure this whole task exists to stop, asserted at the registry.
+
+    ``provider: anthropic, model: gemini-2.5-pro`` was accepted with a 201 and discovered as
+    a ``404 NOT_FOUND`` inside a worker minutes later — twice, across two live verifications.
+    """
+    others = {
+        model for name, spec in PROVIDERS.items() if name != provider for model in spec.models
+    }
+
+    assert PROVIDERS[provider].models.isdisjoint(others)
+
+
 def test_an_unsupported_provider_is_refused_by_name() -> None:
     """The registry has no entry, and the refusal must say which name it did not find.
 

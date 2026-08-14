@@ -209,7 +209,7 @@ class Agent(BaseModel):
     # without them, and ``tests/unit/test_domain_models.py`` pins them to the shipped
     # ``Settings`` defaults so the two cannot drift apart in silence.
     provider: str = "google"
-    model: str = "gemini-2.5-pro"
+    model: str = "gemini-3.5-flash"
     provider_params: dict[str, Any] = Field(default_factory=dict)
     max_iterations: int = 15
     status: Literal["active", "paused"] = "active"

@@ -62,6 +62,59 @@ def _build_google(model: str, key: str, params: dict[str, Any]) -> BaseChatModel
     return ChatGoogleGenerativeAI(model=model, google_api_key=key, **params)
 
 
+# The models each provider can be asked for, and the cheap one to summarise with.
+#
+# **Why a catalogue at all.** ``provider: anthropic, model: gemini-2.5-pro`` used to be
+# accepted with a 201 and discovered as a ``404 NOT_FOUND`` inside a worker minutes later.
+# That class of error cost a real run in each of the first two live verifications, and no
+# amount of care at the form prevents it while ``model`` is a free string.
+#
+# **Why static, and what that costs.** A fixed list refuses today the model a vendor shipped
+# yesterday. The trade is deliberate (D4): the deployment is self-hosted, adding an entry is
+# one line here, and `GET /providers` publishes the list so the form is a select rather than
+# a text box — which removes the mistake at its source instead of catching it afterwards.
+# The alternative, reading each vendor's models endpoint live, never goes stale and adds a
+# network call plus a cache plus a failure mode to the form; it is where to go if this list
+# starts hurting.
+#
+# **Sources, so the next reader can check rather than trust.** Anthropic: the model table in
+# the `claude-api` skill, read 2026-08-13. Google: `ai.google.dev/gemini-api/docs/models`,
+# read 2026-08-13.
+#
+# Chat models only. Both vendors publish far more — embeddings, image, TTS, video, robotics,
+# computer use — and none of them can serve an agent turn, so offering one would be offering
+# a choice that fails on first use. Google's *preview* models are excluded for a softer
+# reason: they are the entries most likely to be withdrawn, and this list is checked by hand.
+ANTHROPIC_MODELS = frozenset(
+    {
+        "claude-fable-5",
+        "claude-opus-5",
+        "claude-opus-4-8",
+        "claude-opus-4-7",
+        "claude-opus-4-6",
+        "claude-sonnet-5",
+        "claude-sonnet-4-6",
+        "claude-haiku-4-5",
+    }
+)
+
+# ``gemini-2.5-pro`` is **deliberately absent** although Google still documents it as stable.
+# `docs/2026-08-13-melhorias-propostas.md` records it answering ``404 NOT_FOUND`` for this
+# deployment — Google no longer serves it to new users — and a catalogue that offers a model
+# this project has watched fail is a catalogue doing the opposite of its job. Add it back if
+# it starts working here; that is the one line the paragraph above promises.
+GOOGLE_MODELS = frozenset(
+    {
+        "gemini-3.6-flash",
+        "gemini-3.5-flash",
+        "gemini-3.5-flash-lite",
+        "gemini-3.1-flash-lite",
+        "gemini-2.5-flash",
+        "gemini-2.5-flash-lite",
+    }
+)
+
+
 @dataclass(frozen=True)
 class ProviderSpec:
     """Everything about a provider that the rest of the system must not have to know.
@@ -78,6 +131,17 @@ class ProviderSpec:
 
     key_setting: str
     default_model: str
+    # Every model this provider may be asked for. Published by ``GET /providers`` so the
+    # agent form is a select, and enforced by ``AgentCreate`` so a direct API call cannot
+    # store what the form would not offer.
+    models: frozenset[str]
+    # What summarises this provider's agents' memory: compression, not reasoning (§5.3).
+    #
+    # Per provider rather than the single ``claude-haiku-4-5`` the design names, because the
+    # deployment may hold one key: pinning the summariser to Anthropic would mean an
+    # all-Google deployment has no memory at all, and the feature would fail for a reason
+    # nothing in the agent's configuration explains.
+    cheap_model: str
     allowed_params: frozenset[str]
     build: Callable[[str, str, dict[str, Any]], BaseChatModel]
     # What the builder sets when the operator did not. Merged *under* the operator's values,
@@ -94,6 +158,8 @@ PROVIDERS: Mapping[str, ProviderSpec] = {
     ANTHROPIC: ProviderSpec(
         key_setting="anthropic_api_key",
         default_model="claude-opus-5",
+        models=ANTHROPIC_MODELS,
+        cheap_model="claude-haiku-4-5",
         allowed_params=frozenset(
             {
                 "max_tokens",
@@ -111,7 +177,15 @@ PROVIDERS: Mapping[str, ProviderSpec] = {
     ),
     GOOGLE: ProviderSpec(
         key_setting="google_api_key",
-        default_model="gemini-2.5-pro",
+        # Was ``gemini-2.5-pro``, which this deployment's `.env` had already overridden and
+        # which `docs/2026-08-13-melhorias-propostas.md` records answering 404. A default
+        # nobody uses and nothing serves is a trap for the next deployment that copies
+        # `.env.example` and changes nothing.
+        default_model="gemini-3.5-flash",
+        models=GOOGLE_MODELS,
+        # Google's own documentation calls the Flash-Lite tier its fastest and most
+        # cost-effective, which is the whole requirement for a summariser.
+        cheap_model="gemini-3.5-flash-lite",
         allowed_params=frozenset(
             {
                 "max_output_tokens",

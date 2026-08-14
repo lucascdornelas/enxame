@@ -9,6 +9,7 @@ import {
   describeFailure,
   failureFrom,
   modelForProvider,
+  modelsFor,
   providerChoice,
   unconfiguredLabel,
   type ProviderChoice,
@@ -201,16 +202,26 @@ function AgentDraft({
           <label htmlFor={`${fieldId}-model`} className="block text-sm font-medium">
             Model
           </label>
-          <input
+          {/* A select, not a text box, and that is the whole point of the catalogue: a typed
+              model belonging to another provider used to be accepted with a 201 and found as
+              a 404 inside a worker minutes later. The API refuses that pairing now as well —
+              this is the half that stops the interface from offering it. */}
+          <select
             id={`${fieldId}-model`}
             className="mt-1 w-full rounded border border-foreground/20 bg-transparent p-2 font-mono text-sm"
             value={model}
             onChange={(event) => setModel(event.target.value)}
             required
-          />
+          >
+            {modelsFor(catalogue, provider).map((name) => (
+              <option key={name} value={name}>
+                {name}
+              </option>
+            ))}
+          </select>
           <p className="mt-1 text-xs text-foreground/60">
-            Changing the provider moves this to that provider&apos;s default. A model you
-            typed yourself is kept.
+            Every model this provider serves. Changing the provider moves this to that
+            provider&apos;s default unless it offers the one already selected.
           </p>
         </div>
       </div>
