@@ -223,6 +223,21 @@ class Agent(BaseModel):
         return "\n\n".join(blocks)
 
 
+class DocumentStatus(StrEnum):
+    """How far a document's ingestion got (§5.4.1).
+
+    The same four values the ``ck_documents_status`` constraint admits, named here because
+    three layers read them — the worker that advances them, the route that reports them, and
+    the screen that colours them — and a literal spelled in three places is one typo away
+    from a status nothing matches and nothing complains about.
+    """
+
+    PENDING = "pending"
+    PROCESSING = "processing"
+    READY = "ready"
+    FAILED = "failed"
+
+
 class RunStatus(StrEnum):
     PENDING = "pending"
     RUNNING = "running"

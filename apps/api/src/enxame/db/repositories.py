@@ -20,14 +20,36 @@ from datetime import UTC, datetime
 from decimal import Decimal
 from typing import Any
 
-from sqlalchemy import Insert, ScalarSelect, Update, func, insert, select, tuple_, update
+from sqlalchemy import (
+    Insert,
+    Row,
+    ScalarSelect,
+    Update,
+    delete,
+    func,
+    insert,
+    select,
+    tuple_,
+    update,
+)
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from enxame.db.models import AgentRow, AgentToolRow, RunRow, RunStepRow, ToolRow, TriggerRow
+from enxame.db.models import (
+    CHUNK_ROWS,
+    AgentRow,
+    AgentToolRow,
+    DocumentRow,
+    KnowledgeBaseRow,
+    RunRow,
+    RunStepRow,
+    ToolRow,
+    TriggerRow,
+)
 from enxame.domain.events import AgentEvent
 from enxame.domain.models import (
     WORKER_LOST,
     Agent,
+    DocumentStatus,
     RunStatus,
     Tool,
     ToolKind,
@@ -604,3 +626,102 @@ class RunRepository:
             .order_by(RunStepRow.ordinal)
         )
         return list(result.scalars())
+
+
+def _claim_document_update(document_id: uuid.UUID) -> Update:
+    """The statement that starts an ingestion — conditional, exactly like ``_claim_update``.
+
+    Same mechanism and the same reason: ``ingest_document`` runs under ``task_acks_late``, so
+    a worker killed mid-ingestion gets the task back, and a broker may deliver a message twice
+    on its own. Two workers ingesting one document would each embed the whole file — paid for
+    twice on a hosted provider — and each write a full set of chunks, leaving the base with
+    every passage duplicated and a ``chunk_count`` that matches neither.
+
+    ``WHERE status = 'pending'`` folded into the UPDATE is what makes exactly one of them win,
+    and the loser learns it lost from the row count rather than from a SELECT whose answer
+    stopped being true the moment it was read.
+
+    ``error`` is cleared because a document is only pending again after somebody asked for it
+    to be reprocessed, and the error it failed with last time is not a fact about this attempt.
+    """
+    return (
+        update(DocumentRow)
+        .where(DocumentRow.id == document_id, DocumentRow.status == str(DocumentStatus.PENDING))
+        .values(status=str(DocumentStatus.PROCESSING), error=None)
+    )
+
+
+class DocumentRepository:
+    """Documents and their chunks — the write side of ingestion.
+
+    The chunk table is resolved from the base's ``embedding_dim`` through ``CHUNK_ROWS``, and
+    the key never comes from user input (§5.4.2): it is read from a column this schema
+    constrains, which is what keeps a table name from being something a request can influence.
+    """
+
+    def __init__(self, session: AsyncSession) -> None:
+        self._session = session
+
+    async def claim(self, document_id: uuid.UUID) -> Row[Any] | None:
+        """Take the document from ``pending`` to ``processing``, answering how to ingest it.
+
+        ``None`` when the claim matched nothing — another delivery won it, the document was
+        deleted, or it is not pending. All three are ordinary outcomes for a task that may be
+        delivered more than once, and none of them is a failure to record against the row.
+        """
+        result = await self._session.execute(_claim_document_update(document_id))
+        if result.rowcount != 1:
+            return None
+        return await self.ingestion_target(document_id)
+
+    async def ingestion_target(self, document_id: uuid.UUID) -> Row[Any] | None:
+        """The document's file, joined to its base's embedding decisions.
+
+        Joined rather than fetched in two steps because the two are one fact: which bytes to
+        read and which model turns them into vectors of which width. A worker that read them
+        separately could see a base whose model changed between the two reads and embed a
+        document with one model into the table of another.
+        """
+        result = await self._session.execute(
+            select(
+                DocumentRow.filename,
+                DocumentRow.storage_path,
+                KnowledgeBaseRow.embedding_provider,
+                KnowledgeBaseRow.embedding_model,
+                KnowledgeBaseRow.embedding_dim,
+            )
+            .join(KnowledgeBaseRow, DocumentRow.knowledge_base_id == KnowledgeBaseRow.id)
+            .where(DocumentRow.id == document_id)
+        )
+        return result.first()
+
+    async def replace_chunks(
+        self, document_id: uuid.UUID, dim: int, chunks: list[dict[str, Any]]
+    ) -> None:
+        """Write the document's chunks and mark it ready — one transaction, by the caller.
+
+        The delete first, so reprocessing replaces rather than accumulates. Nothing here
+        commits: the delete, the insert and the status must land together, because a commit
+        between them would leave a moment where the document reads ``ready`` with half its
+        passages, and a search answering from half a document is worse than one answering
+        from none — it looks like it worked.
+        """
+        chunk_row = CHUNK_ROWS[dim]
+        await self._session.execute(delete(chunk_row).where(chunk_row.document_id == document_id))
+        if chunks:
+            await self._session.execute(
+                insert(chunk_row), [{"document_id": document_id, **chunk} for chunk in chunks]
+            )
+        await self._session.execute(
+            update(DocumentRow)
+            .where(DocumentRow.id == document_id)
+            .values(status=str(DocumentStatus.READY), chunk_count=len(chunks), error=None)
+        )
+
+    async def mark_failed(self, document_id: uuid.UUID, error: str) -> None:
+        """Record why this document is not searchable, where the operator will look for it."""
+        await self._session.execute(
+            update(DocumentRow)
+            .where(DocumentRow.id == document_id)
+            .values(status=str(DocumentStatus.FAILED), error=error)
+        )

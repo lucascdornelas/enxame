@@ -31,6 +31,12 @@ dependencies = [
     # is `embed(texts) -> list[list[float]]`, and the LangChain wrapper would add a
     # dependency and a layer for a call that has no loop and no tools in it.
     "openai>=1.60",
+    # Chunking. Adopted rather than written (P1): a recursive splitter that falls back
+    # through separators is a known piece of plumbing with known edge cases.
+    "langchain-text-splitters>=0.3",
+    # Text extraction, one library per format the platform accepts.
+    "pypdf>=5.1",
+    "python-docx>=1.1",
 ]
 
 [dependency-groups]

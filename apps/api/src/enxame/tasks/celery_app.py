@@ -56,7 +56,17 @@ HARD_TIME_LIMIT_MARGIN_SECONDS = 60
 
 # Imported by the worker at startup, which is the only thing that puts the tasks in its
 # registry. Not imported here: those modules import this one.
-TASK_MODULES = ["enxame.tasks.runs", "enxame.tasks.beat", "enxame.tasks.chaining"]
+TASK_MODULES = [
+    "enxame.tasks.runs",
+    "enxame.tasks.beat",
+    "enxame.tasks.chaining",
+    "enxame.tasks.ingestion",
+]
+
+# The ingestion task, named by string for the reason the beat's entry names ``tick`` by string:
+# that module imports this one, and importing it back would be a cycle. A test in
+# ``tests/unit/test_ingestion_task.py`` pins the two spellings together.
+INGEST_TASK_NAME = "enxame.ingest_document"
 
 # How often the beat publishes ``tick``. The tick's own work is bounded by what is due, so
 # this is the resolution of every schedule in the system: a cron expression naming a minute
@@ -105,6 +115,23 @@ def _config(settings: Settings) -> dict[str, Any]:
         "task_time_limit": settings.run_soft_time_limit + HARD_TIME_LIMIT_MARGIN_SECONDS,
         "task_acks_late": True,
         "worker_prefetch_multiplier": 1,
+        # Ingestion's own ceilings, overriding the two above for that task alone.
+        #
+        # It shares this queue with ``execute_run`` — separate queues are configuration that
+        # only pays for itself with volume — but it does not share the run's clock: a 20 MiB
+        # PDF embedded on CPU is minutes of work, and under a run's limit it would be killed
+        # halfway and recorded as a failure of the document rather than of the limit.
+        #
+        # Declared here rather than as decorator arguments because the arguments would be
+        # evaluated at *import* time, and this codebase resolves settings only when something
+        # is built — a task module that read ``Settings`` on import would stop being importable
+        # on a machine with no database URL, which is every test machine.
+        "task_annotations": {
+            INGEST_TASK_NAME: {
+                "soft_time_limit": settings.ingestion_soft_time_limit,
+                "time_limit": settings.ingestion_soft_time_limit + HARD_TIME_LIMIT_MARGIN_SECONDS,
+            }
+        },
     }
 
 

@@ -483,26 +483,56 @@ Coberto por teste nos dois sentidos, como a §7.1 exige.
   ser criada com esse provedor e a interface não o oferece, exatamente como `configured_providers`
   já faz para os modelos de chat.
 
-## Task 9: Ingestão (F3.2)
+## Task 9: Ingestão (F3.2) — **feito**
 
-**Arquivos:** `services/knowledge.py`, `tasks/ingestion.py`, `adapters/local_storage.py`
+**Arquivos:** `services/knowledge.py`, `services/db_knowledge_store.py`, `tasks/ingestion.py`,
+`adapters/local_storage.py`, `adapters/text_extraction.py`, `db/repositories.py`
 
 Task `ingest_document(document_id)`, pipeline da §5.4.1: `processing` → extração → chunking →
 embedding em lotes de 32 → gravação transacional → `ready`.
 
-- Extração: `.txt`/`.md` direto, `.pdf` via `pypdf`, `.docx` via `python-docx`. Tipo não
-  suportado → `failed` com mensagem explícita, no cadastro e não na task.
-- Chunking com `RecursiveCharacterTextSplitter` de `langchain-text-splitters` (P1: adotar
-  encanamento), separadores `["\n\n", "\n", ". ", " "]`, alvo 512 tokens e 64 de sobreposição.
-- `ChunkRepository` resolve a tabela a partir de `embedding_dim`. O `<dim>` entra na query
-  montada a partir do **registro**, jamais de entrada do usuário (§5.4.2).
-- Falha em qualquer etapa → `failed` com o erro na coluna. Reprocessar é reenviar.
-- Limites: 20 MiB por arquivo, 200 documentos por base.
+- [x] Extração: `.txt`/`.md` direto, `.pdf` via `pypdf`, `.docx` via `python-docx`. Tipo não
+  suportado → `failed` com mensagem explícita, no cadastro e não na task. A escolha do extrator
+  é pela **extensão**, não pelo `Content-Type`: o header é o que o cliente resolveu mandar — um
+  `.docx` chega rotineiramente como `application/octet-stream` — enquanto a extensão é o que o
+  operador pode corrigir.
+- [x] Chunking com `RecursiveCharacterTextSplitter`, separadores `["\n\n", "\n", ". ", " ", ""]`.
+- [x] `DocumentRepository` resolve a tabela a partir de `embedding_dim`, via `CHUNK_ROWS`. A
+  chave nunca vem de entrada do usuário (§5.4.2): vem de uma coluna com `CHECK`.
+- [x] Falha em qualquer etapa → `failed` com o erro na coluna. Reprocessar é reenviar.
+- [x] **Fila:** a mesma de `execute_run`, como a recomendação dizia, com
+  `ingestion_soft_time_limit` (1800 s) próprio declarado em `task_annotations`.
 
-**A ingestão não pode derrubar o worker.** Ela divide fila com `execute_run`; um PDF de 20 MiB
-segurando o worker é uma execução agendada que não roda. Decidir e registrar: fila própria ou a
-mesma. Recomendação: a mesma nesta fase, com o soft time limit próprio da task — separar filas
-é configuração de Celery que só se paga com volume.
+**Desvio deliberado da §5.4.1: o chunking é em caracteres, não em tokens.** A spec pede 512
+tokens com 64 de sobreposição. O modelo local **trunca a entrada em 512 tokens, em silêncio** —
+a cauda de um chunk grande demais nunca chega ao vetor, enquanto o texto inteiro continua
+armazenado e continua sendo devolvido pela busca, de modo que a passagem é recuperada por um
+significado calculado só da sua primeira metade. Cortar exatamente no teto não deixa margem
+para um tokenizador que discorde da estimativa. Ficou `CHUNK_CHARS = 1000` e `OVERLAP_CHARS =
+120` (~12%, a proporção da spec), a uma razão pessimista de ~2 caracteres por token. Em
+consequência, `chunks.token_count` guarda uma **estimativa** (`CHARS_PER_TOKEN = 3`) e está
+nomeado como tal: nada cobra nem ramifica nela, e contar de verdade acoplaria o chunker ao
+tokenizador de um modelo que a base pode trocar.
+
+**O `soft_time_limit` não pôde ser argumento do decorador.** Argumentos são avaliados no
+*import*, e este projeto só resolve `Settings` quando algo é construído — um módulo de task que
+lesse `Settings` no import deixaria de ser importável numa máquina sem `DATABASE_URL`, que é
+toda máquina de teste. Foi para `task_annotations` em `celery_app._config`, com o nome da task
+por string, exatamente como a entrada do beat já faz para evitar o ciclo de import.
+
+**A cláusula do soft time limit veio com a lição da Fase 2.** `SoftTimeLimitExceeded` deriva de
+`Exception`, então sem uma cláusula nomeada *antes* do `except Exception` o documento gravaria o
+nome do tipo em vez de `soft_time_limit_exceeded` — foi exatamente o defeito que a Fase 2 teve
+de corrigir no executor de runs. O tipo entra injetado, porque `services` não importa Celery.
+
+**Sem `autoretry_for`.** `tasks.runs` tem um porque um run que falhou antes do claim continua
+`pending` e a redelivery é uma primeira execução legítima. Aqui o claim vem primeiro e toda
+falha depois dele é gravada no documento, então um retry acharia `processing`, seria recusado
+pelo claim e só ocuparia worker.
+
+**Ficou para a Task 11:** os limites de 20 MiB por arquivo e 200 documentos por base. Eles são
+recusas do *upload*, e a rota que os aplica é da Task 11 — adicioná-los agora seria configuração
+que nada lê.
 
 ## Task 10: Busca semântica e o passo `retrieval` (F3.4)
 

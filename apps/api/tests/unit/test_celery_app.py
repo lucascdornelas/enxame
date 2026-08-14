@@ -109,6 +109,7 @@ def test_the_worker_is_told_which_module_defines_its_tasks() -> None:
         "enxame.tasks.runs",
         "enxame.tasks.beat",
         "enxame.tasks.chaining",
+        "enxame.tasks.ingestion",
     ]
 
 
