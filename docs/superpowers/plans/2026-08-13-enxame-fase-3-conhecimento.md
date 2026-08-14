@@ -355,7 +355,7 @@ flushada — o default é do servidor, exatamente como `provider_params` e `chai
 base já documenta em dois lugares. `Decimal(None)` é `TypeError` de dentro da camada de dados.
 Guardado com `or 0`.
 
-## Task 6: Paginação com cursor em `/runs` (item 6)
+## Task 6: Paginação com cursor em `/runs` (item 6) — **feito**
 
 **Arquivos:** `db/repositories.py`, `api/routes/runs.py`, `api/schemas.py`,
 `apps/web/src/lib/runs.ts`, `src/app/page.tsx`
@@ -366,6 +366,37 @@ nascem no mesmo microssegundo — o que um tick que dispara três gatilhos venci
 
 O filtro por `agent_id` passa a ser do **banco**, não do cliente. Hoje filtrar no cliente mostra
 zero execuções de um agente assim que houver 50 mais recentes de outros.
+
+- [x] Cursor **opaco** (base64 de `(created_at, id)`), em `api/pagination.py`. Opaco para que
+  nada fora aprenda a montar um: quem montasse estaria dependendo da chave de ordenação da
+  query, e no dia em que ela mudar todo cliente assim quebra sem este lado detectar.
+- [x] Cursor que a API não emitiu → **400**, não "começa do início". Começar do início entrega a
+  primeira página de novo a quem está seguindo `next_cursor` — um laço infinito que parece
+  software funcionando.
+- [x] A comparação é de **tupla de linha** (`(created_at, id) < (…, …)`), não a expansão
+  `a < x OR (a = x AND b < y)`. Significam o mesmo; a forma de tupla é uma expressão que o
+  planejador casa com índice composto, e não dá para errar sutilmente como a expansão dá.
+- [x] `has_more` vem de pedir **uma linha a mais** que o limite. Evita `COUNT` sobre uma tabela
+  que só cresce, e evita a outra resposta barata — "página cheia significa que há mais" — que
+  entrega cursor para uma página vazia toda vez que a última página está exatamente cheia.
+- [x] Sem `total`. Contar custa uma varredura por página e o número está velho antes de a
+  resposta ser escrita; "há mais?" se responde de graça. Perde-se a barra de progresso;
+  ganha-se uma lista que dá para percorrer até o fim.
+- [x] Paginação **server-side por URL** (`?cursor=`), não botão com estado no cliente: a página
+  do agente continua server component, e o link é compartilhável, sobrevive a reload e funciona
+  com o botão voltar de graça.
+
+**Duas notas sobre o que ficou de fora.** A home não lista execuções — isso é o dashboard da
+Fase 4 — então o único consumidor era a página do agente, menos do que a lista de arquivos do
+plano sugeria. E **não** foi criado índice para a chave `(created_at, id)` da listagem sem
+filtro: `idx_runs_agent_created` cobre o caso filtrado, e um índice novo é migração numa tarefa
+sem portão `M`. Fica registrado como melhoria se a tabela crescer.
+
+**Uma correção de desenho no meio da tarefa:** `list` devolvia `tuple[list[RunRow], bool]`, e
+isso quebrou nove chamadores nos testes de integração. Virou `RunPage(rows, has_more)` — par
+nomeado em vez de tupla nua, porque `rows, has_more = repo.list(...)` põe o significado da
+segunda metade no nome da variável do chamador, onde o leitor tem de confiar em vez de conferir,
+e onde as duas podem ser trocadas sem nada reclamar.
 
 ---
 

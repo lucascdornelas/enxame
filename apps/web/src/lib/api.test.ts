@@ -125,9 +125,27 @@ describe("requests", () => {
   test("the run list filters by agent, with the id escaped", async () => {
     const spy = respondWith(json({ items: [] }));
 
-    await api.listRuns("a b&c");
+    await api.listRuns({ agentId: "a b&c" });
 
-    expect(spy.mock.calls[0][0]).toBe("http://localhost:8000/api/v1/runs?agent_id=a%20b%26c");
+    expect(spy.mock.calls[0][0]).toBe("http://localhost:8000/api/v1/runs?agent_id=a+b%26c");
+  });
+
+  test("a cursor travels untouched but escaped", async () => {
+    // Base64url can contain `-` and `_`, which are safe, but the value is opaque and this
+    // side must not assume that: it is built by the API and passed back verbatim.
+    const spy = respondWith(json({ items: [], next_cursor: null }));
+
+    await api.listRuns({ cursor: "abc-_123=" });
+
+    expect(spy.mock.calls[0][0]).toBe("http://localhost:8000/api/v1/runs?cursor=abc-_123%3D");
+  });
+
+  test("the run page keeps its envelope, cursor and all", async () => {
+    // Not unwrapped to `.items`, unlike every other list here: without `next_cursor` a
+    // caller cannot tell a complete history from a truncated one, which was the defect.
+    respondWith(json({ items: [{ id: "r1" }], next_cursor: "abc" }));
+
+    await expect(api.listRuns()).resolves.toEqual({ items: [{ id: "r1" }], next_cursor: "abc" });
   });
 
   test("a list response is unwrapped to its items", async () => {

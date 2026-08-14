@@ -35,6 +35,7 @@ from structlog.testing import capture_logs
 
 from enxame.api import main
 from enxame.api.deps import get_bus, get_session
+from enxame.api.pagination import encode_cursor
 from enxame.api.routes import runs as routes
 from enxame.api.schemas import RunStatusOut, RunStepOut
 from enxame.config import get_settings
@@ -840,6 +841,72 @@ async def test_the_list_carries_no_steps(api: ModuleType) -> None:
 
     assert response.json()["items"][0]["steps"] == []
     assert len(session.selects) == 1
+
+
+async def test_a_last_page_carries_no_cursor(api: ModuleType) -> None:
+    """The absence of a cursor is what lets a caller stop.
+
+    Emitted from "a full page means there is more" instead, the last page of an exactly-full
+    list would hand out a cursor to an empty one — and a caller walking the list would make
+    one pointless request per pass for ever.
+    """
+    async with client(api, FakeSession(rows=[make_run_row()])) as http:
+        response = await http.get("/api/v1/runs")
+
+    assert response.json()["next_cursor"] is None
+
+
+async def test_a_full_page_carries_a_cursor_and_does_not_leak_the_extra_row(
+    api: ModuleType,
+) -> None:
+    """The page asks for one row more than it returns; the extra one only answers a question.
+
+    Returned instead, it would make every page one row longer than the ``limit`` the caller
+    asked for — and the caller's own cursor would then skip that row on the next request.
+    """
+    rows = [make_run_row(id=uuid.uuid4()) for _ in range(3)]
+
+    async with client(api, FakeSession(rows=rows)) as http:
+        response = await http.get("/api/v1/runs?limit=2")
+
+    body = response.json()
+    assert len(body["items"]) == 2
+    assert body["next_cursor"] is not None
+
+
+async def test_a_cursor_reaches_the_statement_rather_than_filtering_what_came_back(
+    api: ModuleType,
+) -> None:
+    session = FakeSession(rows=[make_run_row()])
+    cursor = encode_cursor(datetime(2026, 8, 13, tzinfo=UTC), RUN_ID)
+
+    async with client(api, session) as http:
+        response = await http.get(f"/api/v1/runs?cursor={cursor}")
+
+    assert response.status_code == 200
+    assert session.selects[0].whereclause is not None
+
+
+async def test_a_cursor_this_api_did_not_issue_is_a_400(api: ModuleType) -> None:
+    """Refused rather than treated as the beginning.
+
+    Starting from the top would hand a client walking ``next_cursor`` the first page again,
+    for ever — a loop that looks like working software and reads the same rows until someone
+    notices the list never ends.
+    """
+    async with client(api, FakeSession(rows=[])) as http:
+        response = await http.get("/api/v1/runs?cursor=not-one-of-ours")
+
+    assert response.status_code == 400
+
+
+@pytest.mark.parametrize("limit", [0, -1, 201])
+async def test_a_limit_outside_the_permitted_range_is_refused(api: ModuleType, limit: int) -> None:
+    """The ceiling is a limit, not a courtesy: this endpoint has no authentication."""
+    async with client(api, FakeSession(rows=[])) as http:
+        response = await http.get(f"/api/v1/runs?limit={limit}")
+
+    assert response.status_code == 422
 
 
 async def test_the_list_can_be_narrowed_to_one_agent(api: ModuleType) -> None:

@@ -72,7 +72,7 @@ async def test_a_finished_run_starts_the_agent_that_listens_for_it() -> None:
     assert await follow(run_id, published) == 1
 
     async with get_session_factory()() as session:
-        runs = await RunRepository(session).list(target_id)
+        runs = (await RunRepository(session).list(target_id)).rows
     (child,) = runs
     assert child.input == "The previous agent said: it is done"
     assert child.parent_run_id == run_id
@@ -89,7 +89,7 @@ async def test_a_redelivered_task_produces_the_same_link_and_not_a_second_one() 
 
     assert (first, second) == (1, 0)
     async with get_session_factory()() as session:
-        runs = await RunRepository(session).list(target_id)
+        runs = (await RunRepository(session).list(target_id)).rows
     assert len(runs) == 1
     # And the second delivery does not re-queue the link either: the run it found already
     # belongs to a worker.
@@ -109,7 +109,7 @@ async def test_the_chain_stops_at_the_limit_and_says_so_on_the_run() -> None:
 
     async with get_session_factory()() as session:
         steps = await RunRepository(session).list_steps(run_id)
-        runs = await RunRepository(session).list(target_id)
+        runs = (await RunRepository(session).list(target_id)).rows
 
     assert runs == []
     (note,) = steps
@@ -123,7 +123,7 @@ async def test_a_link_into_a_paused_agent_is_visible_as_a_failed_run() -> None:
     await follow(run_id, published)
 
     async with get_session_factory()() as session:
-        runs = await RunRepository(session).list(target_id)
+        runs = (await RunRepository(session).list(target_id)).rows
     (child,) = runs
     assert child.status == "failed"
     assert child.error == "agent_paused"

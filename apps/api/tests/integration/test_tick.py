@@ -89,7 +89,7 @@ async def test_two_overlapping_ticks_fire_a_due_trigger_once():
         assert trigger.next_run_at == datetime(2026, 8, 14, 11, 0, tzinfo=UTC)
         assert trigger.last_run_at is not None
 
-        runs = await RunRepository(session).list(agent_id)
+        runs = (await RunRepository(session).list(agent_id)).rows
         assert len(runs) == 1
         assert runs[0].trigger_id == trigger_id
         assert runs[0].status == "pending"

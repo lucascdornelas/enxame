@@ -605,6 +605,14 @@ class RunOut(BaseModel):
 
 class RunList(BaseModel):
     items: list[RunOut]
+    # The position to ask from next, or ``None`` when this page is the last one.
+    #
+    # A cursor rather than a total, and the absence of a total is the decision. Counting a
+    # table that grows by a row per execution costs a scan on every page, and the number is
+    # stale before the response is written — while "is there more" is answerable for free by
+    # reading one row past the page. What a reader loses is a progress bar; what they gain
+    # is a list that can actually be walked to the end.
+    next_cursor: str | None = None
 
 
 class RunStatusOut(BaseModel):

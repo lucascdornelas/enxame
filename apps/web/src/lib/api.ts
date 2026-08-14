@@ -322,6 +322,17 @@ export type Run = {
   steps: RunStep[];
 };
 
+/**
+ * A page of runs and where to continue from.
+ *
+ * `next_cursor` is `null` on the last page, and its absence is what lets a caller stop. It
+ * is opaque: pass it back untouched, never build one.
+ */
+export type RunPage = {
+  items: Run[];
+  next_cursor: string | null;
+};
+
 export const api = {
   listTools: () => request<{ items: Tool[] }>("/tools").then((r) => r.items),
   createTool: (body: ToolCreate) =>
@@ -391,9 +402,24 @@ export const api = {
       body: JSON.stringify({ cron_expression: cronExpression, timezone }),
     }),
 
-  listRuns: (agentId?: string) =>
-    request<{ items: Run[] }>(
-      agentId ? `/runs?agent_id=${encodeURIComponent(agentId)}` : "/runs",
-    ).then((r) => r.items),
+  /**
+   * One page of runs, newest first, and the cursor for the next.
+   *
+   * The envelope is returned rather than unwrapped to `items` — unlike every other list
+   * here — because `next_cursor` is half the answer: without it a caller cannot tell a
+   * complete history from a truncated one, which is precisely the defect this replaced.
+   *
+   * `agentId` is the API's filter, not one applied to what came back. Narrowing the
+   * unfiltered list in the page showed an agent *nothing at all* as soon as a page of newer
+   * runs existed elsewhere, and showed it as an empty history rather than as a truncation.
+   */
+  listRuns: (options: { agentId?: string; cursor?: string; limit?: number } = {}) => {
+    const query = new URLSearchParams();
+    if (options.agentId) query.set("agent_id", options.agentId);
+    if (options.cursor) query.set("cursor", options.cursor);
+    if (options.limit) query.set("limit", String(options.limit));
+    const suffix = query.size > 0 ? `?${query}` : "";
+    return request<RunPage>(`/runs${suffix}`);
+  },
   getRun: (id: string) => request<Run>(`/runs/${id}`),
 };

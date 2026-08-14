@@ -2,7 +2,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 
 import { ApiFailure } from "@/components/api-failure";
-import { ApiError, api, type Agent, type Run } from "@/lib/api";
+import { ApiError, api, type Agent, type RunPage } from "@/lib/api";
 import { utcStamp } from "@/lib/runs";
 
 import { RunTrigger } from "./run-trigger";
@@ -13,18 +13,26 @@ export const dynamic = "force-dynamic";
 
 export default async function AgentPage(props: PageProps<"/agents/[id]">) {
   const { id } = await props.params;
+  // Paging is in the URL rather than in client state, and the page stays a server
+  // component. A "load more" button would mean shipping the list, the cursor and a fetch to
+  // the browser to reproduce a read this side already does — and the URL version is
+  // shareable, survives a reload, and works with the back button for free.
+  const cursor = (await props.searchParams).cursor;
 
   let agent: Agent;
-  let runs: Run[];
+  let page: RunPage;
   try {
     // `getAgent`, not the list filtered in the page: `GET /agents/{id}` exists, and reading
     // an index to find one row is a request that grows with the table.
     //
-    // `listRuns(id)` for a sharper version of the same point. The unfiltered list is the
-    // newest fifty across every agent, so filtering it here would show this agent nothing at
-    // all once fifty newer runs existed elsewhere — and show it as an empty history rather
-    // than as a truncation.
-    [agent, runs] = await Promise.all([api.getAgent(id), api.listRuns(id)]);
+    // `listRuns({agentId})` for a sharper version of the same point. The list is a page of
+    // the newest runs across every agent, so narrowing it here would show this agent nothing
+    // at all once a page of newer runs existed elsewhere — and show it as an empty history
+    // rather than as a truncation. The filter belongs to the query.
+    [agent, page] = await Promise.all([
+      api.getAgent(id),
+      api.listRuns({ agentId: id, cursor: typeof cursor === "string" ? cursor : undefined }),
+    ]);
   } catch (thrown) {
     // 404 is not a failure to read the API, it is the API answering: this agent does not
     // exist. `notFound()` renders that, and it throws — deliberately from inside the catch,
@@ -70,7 +78,7 @@ export default async function AgentPage(props: PageProps<"/agents/[id]">) {
 
       <h2 className="mt-10 mb-3 text-lg font-medium">Runs</h2>
       <ul className="space-y-2">
-        {runs.map((run) => (
+        {page.items.map((run) => (
           <li key={run.id} className="rounded border border-foreground/15 p-3 text-sm">
             <div className="flex flex-wrap items-center gap-3">
               {/* `Link`, not `<a>`: an anchor reloads the document, which throws away the
@@ -89,9 +97,32 @@ export default async function AgentPage(props: PageProps<"/agents/[id]">) {
         ))}
       </ul>
 
-      {runs.length === 0 && (
+      {/* Forward only, plus a way back to the top. Cursors name a position and the API
+          issues them in one direction, so "previous" would need a stack of them in the URL —
+          and jumping to the newest is the move somebody actually wants after paging down. */}
+      {(page.next_cursor || cursor) && (
+        <div className="mt-4 flex items-center gap-4 text-sm">
+          {page.next_cursor && (
+            <Link
+              href={`/agents/${agent.id}?cursor=${encodeURIComponent(page.next_cursor)}`}
+              className="underline underline-offset-4"
+            >
+              Older runs →
+            </Link>
+          )}
+          {cursor && (
+            <Link href={`/agents/${agent.id}`} className="text-foreground/60 underline underline-offset-4">
+              ← Newest
+            </Link>
+          )}
+        </div>
+      )}
+
+      {page.items.length === 0 && (
         <p className="text-sm text-foreground/60">
-          This agent has not run yet. The box above is how to start one.
+          {cursor
+            ? "No runs past this point — this is the end of the history."
+            : "This agent has not run yet. The box above is how to start one."}
         </p>
       )}
     </main>

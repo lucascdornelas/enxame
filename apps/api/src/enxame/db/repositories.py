@@ -15,11 +15,12 @@ routes is what lets the run executor load an agent without going through HTTP.
 from __future__ import annotations
 
 import uuid
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from decimal import Decimal
 from typing import Any
 
-from sqlalchemy import Insert, ScalarSelect, Update, func, insert, select, update
+from sqlalchemy import Insert, ScalarSelect, Update, func, insert, select, tuple_, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from enxame.db.models import AgentRow, AgentToolRow, RunRow, RunStepRow, ToolRow, TriggerRow
@@ -36,6 +37,20 @@ from enxame.domain.models import (
 from enxame.domain.pricing import cost_of
 
 RUN_LIST_LIMIT = 50
+
+
+@dataclass(frozen=True, slots=True)
+class RunPage:
+    """One page of runs, and whether another follows.
+
+    A named pair rather than a bare tuple. Every call site reads both halves, and
+    ``rows, has_more = repo.list(...)`` puts the meaning of the second one in the caller's
+    variable name — where a reader has to trust it rather than check it, and where the two
+    can be swapped without anything complaining.
+    """
+
+    rows: list[RunRow]
+    has_more: bool
 
 
 def to_tool(row: ToolRow) -> Tool:
@@ -455,14 +470,41 @@ class RunRepository:
     async def get(self, run_id: uuid.UUID) -> RunRow | None:
         return await self._session.get(RunRow, run_id)
 
-    async def list(self, agent_id: uuid.UUID | None = None) -> list[RunRow]:
-        stmt = select(RunRow).order_by(RunRow.created_at.desc()).limit(RUN_LIST_LIMIT)
+    async def list(
+        self,
+        agent_id: uuid.UUID | None = None,
+        after: tuple[datetime, uuid.UUID] | None = None,
+        limit: int = RUN_LIST_LIMIT,
+    ) -> RunPage:
+        """A page of runs, newest first, and whether another page follows.
+
+        Ordered by ``(created_at, id)`` descending — the pair, not the timestamp alone. A
+        tick fires every due trigger in one pass, so several runs share a microsecond, and a
+        sort that could not separate them would put the same row on two pages or on neither
+        depending on how the planner felt.
+
+        ``after`` is the last row of the previous page, and the comparison is a **row value**
+        (``(a, b) < (x, y)``) rather than the hand-expanded ``a < x OR (a = x AND b < y)``.
+        The two mean the same thing; the row-value form is one expression the planner can
+        match against a composite index, and it cannot be got subtly wrong the way the
+        expansion can.
+
+        ``has_more`` is computed by asking for one row more than was wanted and seeing
+        whether it arrived. That avoids a ``COUNT`` over a table that only grows, and it
+        avoids the other cheap answer — "a full page means there is more" — which hands out
+        a cursor to an empty page every time the last page is exactly full.
+        """
+        stmt = select(RunRow).order_by(RunRow.created_at.desc(), RunRow.id.desc()).limit(limit + 1)
         # ``is not None`` rather than truthiness: a UUID is always truthy, so the two agree
         # today, and only one of them says what the filter means.
         if agent_id is not None:
             stmt = stmt.where(RunRow.agent_id == agent_id)
+        if after is not None:
+            stmt = stmt.where(tuple_(RunRow.created_at, RunRow.id) < after)
+
         result = await self._session.execute(stmt)
-        return list(result.scalars())
+        rows = list(result.scalars())
+        return RunPage(rows=rows[:limit], has_more=len(rows) > limit)
 
     async def claim(self, run_id: uuid.UUID) -> bool:
         """Take ownership of a pending run, reporting whether this caller got it.

@@ -54,15 +54,16 @@ from contextlib import asynccontextmanager
 from typing import Annotated
 
 import structlog
-from fastapi import APIRouter, Header, HTTPException, status
+from fastapi import APIRouter, Header, HTTPException, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
 from sse_starlette.sse import EventSourceResponse
 
 from enxame.api.deps import BusDep, SessionDep
+from enxame.api.pagination import decode_cursor, encode_cursor
 from enxame.api.schemas import RunList, RunOut, RunStatusOut, RunStepOut
 from enxame.db.base import get_session_factory
 from enxame.db.models import RunRow, RunStepRow
-from enxame.db.repositories import RunRepository
+from enxame.db.repositories import RUN_LIST_LIMIT, RunRepository
 from enxame.domain.events import AgentEvent
 from enxame.domain.models import RunStatus
 from enxame.domain.protocols import EventBus
@@ -70,6 +71,11 @@ from enxame.domain.protocols import EventBus
 logger = structlog.get_logger(__name__)
 
 router = APIRouter(prefix="/runs", tags=["runs"])
+
+# The most a single request may read. §4.1 names it, and it is a limit rather than a courtesy:
+# this endpoint is unauthenticated on a self-hosted deployment, so an uncapped `limit` is a
+# request that reads a table which only ever grows.
+MAX_RUN_PAGE = 200
 
 RUN_NOT_FOUND = "run not found"
 
@@ -302,20 +308,48 @@ async def run_event_stream(
 
 
 @router.get("", response_model=RunList)
-async def list_runs(session: SessionDep, agent_id: uuid.UUID | None = None) -> RunList:
-    """The most recent runs, newest first, capped at ``RUN_LIST_LIMIT`` and without steps.
+async def list_runs(
+    session: SessionDep,
+    agent_id: uuid.UUID | None = None,
+    cursor: str | None = None,
+    limit: int = Query(default=RUN_LIST_LIMIT, ge=1, le=MAX_RUN_PAGE),
+) -> RunList:
+    """A page of runs, newest first and without steps.
 
-    The cap is not a page: there is no cursor and no total, so from the fifty-first run on
-    an operator cannot reach the older ones and is not told they exist. What is missing is
-    the pagination, not the cap — an uncapped list of a table that grows by one row per
-    execution for ever is the worse of the two — and it is Phase 2's, recorded in the Task
-    20 notes.
+    Until Phase 3 this was a cap and not a page: fifty rows, no cursor, no total. From the
+    fifty-first run on, an operator could not reach the older ones **and was not told they
+    existed** — and a cron firing once a minute reaches fifty in under an hour, which is
+    exactly what the Phase 2 verification did to its own history.
+
+    ``limit`` is bounded at both ends (§4.1). The ceiling is not politeness: this endpoint
+    is unauthenticated on a self-hosted deployment, and an unbounded one is a request that
+    reads the whole table.
 
     Steps are left out deliberately: this is the index, and a run's history is per-run and
     unbounded. ``GET /runs/{run_id}`` is where it is read.
     """
-    rows = await RunRepository(session).list(agent_id)
-    return RunList(items=[_out(row) for row in rows])
+    after = None
+    if cursor is not None:
+        after = decode_cursor(cursor)
+        if after is None:
+            # 400 rather than starting from the top. A client walking ``next_cursor`` that
+            # was quietly handed the first page again would loop for ever over the same rows
+            # — a failure that looks like working software, and the harder one to notice.
+            raise HTTPException(
+                status.HTTP_400_BAD_REQUEST, detail="cursor is not one this API issued"
+            )
+
+    page = await RunRepository(session).list(agent_id, after, limit)
+    return RunList(
+        items=[_out(row) for row in page.rows],
+        # From the last row of *this* page, so the next request resumes at the row after it.
+        # Absent when there is nothing further, which is what lets a caller stop.
+        next_cursor=(
+            encode_cursor(page.rows[-1].created_at, page.rows[-1].id)
+            if page.has_more and page.rows
+            else None
+        ),
+    )
 
 
 @router.get("/{run_id}", response_model=RunOut)

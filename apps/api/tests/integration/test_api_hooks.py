@@ -84,7 +84,7 @@ async def test_two_simultaneous_deliveries_of_one_body_create_one_run(
     assert len(no_broker) == 1
 
     async with get_session_factory()() as session:
-        runs = await RunRepository(session).list(agent_id)
+        runs = (await RunRepository(session).list(agent_id)).rows
     assert len(runs) == 1
     assert runs[0].input == "New order A-1"
     assert runs[0].idempotency_key is not None
@@ -102,7 +102,7 @@ async def test_a_later_resend_answers_with_the_same_run(no_broker: list[str]) ->
     assert first.json()["run_id"] == second.json()["run_id"]
 
     async with get_session_factory()() as session:
-        runs = await RunRepository(session).list(agent_id)
+        runs = (await RunRepository(session).list(agent_id)).rows
     assert len(runs) == 1
 
 
@@ -114,7 +114,7 @@ async def test_a_different_body_is_a_different_delivery(no_broker: list[str]) ->
         await http.post(f"/hooks/{token}", json={"id": "A-4"})
 
     async with get_session_factory()() as session:
-        runs = await RunRepository(session).list(agent_id)
+        runs = (await RunRepository(session).list(agent_id)).rows
     assert sorted(run.input for run in runs) == ["New order A-3", "New order A-4"]
 
 
@@ -137,7 +137,7 @@ async def test_the_sender_can_separate_two_identical_bodies_with_a_header(
     assert first.json()["run_id"] != second.json()["run_id"]
 
     async with get_session_factory()() as session:
-        runs = await RunRepository(session).list(agent_id)
+        runs = (await RunRepository(session).list(agent_id)).rows
     assert len(runs) == 2
 
 
@@ -164,4 +164,4 @@ async def test_a_paused_agent_is_refused_and_leaves_no_run(no_broker: list[str])
 
     assert response.status_code == 409
     async with get_session_factory()() as session:
-        assert await RunRepository(session).list(agent_id) == []
+        assert (await RunRepository(session).list(agent_id)).rows == []
