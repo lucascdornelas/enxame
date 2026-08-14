@@ -57,6 +57,7 @@ class InMemoryRuns:
         # the time the executor returns a run refused before it started looks exactly like
         # one that started and then failed.
         self.finish_calls = 0
+        self.priced_with: list[str] = []
         self.steps: list[AgentEvent] = []
         self.usage = Usage()
         # Deliberately not starting at 1: see the module docstring.
@@ -77,9 +78,13 @@ class InMemoryRuns:
         self.journal.append(("step", event))
         return next(self._ordinals)
 
-    async def accumulate_usage(self, run_id: str, event: AgentEvent) -> None:
+    async def accumulate_usage(self, run_id: str, event: AgentEvent, model: str) -> None:
         self.usage.input_tokens += event.usage.input_tokens
         self.usage.output_tokens += event.usage.output_tokens
+        # Recorded because pricing depends on it: the store cannot price tokens without
+        # being told which model produced them, and the executor is the only thing that
+        # knows. A double that ignored the argument would let a regression through silently.
+        self.priced_with.append(model)
 
     async def finish(
         self, run_id: str, status: RunStatus, output: str | None = None, error: str | None = None
@@ -272,6 +277,22 @@ async def test_finishes_succeeded_with_final_output() -> None:
     assert store.status is RunStatus.SUCCEEDED
     assert store.output == "It was delivered on the 3rd."
     assert store.error is None
+
+
+async def test_the_store_is_told_which_model_produced_the_tokens() -> None:
+    """Pricing needs the model, and the run's row carries only ``agent_id``.
+
+    The executor is the one component that already holds the agent, so it is the cheap place
+    to answer from — the alternative is one extra query per step, on every run, to re-fetch a
+    value it loaded before the run began. Asserted per event because that is the granularity
+    the cost is accumulated at.
+    """
+    store, bus = make_pair(make_agent())
+    executor = RunExecutor(store=store, bus=bus, runtime=FakeAgentRuntime(sample_events()))
+
+    await executor.execute("run-1")
+
+    assert store.priced_with == [store.agent.model] * len(sample_events())
 
 
 async def test_the_runtime_is_told_which_run_it_is_executing() -> None:

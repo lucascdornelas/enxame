@@ -3,7 +3,7 @@ import { notFound } from "next/navigation";
 
 import { ApiFailure } from "@/components/api-failure";
 import { ApiError, api, type Run } from "@/lib/api";
-import { utcStamp } from "@/lib/runs";
+import { formatCostCents, utcStamp } from "@/lib/runs";
 
 import { Timeline } from "./timeline";
 
@@ -37,8 +37,18 @@ export default async function RunPage(props: PageProps<"/runs/[id]">) {
       <div className="mt-2 flex flex-wrap items-baseline gap-3">
         <h1 className="font-mono text-2xl font-semibold">{run.id.slice(0, 8)}</h1>
         <span className="text-xs text-foreground/50">{utcStamp(run.created_at)}</span>
+        {/* Cost last and in the same breath as the tokens it was computed from, because the
+            two are one fact: a figure without its tokens cannot be checked, and tokens
+            without a figure are what this page showed while `cost_cents` had no writer. */}
         <span className="ml-auto text-xs text-foreground/50">
           {run.input_tokens} in · {run.output_tokens} out
+          {run.cache_read_tokens > 0 && ` · ${run.cache_read_tokens} cached`} ·{" "}
+          <span
+            className="text-foreground/70"
+            title="Priced from the tokens above at this model's published rates. A model with no entry in the price table reports zero."
+          >
+            {formatCostCents(run.cost_cents)}
+          </span>
         </span>
       </div>
 

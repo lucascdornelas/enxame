@@ -30,6 +30,7 @@ import structlog
 
 from enxame.domain.events import AgentEvent
 from enxame.domain.models import AGENT_PAUSED, SOFT_TIME_LIMIT_EXCEEDED, Agent, RunStatus
+from enxame.domain.pricing import price_for
 from enxame.domain.protocols import AgentRuntime, EventBus
 from enxame.graph.builder import IterationLimitExceeded
 
@@ -69,7 +70,7 @@ class RunStore(Protocol):
         """
         ...
 
-    async def accumulate_usage(self, run_id: str, event: AgentEvent) -> None: ...
+    async def accumulate_usage(self, run_id: str, event: AgentEvent, model: str) -> None: ...
     async def finish(
         self, run_id: str, status: RunStatus, output: str | None = None, error: str | None = None
     ) -> None: ...
@@ -151,6 +152,19 @@ class RunExecutor:
         # exception not named below arrives at the ``finally`` unnoticed: ``KeyboardInterrupt``,
         # ``SystemExit``, an ``except`` clause someone deletes later. Each of them would
         # record a killed run as having answered, with an empty answer.
+        # Once per run, where the agent is in hand and the model can be named. The
+        # alternative — warning from the accumulator — fires once per event, so a single
+        # unpriced run would fill the log with one line per step, all saying the same thing.
+        #
+        # Reported rather than refused: an unpriced model is this deployment's price table
+        # being out of date, which is nobody's fault at the moment of the run and not a
+        # reason to stop one. What the operator gets is a run that shows zero cost and a log
+        # line saying why, instead of a zero they would read as free.
+        if price_for(agent.model) is None:
+            logger.warning(
+                "run.model_not_priced", run_id=run_id, agent_id=agent.id, model=agent.model
+            )
+
         status = RunStatus.FAILED
         output: str | None = None
         error: str | None = "the run ended without reporting an outcome"
@@ -163,7 +177,7 @@ class RunExecutor:
                 # make what was written depend on when each side happened to look.
                 ordinal = await self._store.add_step(run_id, event)
                 await self._publish(run_id, event.model_copy(update={"ordinal": ordinal}))
-                await self._store.accumulate_usage(run_id, event)
+                await self._store.accumulate_usage(run_id, event, agent.model)
             status, output, error = RunStatus.SUCCEEDED, self._runtime.final_output, None
         except IterationLimitExceeded as exc:
             # Not a failure: the agent worked up to the ceiling it was given. The message

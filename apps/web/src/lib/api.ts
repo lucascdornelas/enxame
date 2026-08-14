@@ -309,6 +309,15 @@ export type Run = {
   iterations: number;
   input_tokens: number;
   output_tokens: number;
+  cache_read_tokens: number;
+  /**
+   * What the run cost, in cents, as a decimal string.
+   *
+   * A string and not a number: the column is `NUMERIC(12,4)` and the API prices each event
+   * in `Decimal`, so a JSON number would round a figure that is exact on both sides. Format
+   * it with `formatCostCents`; do not do arithmetic on it here.
+   */
+  cost_cents: string;
   created_at: string;
   steps: RunStep[];
 };

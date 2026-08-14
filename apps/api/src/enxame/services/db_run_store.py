@@ -89,9 +89,16 @@ class DbRunStore:
         await self._session.commit()
         return ordinal
 
-    async def accumulate_usage(self, run_id: str, event: AgentEvent) -> None:
+    async def accumulate_usage(self, run_id: str, event: AgentEvent, model: str) -> None:
+        """``model`` is the executor's, not this store's, and that is the cheap answer.
+
+        Pricing needs to know which model produced the tokens, and the run's row carries
+        only ``agent_id``. Reading the agent here would be one extra query per event — per
+        *step*, on every run — to re-fetch a value the caller already holds, because it
+        loaded the agent before the run began.
+        """
         run = await self._require(run_id)
-        await self._runs.accumulate_usage(run, event)
+        await self._runs.accumulate_usage(run, event, model)
         await self._session.commit()
 
     async def finish(

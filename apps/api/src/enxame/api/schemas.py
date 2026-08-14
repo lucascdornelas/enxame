@@ -593,6 +593,12 @@ class RunOut(BaseModel):
     iterations: int
     input_tokens: int
     output_tokens: int
+    # Published as a string, not a float. The column is ``NUMERIC(12,4)`` and the arithmetic
+    # behind it is ``Decimal``; serialising through a float would round a figure that is
+    # exact on both sides of the wire, and JSON has no decimal type to round-trip it in.
+    # The interface formats it; it never does arithmetic on it.
+    cost_cents: str = "0"
+    cache_read_tokens: int = 0
     created_at: datetime
     steps: list[RunStepOut] = Field(default_factory=list)
 

@@ -172,6 +172,11 @@ def _out(row: RunRow, steps: list[RunStepOut] | None = None) -> RunOut:
         iterations=row.iterations,
         input_tokens=row.input_tokens,
         output_tokens=row.output_tokens,
+        cache_read_tokens=row.cache_read_tokens or 0,
+        # ``str`` rather than a cast to float, for the reason ``RunOut.cost_cents`` gives:
+        # asyncpg hands back a ``Decimal`` for a ``NUMERIC`` column and this publishes it
+        # without passing through a type that cannot hold it exactly.
+        cost_cents=str(row.cost_cents if row.cost_cents is not None else 0),
         created_at=row.created_at,
         steps=steps or [],
     )

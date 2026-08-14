@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import uuid
 from datetime import UTC, datetime
+from decimal import Decimal
 from typing import Any
 
 from sqlalchemy import Insert, ScalarSelect, Update, func, insert, select, update
@@ -32,6 +33,7 @@ from enxame.domain.models import (
     Trigger,
     TriggerType,
 )
+from enxame.domain.pricing import cost_of
 
 RUN_LIST_LIMIT = 50
 
@@ -498,10 +500,23 @@ class RunRepository:
         run.finished_at = datetime.now(UTC)
         await self._session.flush()
 
-    async def accumulate_usage(self, run: RunRow, event: AgentEvent) -> None:
+    async def accumulate_usage(self, run: RunRow, event: AgentEvent, model: str) -> None:
         run.input_tokens += event.usage.input_tokens
         run.output_tokens += event.usage.output_tokens
         run.cache_read_tokens += event.usage.cache_read_tokens
+        # Priced per event and added up, rather than computed once from the totals at the
+        # end. Two reasons, and the second is the load-bearing one: a run that is still
+        # going has a cost worth showing, and a run that never reaches its terminal write —
+        # a killed worker — has already spent money that the final calculation would never
+        # have performed. ``Decimal`` throughout, because this is money and the column is
+        # ``NUMERIC``; see ``domain.pricing``.
+        # ``or 0`` for the reason ``to_agent`` gives about ``provider_params`` and ``_out``
+        # gives about ``chain_depth``: the column's default is applied by the INSERT, so a
+        # row that has not been flushed carries ``None`` — and ``Decimal(None)`` is a
+        # ``TypeError`` from inside the data layer rather than the zero the default would
+        # have produced. A stored ``Decimal("0.0000")`` is falsy and takes the same branch to
+        # the same value, so the guard costs nothing on the ordinary path.
+        run.cost_cents = Decimal(run.cost_cents or 0) + cost_of(model, event.usage)
         # ``max`` rather than assignment: events from one iteration arrive interleaved with
         # the tool results of the previous one, which carry the older number.
         run.iterations = max(run.iterations, event.iteration)

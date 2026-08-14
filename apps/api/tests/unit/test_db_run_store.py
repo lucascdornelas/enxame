@@ -26,6 +26,7 @@ from structlog.testing import capture_logs
 from enxame.db.models import AgentRow, RunRow, RunStepRow
 from enxame.domain.events import AgentEvent, StepType, Usage
 from enxame.domain.models import RunStatus
+from enxame.domain.pricing import cost_of
 from enxame.services.db_run_store import DbRunStore
 from enxame.services.run_executor import RunStore
 
@@ -256,11 +257,15 @@ async def test_accumulate_usage_adds_the_events_tokens() -> None:
     row = make_run_row()
     store, session = make_store(rows={RUN_ID: row})
 
-    await store.accumulate_usage(str(RUN_ID), sample_event())
+    await store.accumulate_usage(str(RUN_ID), sample_event(), "claude-opus-5")
 
     assert (row.input_tokens, row.output_tokens, row.cache_read_tokens) == (10, 5, 2)
     assert row.iterations == 3
     assert session.calls[-1] == "commit"
+    # Priced as it goes, so a run still in flight — or one whose worker was killed before
+    # any terminal write — already has a cost worth reading. ``cost_cents`` starts as
+    # ``None`` on a row the INSERT has not touched, which is the case this row reproduces.
+    assert row.cost_cents == cost_of("claude-opus-5", sample_event().usage)
 
 
 async def test_accumulate_usage_reports_a_missing_run_rather_than_dereferencing_it() -> None:
@@ -273,7 +278,7 @@ async def test_accumulate_usage_reports_a_missing_run_rather_than_dereferencing_
     store, _ = make_store()
 
     with pytest.raises(LookupError, match="run not found"):
-        await store.accumulate_usage(str(RUN_ID), sample_event())
+        await store.accumulate_usage(str(RUN_ID), sample_event(), "claude-opus-5")
 
 
 async def test_finish_rolls_the_session_back_before_touching_the_run() -> None:

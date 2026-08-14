@@ -302,12 +302,12 @@ E `gemini-2.5-pro` ficou **fora** do catálogo, apesar de o Google ainda documen
 estável: um catálogo que oferece um modelo que este projeto já viu falhar faz o oposto do que
 existe para fazer. Readmiti-lo é uma linha, e o comentário no registro diz isso.
 
-## Task 5: Preços e `cost_cents` (item 8, antecipa F4.1)
+## Task 5: Preços e `cost_cents` (item 8, antecipa F4.1) — **feito**
 
 **Arquivos:** `domain/pricing.py`, `db/repositories.py`, `services/db_run_store.py`,
 `services/run_executor.py`
 
-- [ ] **Passo 1: `domain/pricing.py`** — centavos por milhão de tokens, por modelo. Fórmula da §5.5:
+- [x] **Passo 1: `domain/pricing.py`** — centavos por milhão de tokens, por modelo. Fórmula da §5.5:
 
 ```
 custo = (entrada × taxa_entrada
@@ -315,20 +315,45 @@ custo = (entrada × taxa_entrada
        + saída × taxa_saída) / 1_000_000
 ```
 
-- [ ] **Passo 2: O modelo precisa chegar ao acumulador**
+- [x] **Passo 2: O modelo precisa chegar ao acumulador**
 
 `RunRepository.accumulate_usage(run, event)` não sabe qual modelo gerou os tokens, e carregar o
 agente por evento é uma query por passo. O `RunExecutor` **já tem** o agente — ele o carregou. A
 correção é passar o modelo pela borda que já existe: `store.accumulate_usage(run_id, event, model)`.
 
-- [ ] **Passo 3: Modelo sem preço na tabela**
+- [x] **Passo 3: Modelo sem preço na tabela**
 
 Custo zero e um `WARNING` nomeando o modelo — nunca uma exceção. Um preço faltando é a tabela
 desatualizada, e derrubar uma execução por causa disso é trocar o trabalho pelo relatório sobre
 ele. O aviso é o que faz alguém atualizar a tabela.
 
-- [ ] **Passo 4:** `RunOut` publica `cost_cents`; a página da execução mostra tokens e custo no
+- [x] **Passo 4:** `RunOut` publica `cost_cents`; a página da execução mostra tokens e custo no
   rodapé, como a §6.4 descreve.
+
+**Decisões que a spec não fecha:**
+
+- **`Decimal`, não `float`.** O custo é acumulado por evento numa coluna `NUMERIC(12,4)`;
+  ponto flutuante binário não guarda um décimo exato, e a diferença cresce com quantos eventos
+  a execução teve. `cost_cents` é publicado como **string** pela mesma razão — JSON não tem
+  tipo decimal, e serializar por número arredondaria um valor exato dos dois lados do fio.
+- **Preço por evento, não no total ao final.** Uma execução ainda em curso passa a ter um custo
+  legível, e uma execução cujo worker morreu já gastou dinheiro que o cálculo final nunca teria
+  feito.
+- **`changes_on` na tabela de preços.** Os dois fornecedores estão em promoção com data
+  publicada de término (`gemini-3.6-flash` até 31/12/2026; a intro do `claude-sonnet-5` até
+  31/08/2026). Como comentário, essa data passa e os números ficam calados e errados; como
+  campo, um teste falha no dia — é o alarme que torna uma tabela estática defensável. Para o
+  `claude-sonnet-5` gravei a tarifa **cheia**, não a de introdução: este número vira a entrada
+  do teto mensal da Fase 4, e um teto alimentado por subestimativa não é um teto.
+- **Um teste caminha o catálogo da Task 4 e exige preço para cada modelo.** São duas listas
+  mantidas à mão sobre os mesmos modelos, e o desacordo é silencioso na direção que importa:
+  um modelo que o formulário oferece mas a tabela não conhece roda, custa dinheiro e reporta
+  zero — que se lê como grátis, não como sem preço.
+
+**Um defeito encontrado ao implementar:** `run.cost_cents` chega `None` numa linha ainda não
+flushada — o default é do servidor, exatamente como `provider_params` e `chain_depth`, que a
+base já documenta em dois lugares. `Decimal(None)` é `TypeError` de dentro da camada de dados.
+Guardado com `or 0`.
 
 ## Task 6: Paginação com cursor em `/runs` (item 6)
 
