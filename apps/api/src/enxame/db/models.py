@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import uuid
 from datetime import datetime
+from decimal import Decimal
 from typing import Any
 
 from pgvector.sqlalchemy import Vector
@@ -69,6 +70,16 @@ class AgentRow(Base):
     memory_summary: Mapped[str | None] = mapped_column(Text)
     memory_summary_runs: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     memory_updated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # §5.5. ``NULL`` is "no ceiling" and is the default; zero is a ceiling of zero, which is a
+    # different and legitimate thing. ``Numeric`` rather than a float for the reason
+    # ``runs.cost_cents`` is: this value is compared against a sum of exact figures, and a
+    # binary approximation would drift from it by an amount that grows with the month.
+    monthly_cap_cents: Mapped[Decimal | None] = mapped_column(Numeric(12, 4))
+    # ``YYYY-MM``, both of them. The first keeps the 80% warning to once a month; the second
+    # records that an operator saw the excess and resumed anyway, which is what stops the
+    # next run repausing the agent — see ``domain.governance``.
+    cap_warned_month: Mapped[str | None] = mapped_column(String(7))
+    cap_override_month: Mapped[str | None] = mapped_column(String(7))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
@@ -175,6 +186,10 @@ class RunRow(Base):
     output_tokens: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     cache_read_tokens: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     cost_cents: Mapped[float] = mapped_column(Numeric(12, 4), nullable=False, default=0)
+    # The handle a cancellation revokes. Nullable because the row is committed *before* the
+    # task is published — deliberately, so no worker can claim a run that does not yet exist
+    # to load — which leaves a moment where the run exists and its task id does not.
+    celery_task_id: Mapped[str | None] = mapped_column(Text)
     started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())

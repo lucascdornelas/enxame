@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import uuid
 from datetime import datetime
+from decimal import Decimal
 from typing import Any, Literal
 
 from pydantic import (
@@ -220,6 +221,12 @@ class AgentWrite(BaseModel):
     # rule that matters — every base on the same embedding model (§4.5) — is a fact about the
     # stored rows rather than about the request, and this model has no session to read them.
     knowledge_base_ids: list[uuid.UUID] = Field(default_factory=list)
+    # §5.5's ceiling, in cents per month. ``None`` is no ceiling and is the default; zero is a
+    # ceiling of zero, which is a different and legitimate instruction. ``Decimal`` rather
+    # than ``float`` because this is compared against a sum of exact figures — see
+    # ``runs.cost_cents`` — and negative is refused because a ceiling below nothing is not an
+    # instruction anybody meant to give.
+    monthly_cap_cents: Decimal | None = Field(default=None, ge=0)
 
     @model_validator(mode="before")
     @classmethod
@@ -351,6 +358,17 @@ class AgentOut(BaseModel):
     model: str
     max_iterations: int
     status: str
+    # Why it is not active, when something recorded a reason. ``monthly_cost_cap`` is the one
+    # the interface treats specially: resuming that pause is a decision about money and about
+    # *this* month, and it records an override so the next run does not undo it.
+    paused_reason: str | None = None
+    # As a string for the reason ``RunOut.cost_cents`` is one: the column is ``NUMERIC`` and a
+    # JSON number would round a figure that is exact on both sides of the wire.
+    monthly_cap_cents: str | None = None
+    # What this agent has spent this month, filled in **only** by ``GET /agents/{id}``. The
+    # list leaves it null on purpose: it is a ``SUM`` per agent, and computing it for every
+    # row of a catalogue would be a query per agent on a screen that is mostly read.
+    month_to_date_cents: str | None = None
     tool_ids: list[str]
     knowledge_base_ids: list[str]
     # Published because it is prompt content the operator never wrote. An agent that learned
@@ -448,6 +466,9 @@ class AgentPatch(BaseModel):
     max_iterations: int | None = Field(default=None, ge=1, le=50)
     tool_ids: list[uuid.UUID] | None = None
     knowledge_base_ids: list[uuid.UUID] | None = None
+    # ``null`` removes the ceiling and is distinct from omitting the field, which leaves it
+    # as it was — the distinction ``exclude_unset`` exists to preserve.
+    monthly_cap_cents: Decimal | None = Field(default=None, ge=0)
 
     # --- what is happening to it ---------------------------------------------------
     # ``archived`` joins the two Phase 2 shipped. Every refusal gate in the system is

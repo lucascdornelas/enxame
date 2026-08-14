@@ -56,6 +56,9 @@ class ErrorCode(StrEnum):
     # Deleting would take the runs with it (``ON DELETE CASCADE``). Archiving is the answer,
     # and the refusal says so.
     AGENT_HAS_RUNS = "agent_has_runs"
+    # Resuming is for a pause. An archived agent was put away on purpose and is brought back
+    # by an edit, which is a different intention and a different button.
+    AGENT_ARCHIVED = "agent_archived"
     UNKNOWN_TOOL_IDS = "unknown_tool_ids"
     UNKNOWN_KNOWLEDGE_BASES = "unknown_knowledge_bases"
     MIXED_EMBEDDING_MODELS = "mixed_embedding_models"

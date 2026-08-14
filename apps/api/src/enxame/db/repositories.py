@@ -409,6 +409,31 @@ class AgentRepository:
         )
         return result.scalar_one()
 
+    async def month_to_date_cents(
+        self, agent_id: uuid.UUID, start: datetime, end: datetime
+    ) -> Decimal:
+        """What this agent has spent in the window, in cents.
+
+        Every run in it, whatever its status: a run that failed after four tool calls was
+        paid for, and a ceiling that counted only successes would be a ceiling an agent could
+        walk through by failing. ``COALESCE`` because ``SUM`` over no rows is ``NULL``, and a
+        month with no runs has spent zero rather than nothing-at-all.
+
+        Summed in the database rather than by loading the runs: an agent with nine hundred
+        runs this month would otherwise be read in full to add up one column.
+        """
+        result = await self._session.execute(
+            select(func.coalesce(func.sum(RunRow.cost_cents), 0)).where(
+                RunRow.agent_id == agent_id,
+                RunRow.created_at >= start,
+                # Half-open, matching ``domain.governance.month_window``: a closed interval
+                # has to name a last instant, and a run stamped after it is spend nobody
+                # counted.
+                RunRow.created_at < end,
+            )
+        )
+        return Decimal(result.scalar_one())
+
     async def replace_links(
         self,
         row: AgentRow,

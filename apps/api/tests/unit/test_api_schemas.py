@@ -531,6 +531,7 @@ def test_an_agent_body_cannot_smuggle_in_a_column_the_model_does_not_declare() -
         "max_iterations",
         "tool_ids",
         "knowledge_base_ids",
+        "monthly_cap_cents",
     }
 
 

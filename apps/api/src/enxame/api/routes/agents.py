@@ -19,6 +19,8 @@ it, so this module owns getting it out of ``pending``.
 from __future__ import annotations
 
 import uuid
+from datetime import UTC, datetime
+from decimal import Decimal
 from typing import Any
 
 import structlog
@@ -46,9 +48,12 @@ from enxame.db.repositories import (
     RunRepository,
     ToolRepository,
 )
+from enxame.domain.governance import month_window
 from enxame.domain.models import (
     AGENT_ACTIVE,
+    AGENT_ARCHIVED,
     AGENT_PAUSED,
+    MONTHLY_COST_CAP,
     MixedEmbeddingModelsError,
     one_embedding,
     refusal_for,
@@ -98,7 +103,7 @@ def enqueue_run(run_id: str) -> None:
     execute_run.delay(run_id)
 
 
-def _out(row: AgentRow) -> AgentOut:
+def _out(row: AgentRow, spent: Decimal | None = None) -> AgentOut:
     """The agent as the operator's page shows it — including tools that are switched off.
 
     Deliberately not the same list ``to_agent`` builds, which drops disabled tools before
@@ -117,6 +122,10 @@ def _out(row: AgentRow) -> AgentOut:
         model=row.model,
         max_iterations=row.max_iterations,
         status=row.status,
+        paused_reason=row.paused_reason,
+        # Strings, not numbers: the columns are ``NUMERIC`` and JSON has one numeric type.
+        monthly_cap_cents=None if row.monthly_cap_cents is None else str(row.monthly_cap_cents),
+        month_to_date_cents=None if spent is None else str(spent),
         tool_ids=[str(tool.id) for tool in row.tools],
         knowledge_base_ids=[str(base.id) for base in row.knowledge_bases],
         # ``or`` on the two with client-side defaults, for the reason ``to_agent`` gives about
@@ -236,6 +245,7 @@ async def create_agent(payload: AgentCreate, session: SessionDep) -> AgentOut:
             model=payload.model,
             provider_params=payload.provider_params,
             max_iterations=payload.max_iterations,
+            monthly_cap_cents=payload.monthly_cap_cents,
         )
         await session.commit()
     except IntegrityError as exc:
@@ -257,10 +267,20 @@ async def create_agent(payload: AgentCreate, session: SessionDep) -> AgentOut:
 
 @router.get("/{agent_id}", response_model=AgentOut)
 async def get_agent(agent_id: uuid.UUID, session: SessionDep) -> AgentOut:
-    row = await AgentRepository(session).get_row(agent_id)
+    """One agent, and — only here — what it has spent this month.
+
+    The month's spend is a ``SUM`` over this agent's runs, so it is computed for the detail
+    and not for the list: a catalogue of twenty agents would otherwise be twenty aggregate
+    queries on a screen that is mostly read. It is computed even when there is no ceiling,
+    because "what has this cost" is a question worth answering before somebody sets one.
+    """
+    repo = AgentRepository(session)
+    row = await repo.get_row(agent_id)
     if row is None:
         raise ApiError(status.HTTP_404_NOT_FOUND, ErrorCode.AGENT_NOT_FOUND, AGENT_NOT_FOUND)
-    return _out(row)
+
+    _, start, end = month_window(datetime.now(UTC))
+    return _out(row, await repo.month_to_date_cents(agent_id, start, end))
 
 
 @router.patch("/{agent_id}", response_model=AgentOut)
@@ -305,6 +325,7 @@ async def patch_agent(agent_id: uuid.UUID, payload: AgentPatch, session: Session
             "max_iterations": row.max_iterations,
             "tool_ids": [tool.id for tool in row.tools],
             "knowledge_base_ids": [base.id for base in row.knowledge_bases],
+            "monthly_cap_cents": row.monthly_cap_cents,
         }
         try:
             merged = AgentWrite.model_validate({**current, **written})
@@ -320,7 +341,15 @@ async def patch_agent(agent_id: uuid.UUID, payload: AgentPatch, session: Session
 
         await _check_links(session, merged.tool_ids, merged.knowledge_base_ids)
 
-        for field in ("name", "objective", "guidance", "provider", "model", "max_iterations"):
+        for field in (
+            "name",
+            "objective",
+            "guidance",
+            "provider",
+            "model",
+            "max_iterations",
+            "monthly_cap_cents",
+        ):
             setattr(row, field, getattr(merged, field))
         row.provider_params = merged.provider_params
 
@@ -389,6 +418,54 @@ async def delete_agent(agent_id: uuid.UUID, session: SessionDep) -> None:
     await repo.delete(row)
     await session.commit()
     logger.info("agent.deleted", agent_id=str(agent_id))
+
+
+@router.post("/{agent_id}/resume", response_model=AgentOut)
+async def resume_agent(agent_id: uuid.UUID, session: SessionDep) -> AgentOut:
+    """Let a paused agent run again — and, for a cost pause, say so about this month.
+
+    §5.5 makes resumption manual on purpose: automatic monthly resumption would hide an agent
+    in a loop until the next invoice. What this route adds to a plain ``PATCH`` is the second
+    half of that decision, and without it the button is decorative.
+
+    **Why an override is written.** A month's spend does not go down when an agent is
+    resumed — those runs happened, and their cost is recorded. So the next run ends,
+    ``apply_cost_ceiling`` sums the same month, finds the same excess, and pauses the agent
+    again: the operator's decision would last exactly one run. The mark records that somebody
+    looked at the number and said continue, and it expires when the month does.
+
+    **Only for a cost pause.** An agent paused by hand has nothing to override, and writing a
+    mark for it would silently switch off a ceiling it was never near.
+
+    Idempotent: an agent that is already active is answered with itself. Two clicks, a stale
+    page and a retried request are all the same intention, and a 409 would make the second
+    one read as a fault.
+    """
+    repo = AgentRepository(session)
+    row = await repo.get_row(agent_id)
+    if row is None:
+        raise ApiError(status.HTTP_404_NOT_FOUND, ErrorCode.AGENT_NOT_FOUND, AGENT_NOT_FOUND)
+
+    if row.status == AGENT_ARCHIVED:
+        # Archiving is not a stop to be lifted; it is a decision about an agent somebody
+        # finished with. Bringing one back is an edit, and it says so.
+        raise ApiError(
+            status.HTTP_409_CONFLICT,
+            ErrorCode.AGENT_ARCHIVED,
+            "this agent is archived, not paused: bring it back by editing its status",
+        )
+
+    if row.status != AGENT_ACTIVE:
+        if row.paused_reason == MONTHLY_COST_CAP:
+            month, start, end = month_window(datetime.now(UTC))
+            row.cap_override_month = month
+            logger.info("agent.cost_cap_overridden", agent_id=str(agent_id), month=month)
+        row.status = AGENT_ACTIVE
+        row.paused_reason = None
+        await session.commit()
+
+    _, start, end = month_window(datetime.now(UTC))
+    return _out(row, await repo.month_to_date_cents(agent_id, start, end))
 
 
 @router.post("/{agent_id}/run", response_model=RunOut, status_code=status.HTTP_202_ACCEPTED)

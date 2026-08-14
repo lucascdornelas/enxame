@@ -36,6 +36,8 @@ felt.
 from __future__ import annotations
 
 import asyncio
+import uuid
+from datetime import UTC, datetime
 
 import structlog
 from celery.exceptions import SoftTimeLimitExceeded
@@ -128,6 +130,48 @@ async def _run(run_id: str) -> None:
         await dispose_engine()
 
 
+def enforce_cost_ceiling(run_id: str) -> None:
+    """Bring the agent's month up to date against its ceiling, if it has one (§5.5).
+
+    Run here rather than inside ``_run`` because by this point the run's session is closed
+    and its terminal state is committed: this is bookkeeping *about* finished work, and it is
+    written so that it cannot harm it. ``apply_cost_ceiling`` swallows every exception for
+    that reason, and the ``try`` below covers the two calls around it for the same one.
+
+    Last of the three things ``execute_run`` does afterwards, and last deliberately. Chaining
+    begins another agent's work and the memory is a note about this one; a ceiling that
+    pauses an agent is a decision about the *next* run, so nothing waits on it. Same ordering
+    argument the two publishes above already make.
+
+    Synchronous and running its own loop, like ``_run``: ``execute_run`` is a Celery task, so
+    there is no loop to await from.
+    """
+
+    async def enforce() -> None:
+        from enxame.services.cost_ceiling import apply_cost_ceiling
+        from enxame.services.db_cap_store import DbCapStore
+
+        store = DbCapStore(get_session_factory())
+        try:
+            agent_id = await store.agent_of(uuid.UUID(run_id))
+            if agent_id is None:
+                # Deleted between the run finishing and this line. Nothing to enforce.
+                return
+            await apply_cost_ceiling(store, agent_id, now=datetime.now(UTC))
+        finally:
+            # For the reason ``_run`` disposes: ``asyncio.run`` builds a fresh loop and the
+            # engine is a module global, so a pool left behind outlives the loop its
+            # connections were opened on.
+            await dispose_engine()
+
+    try:
+        asyncio.run(enforce())
+    # Blind on purpose: the run is finished and committed, and a report about it must
+    # never be able to fail it. See the docstring.
+    except Exception:
+        logger.exception("run.cost_ceiling_failed", run_id=run_id)
+
+
 def enqueue_memory_update(run_id: str) -> None:
     """Publish the summariser for a run that has just finished.
 
@@ -197,3 +241,6 @@ def execute_run(run_id: str) -> None:
     # guaranteed: waiting for a model call before starting the next agent would put a
     # summariser on the critical path of a chain (I4).
     enqueue_memory_update(run_id)
+    # Last, and after both publishes: a broker hiccup must not cost a chained run, and this
+    # decides nothing about the run that just ended.
+    enforce_cost_ceiling(run_id)

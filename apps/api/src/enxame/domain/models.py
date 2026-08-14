@@ -419,6 +419,14 @@ AGENT_PAUSED = "agent_paused"
 # is resumed, an archived one is a decision somebody made about a thing they finished with.
 # Reading ``agent_paused`` on a run refused by an archived agent would send an operator to
 # look for a pause that is not there.
+#: Why an agent was paused when the month's ceiling did the pausing (§5.5).
+#:
+#: A distinct reason rather than a sentence, because two readers act on it: the interface
+#: offers "resume" differently for a cost pause — resuming one is a decision about money and
+#: about *this* month, and it records an override so the next run does not undo it — and an
+#: operator reading a log wants one word to search for.
+MONTHLY_COST_CAP = "monthly_cost_cap"
+
 AGENT_ARCHIVED = "archived"
 AGENT_ARCHIVED_REFUSAL = "agent_archived"
 

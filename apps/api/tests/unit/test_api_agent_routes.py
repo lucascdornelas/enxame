@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import uuid
 from datetime import UTC, datetime
+from decimal import Decimal
 from threading import get_ident
 from types import ModuleType
 from typing import Any
@@ -1019,3 +1020,124 @@ class TestArchivingAndDeletingAnAgent:
             await http.get("/api/v1/agents?include_archived=true")
 
         assert "status !=" not in str(session.selects[0])
+
+
+class TestTheMonthlyCeiling:
+    """The cap on the agent, and the one route that undoes what it did.
+
+    The arithmetic lives in `domain.governance` and the writing in `services.cost_ceiling`;
+    what these cover is the shape at the edge — that the number can be set and read back, and
+    that resuming records the override without which the next run would repause the agent.
+    """
+
+    async def test_a_ceiling_can_be_set_at_registration(self, api: ModuleType) -> None:
+        session = FakeSession()
+
+        async with client(api, session) as http:
+            response = await http.post(
+                "/api/v1/agents", json={**PAYLOAD, "monthly_cap_cents": "250.5"}
+            )
+
+        assert response.status_code == 201
+        # A string on the wire, like `runs.cost_cents`: the column is NUMERIC and a JSON
+        # number would round a figure that is exact on both sides. Compared as a number
+        # rather than by its text, because how many trailing zeroes a NUMERIC(12,4) comes
+        # back with is Postgres's answer and this session is a double.
+        assert Decimal(response.json()["monthly_cap_cents"]) == Decimal("250.5")
+
+    async def test_no_ceiling_is_the_default(self, api: ModuleType) -> None:
+        async with client(api, FakeSession()) as http:
+            response = await http.post("/api/v1/agents", json=PAYLOAD)
+
+        # Null, not zero. Zero is a ceiling of zero, which is a different and legitimate
+        # thing — and a default of zero would stop every agent on its first run.
+        assert response.json()["monthly_cap_cents"] is None
+
+    async def test_a_negative_ceiling_is_refused(self, api: ModuleType) -> None:
+        async with client(api, FakeSession()) as http:
+            response = await http.post(
+                "/api/v1/agents", json={**PAYLOAD, "monthly_cap_cents": "-1"}
+            )
+
+        assert response.status_code == 422
+
+    async def test_the_ceiling_can_be_changed_later(self, api: ModuleType) -> None:
+        row = make_agent_row()
+        async with client(api, FakeSession(found=row)) as http:
+            response = await http.patch(
+                f"/api/v1/agents/{AGENT_ID}", json={"monthly_cap_cents": "50"}
+            )
+
+        assert response.status_code == 200
+        assert row.monthly_cap_cents == Decimal(50)
+
+    async def test_the_ceiling_can_be_removed(self, api: ModuleType) -> None:
+        """`null` is how an operator says "no ceiling", and it has to be distinguishable from
+        not mentioning the field at all — which is what `exclude_unset` is for."""
+        row = make_agent_row(monthly_cap_cents=Decimal(50))
+        async with client(api, FakeSession(found=row)) as http:
+            response = await http.patch(
+                f"/api/v1/agents/{AGENT_ID}", json={"monthly_cap_cents": None}
+            )
+
+        assert response.status_code == 200
+        assert row.monthly_cap_cents is None
+
+    async def test_resuming_a_cost_pause_records_the_override(self, api: ModuleType) -> None:
+        """D2 of the phase 4 plan, and the reason this route exists at all.
+
+        The month's spend does not go down when an agent is resumed — those runs happened. So
+        without a mark the next run ends, the service sums the same month, finds the same
+        excess and pauses the agent again: the operator's decision would last exactly one run
+        and the button would be decorative.
+        """
+        row = make_agent_row(status="paused", paused_reason="monthly_cost_cap")
+
+        async with client(api, FakeSession(found=row)) as http:
+            response = await http.post(f"/api/v1/agents/{AGENT_ID}/resume")
+
+        assert response.status_code == 200
+        assert row.status == "active"
+        assert row.paused_reason is None
+        assert row.cap_override_month is not None
+
+    async def test_resuming_an_ordinary_pause_records_no_override(self, api: ModuleType) -> None:
+        """An agent paused by hand has nothing to override: the ceiling never stopped it, and
+        writing a mark would silently switch off a ceiling nobody was near."""
+        row = make_agent_row(status="paused", paused_reason="too chatty")
+
+        async with client(api, FakeSession(found=row)) as http:
+            await http.post(f"/api/v1/agents/{AGENT_ID}/resume")
+
+        assert row.status == "active"
+        assert row.cap_override_month is None
+
+    async def test_resuming_an_active_agent_changes_nothing(self, api: ModuleType) -> None:
+        """Idempotent on purpose: two clicks, a stale page, a retried request. Answering 409
+        would make the second one look like a fault when the agent is in the state asked for.
+        """
+        row = make_agent_row(status="active")
+
+        async with client(api, FakeSession(found=row)) as http:
+            response = await http.post(f"/api/v1/agents/{AGENT_ID}/resume")
+
+        assert response.status_code == 200
+        assert row.cap_override_month is None
+
+    async def test_resuming_an_archived_agent_is_refused(self, api: ModuleType) -> None:
+        """Archiving is a decision somebody made about an agent they finished with, not a
+        stop to be lifted by the button that lifts pauses. Bringing one back is an edit."""
+        row = make_agent_row(status="archived")
+
+        async with client(api, FakeSession(found=row)) as http:
+            response = await http.post(f"/api/v1/agents/{AGENT_ID}/resume")
+
+        assert response.status_code == 409
+        assert response.json()["code"] == "agent_archived"
+        assert row.status == "archived"
+
+    async def test_resuming_an_agent_that_is_not_there_is_a_404(self, api: ModuleType) -> None:
+        async with client(api, FakeSession(found=None)) as http:
+            response = await http.post(f"/api/v1/agents/{AGENT_ID}/resume")
+
+        assert response.status_code == 404
