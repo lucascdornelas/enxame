@@ -221,6 +221,45 @@ describe("requests", () => {
 
     await expect(api.deleteTool("t1")).resolves.toBeUndefined();
   });
+
+  test("an upload sends the form data with no content type of its own", async () => {
+    // The one call that must *not* carry `content-type: application/json`. A multipart body
+    // needs a boundary, and only whoever serialises the body can name it — the browser sets
+    // the header when it is left unset, and overrides nothing when it is not. Set here, the
+    // API receives a multipart body announced as JSON and finds no parts in it.
+    const spy = respondWith(json({ id: "d1", status: "pending" }, 202));
+    const file = new File(["# Runbook"], "runbook.md", { type: "text/markdown" });
+
+    await api.uploadDocument("kb-1", file);
+
+    const [url, init] = spy.mock.calls[0];
+    expect(url).toBe("http://localhost:8000/api/v1/knowledge-bases/kb-1/documents");
+    expect(init?.method).toBe("POST");
+    expect(init?.body).toBeInstanceOf(FormData);
+    expect((init?.body as FormData).get("file")).toBe(file);
+    expect(new Headers(init?.headers).get("content-type")).toBeNull();
+  });
+
+  test("a search sends its query escaped", async () => {
+    const spy = respondWith(json({ query: "a&b", hits: [] }));
+
+    await api.searchKnowledgeBase("kb-1", "a&b");
+
+    expect(spy.mock.calls[0][0]).toBe(
+      "http://localhost:8000/api/v1/knowledge-bases/kb-1/search?query=a%26b",
+    );
+  });
+
+  test("the search keeps its envelope, query and all", async () => {
+    // The query comes back because the answer is about *that* question: a screen that showed
+    // hits beside a box the operator had since edited would be reporting the wrong pairing.
+    respondWith(json({ query: "restart", hits: [{ document: "r.md", score: 0.8, excerpt: "x" }] }));
+
+    await expect(api.searchKnowledgeBase("kb-1", "restart")).resolves.toEqual({
+      query: "restart",
+      hits: [{ document: "r.md", score: 0.8, excerpt: "x" }],
+    });
+  });
 });
 
 describe("failures", () => {

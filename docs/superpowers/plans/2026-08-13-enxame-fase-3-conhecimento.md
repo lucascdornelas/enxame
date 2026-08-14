@@ -632,21 +632,45 @@ arquivo muito acima do teto custa um pedaço de memória em vez de todo ele — 
 handler roda, o Starlette já recebeu o corpo multipart inteiro. É um teto sobre o que o
 processo segura e o worker será mandado embutir, não sobre o que o socket aceita.
 
-## Task 12: Upload através do proxy do web, e a tela (F3.6)
+## Task 12: Upload através do proxy do web, e a tela (F3.6) — **feito**
 
-**Arquivos:** `apps/web/src/app/api/[...proxy]/route.ts`, `src/app/knowledge-bases/`
+**Arquivos:** `apps/web/src/app/api/[...proxy]/route.ts` (+ teste), `src/lib/api.ts`,
+`src/lib/knowledge.ts` (+ teste), `src/app/knowledge-bases/`, `src/app/layout.tsx`
 
-- [ ] **Passo 1: Consertar o proxy — sem isso o upload não funciona**
+- [x] **Passo 1: Consertar o proxy — sem isso o upload não funciona**
 
-`await request.text()` sobre bytes de PDF os corrompe, e o `content-type` fixo descarta o
-boundary do multipart. Quando o tipo não é JSON: encaminhar `request.arrayBuffer()` e repassar o
-cabeçalho original **verbatim**. Verificar também o teto de corpo do route handler do Next contra
-os 20 MiB da §7.3.4 — o padrão é menor.
+`await request.text()` sobre bytes de PDF os corrompe: decodifica como UTF-8, e todo byte fora
+do ASCII vira U+FFFD. O upload responde 202, a ingestão roda, e a base enche de chunks de
+caractere de substituição — nada reporta. Agora **todo** corpo vai como `arrayBuffer()`, um
+caminho só para JSON e arquivo, em vez de um ramo que adivinha qual é qual por um cabeçalho que
+o cliente escolheu.
 
-Cobrir com teste, ao lado do que já existe em `src/app/api/stream/[runId]/route.test.ts`.
+**Meia correção do plano:** o `content-type` **já** era repassado verbatim — o fixo era só o
+*fallback* para requisição sem cabeçalho nenhum. O teste do boundary passou antes da correção, e
+está mantido porque a garantia continua valendo.
 
-- [ ] **Passo 2: A tela** — lista, upload com progresso, status de ingestão por documento
+**A decisão sobre o teto de corpo do Next:** o padrão menor que o plano temia é o
+`serverActions.bodySizeLimit` (1 MB), e ele **não se aplica** — o upload é `fetch` de um
+componente cliente para o route handler, não Server Action. Route handler auto-hospedado não tem
+teto próprio. Nada a configurar; registrado para não ser re-investigado.
+
+- [x] **Passo 2: A tela** — lista, upload, status de ingestão por documento
   (`pending`/`processing`/`ready`/`failed` com o erro visível) e a busca de depuração.
+
+**"Upload com progresso" virou estado, não barra.** `fetch` não expõe progresso de upload; só
+`XMLHttpRequest` expõe. Trocar o cliente inteiro por XHR para uma barra de 20 MiB não se paga —
+a tela mostra `Uploading <arquivo>…` e depois o documento na lista com o seu status.
+
+**O que a tela pesquisa a cada 2 s enquanto algo não assentou.** A ingestão é a única coisa
+deste produto que acontece *depois* que a requisição que a começou retorna; uma tela que
+mostrasse `pending` e nunca mudasse seria indistinguível de um worker quebrado. Para de
+pesquisar assim que tudo assenta — a lista não é ao vivo, está se pondo em dia.
+
+**O formulário não oferece o modelo de embedding.** É a escolha irreversível por base (§4.5), e
+um select num formulário de criação é onde uma escolha irreversível é feita com menos cuidado.
+Usa o padrão do deployment; o modelo de cada base aparece na lista ao lado dela, com o aviso.
+**Consequência assumida:** a coexistência local + hospedado que a D10 permite não é alcançável
+pela interface nesta fase — só trocando `DEFAULT_EMBEDDING_MODEL`.
 
 O status por documento é o que torna a ingestão observável: sem ele, um PDF que falhou na extração
 é indistinguível de um que ainda está processando, e a base responde busca vazia sem explicação.

@@ -42,6 +42,9 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
             <Link href="/triggers" className="text-foreground/70 hover:text-foreground">
               Triggers
             </Link>
+            <Link href="/knowledge-bases" className="text-foreground/70 hover:text-foreground">
+              Knowledge
+            </Link>
           </nav>
         </header>
         {children}

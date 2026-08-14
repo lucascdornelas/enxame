@@ -138,6 +138,20 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   return (await response.json()) as T;
 }
 
+/**
+ * A request whose body is not JSON, and whose content type is therefore not ours to write.
+ *
+ * `request` sets `content-type: application/json` on everything, which is right for every
+ * other call here and wrong for exactly one: a multipart body carries a boundary that only
+ * the serialiser knows, and the browser writes the header itself when it is left unset.
+ * Overriding it produces an upload the API accepts as JSON and cannot find any parts in.
+ */
+async function upload<T>(path: string, body: FormData): Promise<T> {
+  const response = await fetch(`${apiBase()}${path}`, { method: "POST", body, cache: "no-store" });
+  if (!response.ok) throw await failure(response);
+  return (await response.json()) as T;
+}
+
 export type Tool = {
   id: string;
   kind: string;
@@ -333,6 +347,60 @@ export type RunPage = {
   next_cursor: string | null;
 };
 
+/**
+ * A knowledge base, including the embedding model its vectors were written by.
+ *
+ * The model is published because it cannot be changed: every stored vector was computed by
+ * it, and scores from two models are not comparable — so correcting a base registered on the
+ * wrong one means deleting it and starting again. A screen that hid the field would hide the
+ * one decision that is irreversible.
+ */
+export type KnowledgeBase = {
+  id: string;
+  name: string;
+  description: string;
+  embedding_provider: string;
+  embedding_model: string;
+  embedding_dim: number;
+  document_count: number;
+  created_at: string;
+};
+
+export type KnowledgeBaseCreate = {
+  name: string;
+  description: string;
+};
+
+/**
+ * One uploaded file and how far its ingestion got.
+ *
+ * `status` and `error` are the whole observability of a feature that finishes after the
+ * request that started it: without them a PDF that failed extraction is indistinguishable
+ * from one still being processed.
+ */
+export type KnowledgeDocument = {
+  id: string;
+  filename: string;
+  content_type: string;
+  size_bytes: number;
+  status: string;
+  error: string | null;
+  chunk_count: number;
+  created_at: string;
+};
+
+export type SearchHit = {
+  document: string;
+  score: number;
+  excerpt: string;
+};
+
+/** The debug search's answer, in the same shape a run's `retrieval` step records. */
+export type SearchResult = {
+  query: string;
+  hits: SearchHit[];
+};
+
 export const api = {
   listTools: () => request<{ items: Tool[] }>("/tools").then((r) => r.items),
   createTool: (body: ToolCreate) =>
@@ -422,4 +490,44 @@ export const api = {
     return request<RunPage>(`/runs${suffix}`);
   },
   getRun: (id: string) => request<Run>(`/runs/${id}`),
+
+  listKnowledgeBases: () =>
+    request<{ items: KnowledgeBase[] }>("/knowledge-bases").then((r) => r.items),
+  createKnowledgeBase: (body: KnowledgeBaseCreate) =>
+    request<KnowledgeBase>("/knowledge-bases", { method: "POST", body: JSON.stringify(body) }),
+  /** Refused with a 409 while an agent still holds the base. */
+  deleteKnowledgeBase: (id: string) =>
+    request<void>(`/knowledge-bases/${id}`, { method: "DELETE" }),
+
+  listDocuments: (baseId: string) =>
+    request<{ items: KnowledgeDocument[] }>(`/knowledge-bases/${baseId}/documents`).then(
+      (r) => r.items,
+    ),
+  /**
+   * Send a file. 202 — what exists when this resolves is a row in `pending`.
+   *
+   * Through `upload` rather than `request` because of one header: a multipart body needs a
+   * boundary, and only whoever serialised the body can name it. Left unset, the browser
+   * writes the header itself; set to `application/json` by a shared helper, the API receives
+   * a multipart body announced as JSON and finds no parts in it.
+   */
+  uploadDocument: (baseId: string, file: File) => {
+    const form = new FormData();
+    form.set("file", file);
+    return upload<KnowledgeDocument>(`/knowledge-bases/${baseId}/documents`, form);
+  },
+  deleteDocument: (baseId: string, documentId: string) =>
+    request<void>(`/knowledge-bases/${baseId}/documents/${documentId}`, { method: "DELETE" }),
+
+  /**
+   * Search one base by hand — the same searcher, floor and limit the agent's tool uses.
+   *
+   * The envelope is kept rather than unwrapped to `hits`: the answer is about *that*
+   * question, and a screen showing hits beside a box the operator has since edited would be
+   * reporting the wrong pairing.
+   */
+  searchKnowledgeBase: (baseId: string, query: string) =>
+    request<SearchResult>(
+      `/knowledge-bases/${baseId}/search?query=${encodeURIComponent(query)}`,
+    ),
 };
