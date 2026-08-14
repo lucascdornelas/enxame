@@ -1,6 +1,8 @@
 import Link from "next/link";
 
 import { ApiFailure } from "@/components/api-failure";
+import { t, type MessageKey } from "@/i18n/dictionaries";
+import { messages } from "@/i18n/server";
 import { api, type Agent, type Trigger } from "@/lib/api";
 import { nextRunLabel } from "@/lib/forms";
 
@@ -13,14 +15,22 @@ import { TriggerForm } from "./trigger-form";
 // was shown.
 export const dynamic = "force-dynamic";
 
-const TYPE_BLURB: Record<string, string> = {
-  cron: "Runs on a schedule.",
-  webhook: "Runs when an external system posts to its URL.",
-  agent_completion: "Runs when another agent finishes.",
-  manual: "Runs only when somebody fires it.",
+const TYPE_BLURB: Record<string, MessageKey> = {
+  cron: "triggers.blurbCron",
+  webhook: "triggers.blurbWebhook",
+  agent_completion: "triggers.blurbChained",
+  manual: "triggers.blurbManual",
+};
+
+const NEXT_RUN: Record<string, MessageKey> = {
+  disabled: "triggers.nextDisabled",
+  onDelivery: "triggers.nextOnDelivery",
+  notScheduled: "triggers.nextNotScheduled",
 };
 
 function agentName(agents: Agent[], id: string | null): string {
+  // An em dash rather than a word: there is nothing to translate about "no agent named", and
+  // this column is read as a table.
   if (id === null) return "—";
   return agents.find((agent) => agent.id === id)?.name ?? id;
 }
@@ -38,6 +48,9 @@ function pausedTarget(agents: Agent[], trigger: Trigger): boolean {
 }
 
 export default async function TriggersPage() {
+  const { dictionary } = await messages();
+  const say = (key: MessageKey, values?: Parameters<typeof t>[2]) => t(dictionary, key, values);
+
   let triggers: Trigger[];
   let agents: Agent[];
   try {
@@ -45,16 +58,13 @@ export default async function TriggersPage() {
   } catch (thrown) {
     // The form is left off deliberately, as on the tools page: a screen that cannot list is
     // a screen that cannot show what a create did.
-    return <ApiFailure title="Triggers" error={thrown} />;
+    return <ApiFailure title={say("nav.triggers")} error={thrown} />;
   }
 
   return (
     <main className="mx-auto w-full max-w-4xl p-8">
-      <h1 className="text-2xl font-semibold">Triggers</h1>
-      <p className="mt-2 mb-6 text-sm text-foreground/60">
-        A trigger starts a run without anybody clicking: on a schedule, when an external
-        system posts to a URL, or when another agent finishes.
-      </p>
+      <h1 className="text-2xl font-semibold">{say("nav.triggers")}</h1>
+      <p className="mt-2 mb-6 text-sm text-foreground/60">{say("triggers.intro")}</p>
 
       <TriggerForm agents={agents} />
 
@@ -68,11 +78,11 @@ export default async function TriggersPage() {
               <span className="font-medium">{trigger.name}</span>
               {trigger.enabled ? (
                 <span className="rounded bg-foreground/5 px-2 py-0.5 text-xs text-foreground/60">
-                  enabled
+                  {say("triggers.enabledBadge")}
                 </span>
               ) : (
                 <span className="rounded bg-amber-500/20 px-2 py-0.5 text-xs text-amber-700 dark:text-amber-300">
-                  disabled
+                  {say("triggers.disabledBadge")}
                 </span>
               )}
               {pausedTarget(agents, trigger) && (
@@ -80,18 +90,18 @@ export default async function TriggersPage() {
                 // working one right up to the moment somebody asks why it produced nothing.
                 <span
                   className="rounded bg-amber-500/20 px-2 py-0.5 text-xs text-amber-700 dark:text-amber-300"
-                  title="Every run this trigger starts is refused while the agent is paused."
+                  title={say("triggers.pausedTargetHint")}
                 >
-                  target agent is paused
+                  {say("triggers.pausedTarget")}
                 </span>
               )}
             </div>
 
-            <p className="mt-2 text-sm text-foreground/70">{TYPE_BLURB[trigger.type]}</p>
+            <p className="mt-2 text-sm text-foreground/70">{say(TYPE_BLURB[trigger.type])}</p>
 
             <dl className="mt-3 grid gap-x-6 gap-y-1 text-xs sm:grid-cols-2">
               <div className="flex gap-2">
-                <dt className="text-foreground/60">Agent</dt>
+                <dt className="text-foreground/60">{say("field.agent")}</dt>
                 <dd>
                   <Link
                     href={`/agents/${trigger.agent_id}`}
@@ -104,41 +114,46 @@ export default async function TriggersPage() {
               {trigger.type === "cron" && (
                 <>
                   <div className="flex gap-2">
-                    <dt className="text-foreground/60">Schedule</dt>
+                    <dt className="text-foreground/60">{say("triggers.schedule")}</dt>
                     <dd className="font-mono">
                       {trigger.cron_expression} · {trigger.timezone}
                     </dd>
                   </div>
                   <div className="flex gap-2">
-                    <dt className="text-foreground/60">Next run</dt>
-                    <dd className="font-mono">{nextRunLabel(trigger)}</dd>
+                    <dt className="text-foreground/60">{say("triggers.nextRun")}</dt>
+                    <dd className="font-mono">
+                      {(() => {
+                        const next = nextRunLabel(trigger);
+                        return next.kind === "at" ? next.when : say(NEXT_RUN[next.kind]);
+                      })()}
+                    </dd>
                   </div>
                 </>
               )}
               {trigger.type === "agent_completion" && (
                 <>
                   <div className="flex gap-2">
-                    <dt className="text-foreground/60">Follows</dt>
+                    <dt className="text-foreground/60">{say("triggers.follows")}</dt>
                     <dd>{agentName(agents, trigger.source_agent_id)}</dd>
                   </div>
                   <div className="flex gap-2">
-                    <dt className="text-foreground/60">On status</dt>
+                    <dt className="text-foreground/60">{say("field.onStatus")}</dt>
                     <dd className="font-mono">{(trigger.on_status ?? []).join(", ")}</dd>
                   </div>
                 </>
               )}
               <div className="flex gap-2">
-                <dt className="text-foreground/60">Last run</dt>
-                <dd className="font-mono">{trigger.last_run_at ?? "never"}</dd>
+                <dt className="text-foreground/60">{say("triggers.lastRun")}</dt>
+                <dd className="font-mono">{trigger.last_run_at ?? say("triggers.never")}</dd>
               </div>
               <div className="flex gap-2">
-                <dt className="text-foreground/60">Runs it produced</dt>
+                <dt className="text-foreground/60">{say("triggers.runsProduced")}</dt>
                 <dd>
                   <Link
                     href={`/agents/${trigger.agent_id}`}
                     className="underline underline-offset-2"
                   >
-                    see the agent&apos;s history
+                    {say("triggers.seeHistory")}
                   </Link>
                 </dd>
               </div>
@@ -146,7 +161,7 @@ export default async function TriggersPage() {
 
             <details className="mt-3">
               <summary className="cursor-pointer text-xs text-foreground/60">
-                Input template
+                {say("triggers.inputTemplate")}
               </summary>
               <pre className="mt-2 overflow-x-auto rounded bg-foreground/5 p-2 font-mono text-xs">
                 {trigger.input_template}
@@ -164,9 +179,7 @@ export default async function TriggersPage() {
       </ul>
 
       {triggers.length === 0 && (
-        <p className="mt-8 text-sm text-foreground/60">
-          No triggers yet. Every run so far was started by hand.
-        </p>
+        <p className="mt-8 text-sm text-foreground/60">{say("triggers.empty")}</p>
       )}
     </main>
   );

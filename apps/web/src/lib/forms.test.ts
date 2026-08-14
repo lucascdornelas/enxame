@@ -14,7 +14,6 @@ import { ApiError, type Provider, type ProviderCatalogue, type Trigger } from ".
 import {
   blankInputFor,
   defaultModelFor,
-  describeFailure,
   failureFrom,
   modelForProvider,
   modelsFor,
@@ -58,7 +57,7 @@ function transformDraft(overrides: Partial<ToolDraft> = {}): ToolDraft {
 }
 
 function accepted<T>(result: Parsed<T>): T {
-  if (!result.ok) throw new Error(`expected acceptance, got ${describeFailure(result.failure)}`);
+  if (!result.ok) throw new Error(`expected acceptance, got ${JSON.stringify(result.failure)}`);
   return result.value;
 }
 
@@ -88,28 +87,28 @@ describe("parsing a JSON field", () => {
     // The parser's wording is V8's; the field, the source and the category are ours, and a
     // regular expression pins the reason to a place rather than to a message.
     expect(failure).toMatchObject({ source: "field", field: "input_schema" });
-    expect(failure.source === "field" && failure.problem).toMatch(/^is not valid JSON: \S/);
+    // The parser's own complaint is kept as data rather than as a sentence: it carries the
+    // position, which is the only part of "this is not valid JSON" that helps in a
+    // forty-line schema — and it is V8's wording, which no dictionary can translate.
+    expect(failure.source === "field" && failure.problem.reason).toBe("invalidJson");
+    expect(
+      failure.source === "field" && failure.problem.reason === "invalidJson" && failure.problem.detail,
+    ).toMatch(/\S/);
   });
 
   test("valid JSON that is not an object is still the field's problem", () => {
     // Each of these parses. Sending one earns a 422, which reads as the server refusing a
     // form the operator has no reason to think was wrong.
-    expect(parseJsonObject("config", "[1, 2]")).toEqual({
+    // The found type travels as a token, not as the words "an array": the article is
+    // Portuguese's problem as much as English's, and neither belongs in a pure parser.
+    const notAnObject = (found: string) => ({
       ok: false,
-      failure: { source: "field", field: "config", problem: "must be a JSON object, not an array" },
+      failure: { source: "field", field: "config", problem: { reason: "notAnObject", found } },
     });
-    expect(parseJsonObject("config", "3")).toEqual({
-      ok: false,
-      failure: { source: "field", field: "config", problem: "must be a JSON object, not a number" },
-    });
-    expect(parseJsonObject("config", "null")).toEqual({
-      ok: false,
-      failure: { source: "field", field: "config", problem: "must be a JSON object, not null" },
-    });
-    expect(parseJsonObject("config", '"{}"')).toEqual({
-      ok: false,
-      failure: { source: "field", field: "config", problem: "must be a JSON object, not a string" },
-    });
+    expect(parseJsonObject("config", "[1, 2]")).toEqual(notAnObject("array"));
+    expect(parseJsonObject("config", "3")).toEqual(notAnObject("number"));
+    expect(parseJsonObject("config", "null")).toEqual(notAnObject("null"));
+    expect(parseJsonObject("config", '"{}"')).toEqual(notAnObject("string"));
   });
 });
 
@@ -221,30 +220,6 @@ describe("sorting a thrown value", () => {
 
   test("a thrown non-error still reads as something", () => {
     expect(failureFrom("boom")).toEqual({ source: "transport", detail: "boom" });
-  });
-});
-
-describe("what the operator is shown", () => {
-  test("a field failure names the box to fix", () => {
-    expect(
-      describeFailure({
-        source: "field",
-        field: "config",
-        problem: "must be a JSON object, not an array",
-      }),
-    ).toBe("config must be a JSON object, not an array");
-  });
-
-  test("a refusal is marked as the server's, with the status in the sentence", () => {
-    expect(
-      describeFailure({ source: "server", status: 409, detail: "the tool is in use by an agent" }),
-    ).toBe("Rejected by the server (HTTP 409): the tool is in use by an agent");
-  });
-
-  test("a request that never arrived is not reported as a refusal", () => {
-    expect(describeFailure({ source: "transport", detail: "fetch failed" })).toBe(
-      "The request did not complete: fetch failed",
-    );
   });
 });
 
@@ -510,7 +485,7 @@ describe("triggerFromDraft", () => {
     expect(built.failure).toEqual({
       source: "field",
       field: "cron_expression",
-      problem: expect.stringContaining("required"),
+      problem: { reason: "requiredCron" },
     });
   });
 
@@ -617,16 +592,18 @@ describe("nextRunLabel", () => {
   };
 
   it("shows when a schedule is next due", () => {
-    expect(nextRunLabel(trigger)).toBe("2026-08-14T11:00:00Z");
+    // The instant travels as itself. It is the one case with something to show rather than
+    // something to say, so it is the one case the interface does not have to word.
+    expect(nextRunLabel(trigger)).toEqual({ kind: "at", when: "2026-08-14T11:00:00Z" });
   });
 
   it("says disabled rather than showing a time that will not happen", () => {
     // A disabled trigger keeps whatever `next_run_at` it had, and the tick selects on
     // `enabled` — so showing the time would be a promise nothing intends to keep.
-    expect(nextRunLabel({ ...trigger, enabled: false })).toBe("disabled");
+    expect(nextRunLabel({ ...trigger, enabled: false })).toEqual({ kind: "disabled" });
   });
 
   it("says what a webhook waits for instead of a time", () => {
-    expect(nextRunLabel({ ...trigger, type: "webhook" })).toBe("on delivery");
+    expect(nextRunLabel({ ...trigger, type: "webhook" })).toEqual({ kind: "onDelivery" });
   });
 });

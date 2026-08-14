@@ -3,13 +3,14 @@
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useId, useRef, useState, type FormEvent } from "react";
 
+import { useI18n } from "@/i18n/context";
+import { describeFailure, describeIngestion, describeRefusal } from "@/i18n/errors";
+import { formatBytes, formatScore } from "@/i18n/format";
 import { api, type KnowledgeDocument, type SearchResult } from "@/lib/api";
-import { describeFailure, failureFrom } from "@/lib/forms";
+import { failureFrom } from "@/lib/forms";
 import {
   SUPPORTED_EXTENSIONS,
-  describeIngestion,
-  formatBytes,
-  formatScore,
+  describeIngestion as ingestionOf,
   isStillIngesting,
   refuseUpload,
 } from "@/lib/knowledge";
@@ -40,6 +41,7 @@ const TONE_CLASS = {
 export function BaseActions({ id, name }: { id: string; name: string }) {
   const router = useRouter();
   const fieldId = useId();
+  const { t, locale } = useI18n();
 
   const [open, setOpen] = useState(false);
   const [documents, setDocuments] = useState<KnowledgeDocument[] | null>(null);
@@ -59,8 +61,12 @@ export function BaseActions({ id, name }: { id: string; name: string }) {
       setDocuments(await api.listDocuments(id));
       setError(null);
     } catch (thrown) {
-      setError(describeFailure(failureFrom(thrown)));
+      setError(describeFailure(failureFrom(thrown), t));
     }
+    // `t` is rebuilt on every render, so it is left out deliberately: including it would
+    // make this callback a new function each time and restart the poll timer below on every
+    // tick. The language cannot change without the whole tree re-rendering from the layout.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [id]);
 
   function toggle() {
@@ -85,7 +91,7 @@ export function BaseActions({ id, name }: { id: string; name: string }) {
     // the network rather than after.
     const refusal = refuseUpload(file);
     if (refusal) {
-      setError(refusal);
+      setError(describeRefusal(refusal, t, locale));
       return;
     }
 
@@ -98,7 +104,7 @@ export function BaseActions({ id, name }: { id: string; name: string }) {
       // The base's document count lives in the server-rendered list above.
       router.refresh();
     } catch (thrown) {
-      setError(describeFailure(failureFrom(thrown)));
+      setError(describeFailure(failureFrom(thrown), t));
     } finally {
       setUploading(null);
       // So the same file can be chosen again after a refusal; an input that still holds it
@@ -115,7 +121,7 @@ export function BaseActions({ id, name }: { id: string; name: string }) {
       await load();
       router.refresh();
     } catch (thrown) {
-      setError(describeFailure(failureFrom(thrown)));
+      setError(describeFailure(failureFrom(thrown), t));
     } finally {
       setPending(false);
     }
@@ -126,7 +132,7 @@ export function BaseActions({ id, name }: { id: string; name: string }) {
     // Destructive and irreversible — the documents and their vectors go with it — so it asks
     // first. It is also the only way to correct a base registered on the wrong embedding
     // model, which is why the button exists at all.
-    if (!window.confirm(`Delete ${name} and every document in it?`)) return;
+    if (!window.confirm(t("knowledge.confirmDeleteBase", { name }))) return;
 
     setPending(true);
     setError(null);
@@ -134,7 +140,7 @@ export function BaseActions({ id, name }: { id: string; name: string }) {
       await api.deleteKnowledgeBase(id);
       router.refresh();
     } catch (thrown) {
-      setError(describeFailure(failureFrom(thrown)));
+      setError(describeFailure(failureFrom(thrown), t));
     } finally {
       setPending(false);
     }
@@ -150,7 +156,7 @@ export function BaseActions({ id, name }: { id: string; name: string }) {
       setResult(await api.searchKnowledgeBase(id, query.trim()));
     } catch (thrown) {
       setResult(null);
-      setSearchError(describeFailure(failureFrom(thrown)));
+      setSearchError(describeFailure(failureFrom(thrown), t));
     } finally {
       setSearching(false);
     }
@@ -164,11 +170,11 @@ export function BaseActions({ id, name }: { id: string; name: string }) {
           onClick={toggle}
           className="text-foreground/70 hover:text-foreground"
         >
-          {open ? "Hide documents" : "Documents"}
+          {open ? t("knowledge.hideDocuments") : t("knowledge.documents")}
         </button>
 
         <label className="cursor-pointer text-foreground/70 hover:text-foreground">
-          {uploading ? `Uploading ${uploading}…` : "Upload"}
+          {uploading ? t("knowledge.uploading", { filename: uploading }) : t("knowledge.upload")}
           <input
             ref={fileInput}
             type="file"
@@ -188,7 +194,7 @@ export function BaseActions({ id, name }: { id: string; name: string }) {
           disabled={pending}
           className="text-red-600 hover:underline disabled:opacity-50 dark:text-red-400"
         >
-          Delete base
+          {t("knowledge.deleteBase")}
         </button>
       </div>
 
@@ -198,7 +204,7 @@ export function BaseActions({ id, name }: { id: string; name: string }) {
         <>
           <ul className="mt-3 space-y-2">
             {(documents ?? []).map((document) => {
-              const described = describeIngestion(document);
+              const described = ingestionOf(document);
               return (
                 <li
                   key={document.id}
@@ -208,9 +214,11 @@ export function BaseActions({ id, name }: { id: string; name: string }) {
                   <span className={`rounded px-2 py-0.5 text-xs ${TONE_CLASS[described.tone]}`}>
                     {described.label}
                   </span>
-                  <span className="text-xs text-foreground/60">{described.detail}</span>
+                  <span className="text-xs text-foreground/60">
+                    {describeIngestion(described.detail, t)}
+                  </span>
                   <span className="text-xs text-foreground/40">
-                    {formatBytes(document.size_bytes)}
+                    {formatBytes(document.size_bytes, locale)}
                   </span>
                   <button
                     type="button"
@@ -218,7 +226,7 @@ export function BaseActions({ id, name }: { id: string; name: string }) {
                     disabled={pending}
                     className="ml-auto text-xs text-foreground/50 hover:text-red-600 disabled:opacity-50"
                   >
-                    Remove
+                    {t("knowledge.removeDocument")}
                   </button>
                 </li>
               );
@@ -227,21 +235,21 @@ export function BaseActions({ id, name }: { id: string; name: string }) {
 
           {documents !== null && documents.length === 0 && (
             <p className="mt-3 text-sm text-foreground/60">
-              No documents yet. Supported formats: {SUPPORTED_EXTENSIONS.join(", ")}.
+              {t("knowledge.noDocuments", { supported: SUPPORTED_EXTENSIONS.join(", ") })}
             </p>
           )}
 
           <form onSubmit={search} className="mt-4 flex flex-wrap items-end gap-2">
             <div className="min-w-60 flex-1">
               <label htmlFor={`${fieldId}-query`} className="block text-xs text-foreground/60">
-                Search this base as the agent would
+                {t("knowledge.searchLabel")}
               </label>
               <input
                 id={`${fieldId}-query`}
                 value={query}
                 onChange={(event) => setQuery(event.target.value)}
                 className="mt-1 w-full rounded border border-foreground/20 bg-transparent px-2 py-1 text-sm"
-                placeholder="how do I restart the worker?"
+                placeholder={t("knowledge.searchPlaceholder")}
               />
             </div>
             <button
@@ -249,7 +257,7 @@ export function BaseActions({ id, name }: { id: string; name: string }) {
               disabled={searching}
               className="rounded border border-foreground/20 px-3 py-1.5 text-sm disabled:opacity-50"
             >
-              {searching ? "Searching…" : "Search"}
+              {searching ? t("knowledge.searching") : t("knowledge.search")}
             </button>
           </form>
 
@@ -259,8 +267,7 @@ export function BaseActions({ id, name }: { id: string; name: string }) {
 
           {result && result.hits.length === 0 && (
             <p className="mt-2 text-sm text-foreground/60">
-              Nothing in this base matched “{result.query}”. The agent would have been told the
-              same, and would answer from what it already knows.
+              {t("knowledge.noHits", { query: result.query })}
             </p>
           )}
 
@@ -273,7 +280,7 @@ export function BaseActions({ id, name }: { id: string; name: string }) {
                 >
                   <div className="flex items-center gap-2 text-xs text-foreground/60">
                     <span className="font-mono">{hit.document}</span>
-                    <span>{formatScore(hit.score)}</span>
+                    <span>{formatScore(hit.score, locale)}</span>
                   </div>
                   <p className="mt-1 whitespace-pre-wrap text-foreground/80">{hit.excerpt}</p>
                 </li>

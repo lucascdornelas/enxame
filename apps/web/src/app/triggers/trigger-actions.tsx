@@ -3,8 +3,10 @@
 import { useRouter } from "next/navigation";
 import { useId, useState, type FormEvent } from "react";
 
+import { useI18n } from "@/i18n/context";
+import { describeFailure } from "@/i18n/errors";
 import { api, type TriggerType } from "@/lib/api";
-import { describeFailure, failureFrom, parseJsonObject, webhookUrl } from "@/lib/forms";
+import { failureFrom, parseJsonObject, webhookUrl } from "@/lib/forms";
 
 /**
  * What an operator does to a trigger that already exists.
@@ -34,6 +36,7 @@ export function TriggerActions({
 }) {
   const router = useRouter();
   const fieldId = useId();
+  const { t } = useI18n();
 
   const [firing, setFiring] = useState(false);
   const [payload, setPayload] = useState("{}");
@@ -48,7 +51,7 @@ export function TriggerActions({
 
     const parsed = parseJsonObject("payload", payload);
     if (!parsed.ok) {
-      setError(describeFailure(parsed.failure));
+      setError(describeFailure(parsed.failure, t));
       return;
     }
 
@@ -57,10 +60,10 @@ export function TriggerActions({
     setNote(null);
     try {
       const { run_id } = await api.fireTrigger(id, parsed.value);
-      setNote(`Started run ${run_id}.`);
+      setNote(t("triggers.startedRun", { runId: run_id }));
       router.refresh();
     } catch (thrown) {
-      setError(describeFailure(failureFrom(thrown)));
+      setError(describeFailure(failureFrom(thrown), t));
     } finally {
       setPending(false);
     }
@@ -74,7 +77,7 @@ export function TriggerActions({
       await api.patchTrigger(id, { enabled: !enabled });
       router.refresh();
     } catch (thrown) {
-      setError(describeFailure(failureFrom(thrown)));
+      setError(describeFailure(failureFrom(thrown), t));
     } finally {
       setPending(false);
     }
@@ -83,10 +86,7 @@ export function TriggerActions({
   async function regenerate() {
     if (pending) return;
     if (
-      !window.confirm(
-        `Regenerate the token for "${name}"? Every sender configured with the current URL ` +
-          "will start receiving 404s.",
-      )
+      !window.confirm(t("triggers.confirmRegenerate", { name }))
     ) {
       return;
     }
@@ -96,7 +96,7 @@ export function TriggerActions({
       const { webhook_token } = await api.regenerateTriggerToken(id);
       setRotatedUrl(webhookUrl(window.location.origin, webhook_token));
     } catch (thrown) {
-      setError(describeFailure(failureFrom(thrown)));
+      setError(describeFailure(failureFrom(thrown), t));
     } finally {
       setPending(false);
     }
@@ -105,9 +105,7 @@ export function TriggerActions({
   async function remove() {
     if (pending) return;
     if (
-      !window.confirm(
-        `Delete the trigger "${name}"? The runs it already produced are kept.`,
-      )
+      !window.confirm(t("triggers.confirmDelete", { name }))
     ) {
       return;
     }
@@ -117,7 +115,7 @@ export function TriggerActions({
       await api.deleteTrigger(id);
       router.refresh();
     } catch (thrown) {
-      setError(describeFailure(failureFrom(thrown)));
+      setError(describeFailure(failureFrom(thrown), t));
     } finally {
       setPending(false);
     }
@@ -131,7 +129,7 @@ export function TriggerActions({
           onClick={() => setFiring((open) => !open)}
           className="rounded border border-foreground/20 px-3 py-1 text-sm"
         >
-          {firing ? "Cancel" : "Fire now"}
+          {firing ? t("common.cancel") : t("triggers.fireNow")}
         </button>
         <button
           type="button"
@@ -139,7 +137,7 @@ export function TriggerActions({
           disabled={pending}
           className="rounded border border-foreground/20 px-3 py-1 text-sm disabled:opacity-50"
         >
-          {enabled ? "Disable" : "Enable"}
+          {enabled ? t("triggers.disable") : t("triggers.enable")}
         </button>
         {type === "webhook" && (
           <button
@@ -148,7 +146,7 @@ export function TriggerActions({
             disabled={pending}
             className="rounded border border-foreground/20 px-3 py-1 text-sm disabled:opacity-50"
           >
-            Regenerate token
+            {t("triggers.regenerateToken")}
           </button>
         )}
         <button
@@ -157,14 +155,14 @@ export function TriggerActions({
           disabled={pending}
           className="rounded border border-red-500/40 px-3 py-1 text-sm text-red-600 disabled:opacity-50 dark:text-red-400"
         >
-          Delete
+          {t("common.delete")}
         </button>
       </div>
 
       {firing && (
         <form onSubmit={fire} className="space-y-2">
           <label htmlFor={`${fieldId}-payload`} className="block text-xs text-foreground/60">
-            Payload the template resolves against
+            {t("triggers.payloadLabel")}
           </label>
           <textarea
             id={`${fieldId}-payload`}
@@ -179,14 +177,14 @@ export function TriggerActions({
             disabled={pending}
             className="rounded bg-foreground px-3 py-1 text-sm text-background disabled:opacity-50"
           >
-            {pending ? "Firing…" : "Fire"}
+            {pending ? t("triggers.firing") : t("triggers.fire")}
           </button>
         </form>
       )}
 
       {rotatedUrl && (
         <div className="rounded border border-amber-500/40 bg-amber-500/10 p-3 text-sm">
-          <p className="font-medium">The new URL, shown once:</p>
+          <p className="font-medium">{t("triggers.newUrlOnce")}</p>
           <code className="mt-1 block overflow-x-auto rounded bg-foreground/5 p-2 font-mono text-xs">
             {rotatedUrl}
           </code>
@@ -195,7 +193,7 @@ export function TriggerActions({
             onClick={() => setRotatedUrl(null)}
             className="mt-2 rounded border border-foreground/20 px-3 py-1 text-xs"
           >
-            Dismiss
+            {t("common.dismiss")}
           </button>
         </div>
       )}

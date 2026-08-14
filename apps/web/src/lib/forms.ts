@@ -34,34 +34,41 @@ import {
 } from "./api";
 
 /**
+ * What is wrong with a field, as data rather than as a sentence.
+ *
+ * This module composes no English. It used to, and that was fine while there was one
+ * language: `problem: "is required for a schedule"` went straight to the screen. With two it
+ * cannot, and the fix is not to import a dictionary here — this file is pure, is tested
+ * without a renderer, and is imported by both halves of the app. So a failure says *what*
+ * is wrong and `i18n/errors.ts` says it in a language.
+ *
+ * `invalidJson` carries `detail` because V8 wrote it: the parser's complaint names the
+ * position in the text, which is the only useful part of "this is not valid JSON" in a
+ * forty-line schema, and no dictionary can translate a message it has never seen.
+ */
+export type FieldProblem =
+  | { reason: "invalidJson"; detail: string }
+  | { reason: "notAnObject"; found: string }
+  | { reason: "required" }
+  | { reason: "requiredObjective" }
+  | { reason: "requiredExpression" }
+  | { reason: "requiredCron" }
+  | { reason: "requiredTimezone" }
+  | { reason: "requiredSourceAgent" }
+  | { reason: "requiredStatus" };
+
+/**
  * Why a submission did not go through — and, the point of the type, whose problem it is.
  *
  * A server refusal carries `code` alongside the sentence: the API names conditions
  * (`api/errors.py`), the interface names them in the operator's language, and `detail` is
- * the English fallback for a condition nobody has translated yet. Only this variant has one
- * — a field failure was composed here and is already in the right language, and a transport
- * failure is the browser's own message about a request that never arrived.
+ * the English fallback for a condition nobody has translated yet. A transport failure has no
+ * code because it never reached a server to be refused by one.
  */
 export type Failure =
-  | { source: "field"; field: string; problem: string }
+  | { source: "field"; field: string; problem: FieldProblem }
   | { source: "server"; status: number; detail: string; code?: string }
   | { source: "transport"; detail: string };
-
-/** What the operator reads. One wording per source, so the three forms cannot drift. */
-export function describeFailure(failure: Failure): string {
-  switch (failure.source) {
-    case "field":
-      // Named first because the field is where the fix is, and the box is on the screen.
-      return `${failure.field} ${failure.problem}`;
-    case "server":
-      // The status is in the text, not only on the error object: 409 "already exists" and
-      // 422 "url must be absolute" are both refusals, and the number is what tells an
-      // operator whether to change the name or the value.
-      return `Rejected by the server (HTTP ${failure.status}): ${failure.detail}`;
-    case "transport":
-      return `The request did not complete: ${failure.detail}`;
-  }
-}
 
 /** Sort a thrown value into a failure. `ApiError` is the only one that answered at all. */
 export function failureFrom(error: unknown): Failure {
@@ -77,11 +84,11 @@ export function failureFrom(error: unknown): Failure {
 
 export type Parsed<T> = { ok: true; value: T } | { ok: false; failure: Failure };
 
-/** The article-and-noun for a JSON value that should have been an object. */
-function describeJson(value: unknown): string {
+/** What a JSON value turned out to be, as a token the dictionary has a word for. */
+function jsonKind(value: unknown): string {
   if (value === null) return "null";
-  if (Array.isArray(value)) return "an array";
-  return `a ${typeof value}`;
+  if (Array.isArray(value)) return "array";
+  return typeof value;
 }
 
 /**
@@ -99,13 +106,16 @@ export function parseJsonObject(field: string, text: string): Parsed<Record<stri
   } catch (error) {
     // The parser's own complaint is kept: it carries the position, which is the only part
     // of "this is not valid JSON" that helps in a forty-line schema.
-    const reason = error instanceof Error ? error.message : String(error);
-    return { ok: false, failure: { source: "field", field, problem: `is not valid JSON: ${reason}` } };
+    const detail = error instanceof Error ? error.message : String(error);
+    return {
+      ok: false,
+      failure: { source: "field", field, problem: { reason: "invalidJson", detail } },
+    };
   }
   if (value === null || typeof value !== "object" || Array.isArray(value)) {
     return {
       ok: false,
-      failure: { source: "field", field, problem: `must be a JSON object, not ${describeJson(value)}` },
+      failure: { source: "field", field, problem: { reason: "notAnObject", found: jsonKind(value) } },
     };
   }
   return { ok: true, value: value as Record<string, unknown> };
@@ -155,7 +165,7 @@ export function toolFromDraft(draft: ToolDraft): Parsed<ToolCreate> {
     if (expression === "") {
       return {
         ok: false,
-        failure: { source: "field", field: "expression", problem: "is required — it is the tool" },
+        failure: { source: "field", field: "expression", problem: { reason: "requiredExpression" } },
       };
     }
     // Whether the expression *parses* is not asked here. The API compiles it with the same
@@ -395,7 +405,7 @@ export const CHAINABLE_STATUSES = ["succeeded", "failed", "exhausted", "cancelle
 export function triggerFromDraft(draft: TriggerDraft): Parsed<TriggerCreate> {
   const name = draft.name.trim();
   if (name === "") {
-    return { ok: false, failure: { source: "field", field: "name", problem: "is required" } };
+    return { ok: false, failure: { source: "field", field: "name", problem: { reason: "required" } } };
   }
   const inputTemplate = draft.inputTemplate.trim();
   if (inputTemplate === "") {
@@ -404,12 +414,12 @@ export function triggerFromDraft(draft: TriggerDraft): Parsed<TriggerCreate> {
       failure: {
         source: "field",
         field: "input_template",
-        problem: "is required — it is what the agent is asked to do",
+        problem: { reason: "requiredObjective" },
       },
     };
   }
   if (draft.agentId === "") {
-    return { ok: false, failure: { source: "field", field: "agent", problem: "is required" } };
+    return { ok: false, failure: { source: "field", field: "agent", problem: { reason: "required" } } };
   }
 
   const body: TriggerCreate = {
@@ -424,7 +434,11 @@ export function triggerFromDraft(draft: TriggerDraft): Parsed<TriggerCreate> {
     if (draft.cronExpression.trim() === "") {
       return {
         ok: false,
-        failure: { source: "field", field: "cron_expression", problem: "is required for a schedule" },
+        failure: {
+          source: "field",
+          field: "cron_expression",
+          problem: { reason: "requiredCron" },
+        },
       };
     }
     if (draft.timezone.trim() === "") {
@@ -433,7 +447,7 @@ export function triggerFromDraft(draft: TriggerDraft): Parsed<TriggerCreate> {
         failure: {
           source: "field",
           field: "timezone",
-          problem: "is required for a schedule — 08:00 in which zone?",
+          problem: { reason: "requiredTimezone" },
         },
       };
     }
@@ -448,7 +462,7 @@ export function triggerFromDraft(draft: TriggerDraft): Parsed<TriggerCreate> {
         failure: {
           source: "field",
           field: "source_agent_id",
-          problem: "is required — a chained trigger needs an agent to follow",
+          problem: { reason: "requiredSourceAgent" },
         },
       };
     }
@@ -458,7 +472,7 @@ export function triggerFromDraft(draft: TriggerDraft): Parsed<TriggerCreate> {
         failure: {
           source: "field",
           field: "on_status",
-          problem: "must name at least one status, or the trigger can never fire",
+          problem: { reason: "requiredStatus" },
         },
       };
     }
@@ -487,9 +501,15 @@ export function webhookUrl(origin: string, token: string): string {
  * Disabled beats scheduled: a disabled trigger keeps whatever `next_run_at` it had, and
  * showing that time is a promise the tick will not keep — it selects on `enabled`.
  */
-export function nextRunLabel(trigger: Trigger): string {
-  if (!trigger.enabled) return "disabled";
-  if (trigger.type !== "cron") return "on delivery";
-  if (trigger.next_run_at === null) return "not scheduled";
-  return trigger.next_run_at;
+export type NextRun =
+  | { kind: "disabled" }
+  | { kind: "onDelivery" }
+  | { kind: "notScheduled" }
+  | { kind: "at"; when: string };
+
+export function nextRunLabel(trigger: Trigger): NextRun {
+  if (!trigger.enabled) return { kind: "disabled" };
+  if (trigger.type !== "cron") return { kind: "onDelivery" };
+  if (trigger.next_run_at === null) return { kind: "notScheduled" };
+  return { kind: "at", when: trigger.next_run_at };
 }

@@ -1,4 +1,6 @@
 import { ApiFailure } from "@/components/api-failure";
+import { t } from "@/i18n/dictionaries";
+import { messages } from "@/i18n/server";
 import { api, type KnowledgeBase } from "@/lib/api";
 
 import { BaseActions } from "./base-actions";
@@ -9,22 +11,23 @@ import { BaseForm } from "./base-form";
 export const dynamic = "force-dynamic";
 
 export default async function KnowledgeBasesPage() {
+  const { dictionary } = await messages();
+  const say = (key: Parameters<typeof t>[1], values?: Parameters<typeof t>[2]) =>
+    t(dictionary, key, values);
+
   let bases: KnowledgeBase[];
   try {
     bases = await api.listKnowledgeBases();
   } catch (thrown) {
     // The form is left off deliberately, as on every other screen: a page that cannot list
     // cannot show what a create did, and offering one is offering to lose what was typed.
-    return <ApiFailure title="Knowledge bases" error={thrown} />;
+    return <ApiFailure title={say("knowledge.title")} error={thrown} />;
   }
 
   return (
     <main className="mx-auto w-full max-w-4xl p-8">
-      <h1 className="text-2xl font-semibold">Knowledge bases</h1>
-      <p className="mt-2 mb-6 text-sm text-foreground/60">
-        A base is a set of documents an agent may search. Its description is not
-        documentation: the model reads it when deciding whether to search at all.
-      </p>
+      <h1 className="text-2xl font-semibold">{say("knowledge.title")}</h1>
+      <p className="mt-2 mb-6 text-sm text-foreground/60">{say("knowledge.intro")}</p>
 
       <BaseForm />
 
@@ -34,7 +37,7 @@ export default async function KnowledgeBasesPage() {
             <div className="flex flex-wrap items-center gap-2">
               <span className="font-medium">{base.name}</span>
               <span className="text-xs text-foreground/60">
-                {base.document_count} {base.document_count === 1 ? "document" : "documents"}
+                {say("knowledge.documentCount", { count: base.document_count })}
               </span>
               {/* Shown, not hidden behind a details toggle: it is the one decision about a
                   base that cannot be changed. Every vector was computed by this model, and
@@ -42,7 +45,7 @@ export default async function KnowledgeBasesPage() {
                   the base and uploading everything again. */}
               <span
                 className="rounded bg-foreground/10 px-2 py-0.5 font-mono text-xs"
-                title="Every vector in this base was computed by this model. Changing it would mean reprocessing every document, so there is no way to change it."
+                title={say("knowledge.embeddingModelHint")}
               >
                 {base.embedding_provider}/{base.embedding_model}
               </span>
@@ -56,9 +59,7 @@ export default async function KnowledgeBasesPage() {
       </ul>
 
       {bases.length === 0 && (
-        <p className="mt-8 text-sm text-foreground/60">
-          No bases yet. An agent with no base is never offered the search tool at all.
-        </p>
+        <p className="mt-8 text-sm text-foreground/60">{say("knowledge.empty")}</p>
       )}
     </main>
   );

@@ -3,8 +3,10 @@
 import { useRouter } from "next/navigation";
 import { useId, useState, type FormEvent } from "react";
 
+import { useI18n } from "@/i18n/context";
+import { describeFailure } from "@/i18n/errors";
 import { api } from "@/lib/api";
-import { describeFailure, failureFrom, toolFromDraft, type ToolKind } from "@/lib/forms";
+import { failureFrom, toolFromDraft, type ToolKind } from "@/lib/forms";
 
 const EXAMPLE_SCHEMA = JSON.stringify(
   { type: "object", properties: { city: { type: "string" } }, required: ["city"] },
@@ -32,6 +34,7 @@ const EXAMPLE_EXPRESSION = "data[?status == 'late'] | {count: length(@), total: 
 export function ToolForm() {
   const router = useRouter();
   const fieldId = useId();
+  const { t } = useI18n();
 
   const [kind, setKind] = useState<ToolKind>("http");
   const [name, setName] = useState("");
@@ -53,7 +56,7 @@ export function ToolForm() {
 
     const built = toolFromDraft({ kind, name, description, inputSchema, config, expression, enabled });
     if (!built.ok) {
-      setError(describeFailure(built.failure));
+      setError(describeFailure(built.failure, t));
       return;
     }
 
@@ -69,7 +72,7 @@ export function ToolForm() {
       // The list is a server component; this is what re-renders it with the new row.
       router.refresh();
     } catch (thrown) {
-      setError(describeFailure(failureFrom(thrown)));
+      setError(describeFailure(failureFrom(thrown), t));
     } finally {
       setPending(false);
     }
@@ -79,12 +82,10 @@ export function ToolForm() {
     <form onSubmit={submit} className="space-y-3 rounded border border-foreground/15 p-4">
       <div>
         <label htmlFor={`${fieldId}-kind`} className="block text-sm font-medium">
-          Kind
+          {t("tools.kind")}
         </label>
         <p className="text-xs text-foreground/60">
-          {kind === "http"
-            ? "Calls an external service over HTTPS."
-            : "Reshapes data already in this run, without calling anything."}
+          {kind === "http" ? t("tools.kindHttpHint") : t("tools.kindTransformHint")}
         </p>
         {/* First, and it decides the rest of the form: the two kinds share a name, a
             description and a switch, and share nothing else. Rendering both sets of fields
@@ -96,8 +97,8 @@ export function ToolForm() {
           value={kind}
           onChange={(event) => setKind(event.target.value as ToolKind)}
         >
-          <option value="http">http — call a service</option>
-          <option value="transform">transform — reshape data</option>
+          <option value="http">{t("tools.kindHttp")}</option>
+          <option value="transform">{t("tools.kindTransform")}</option>
         </select>
       </div>
 
@@ -105,11 +106,9 @@ export function ToolForm() {
         {/* Real labels rather than placeholders throughout: a placeholder disappears at the
             first keystroke and is not what a screen reader announces as the field's name. */}
         <label htmlFor={`${fieldId}-name`} className="block text-sm font-medium">
-          Name
+          {t("field.name")}
         </label>
-        <p className="text-xs text-foreground/60">
-          Lowercase letters, digits and underscores. The model calls the tool by this name.
-        </p>
+        <p className="text-xs text-foreground/60">{t("tools.nameHint")}</p>
         <input
           id={`${fieldId}-name`}
           className="mt-1 w-full rounded border border-foreground/20 bg-transparent p-2 font-mono"
@@ -124,11 +123,9 @@ export function ToolForm() {
 
       <div>
         <label htmlFor={`${fieldId}-description`} className="block text-sm font-medium">
-          Description
+          {t("field.description")}
         </label>
-        <p className="text-xs text-foreground/60">
-          Say what it does and when to use it. This text is what the model reads to decide.
-        </p>
+        <p className="text-xs text-foreground/60">{t("tools.descriptionHint")}</p>
         <textarea
           id={`${fieldId}-description`}
           className="mt-1 w-full rounded border border-foreground/20 bg-transparent p-2"
@@ -143,7 +140,7 @@ export function ToolForm() {
         <>
           <div>
             <label htmlFor={`${fieldId}-schema`} className="block text-sm font-medium">
-              input_schema (JSON Schema)
+              {t("tools.inputSchemaLabel")}
             </label>
             <textarea
               id={`${fieldId}-schema`}
@@ -157,12 +154,9 @@ export function ToolForm() {
 
           <div>
             <label htmlFor={`${fieldId}-config`} className="block text-sm font-medium">
-              config
+              {t("tools.configLabel")}
             </label>
-            <p className="text-xs text-foreground/60">
-              The HTTP call: method, url_template, and optionally headers, body_template, auth,
-              response_path. The URL must be https.
-            </p>
+            <p className="text-xs text-foreground/60">{t("tools.configHint")}</p>
             <textarea
               id={`${fieldId}-config`}
               className="mt-1 w-full rounded border border-foreground/20 bg-transparent p-2 font-mono text-xs"
@@ -176,14 +170,12 @@ export function ToolForm() {
       ) : (
         <div>
           <label htmlFor={`${fieldId}-expression`} className="block text-sm font-medium">
-            expression (JMESPath)
+            {t("tools.expressionLabel")}
           </label>
           {/* No input_schema box, and that absence is the design: the platform generates the
               calling convention for this kind, so there is nothing here to write. */}
           <p className="text-xs text-foreground/60">
-            Evaluated against <code>{"{\"data\": …}"}</code>. The agent chooses <em>what</em>{" "}
-            to transform — an earlier step of the run, by its number, or values inline — and
-            this expression is <em>how</em>, fixed for every call.
+            {t("tools.expressionHint", { shape: '{"data": …}' })}
           </p>
           <textarea
             id={`${fieldId}-expression`}
@@ -194,10 +186,7 @@ export function ToolForm() {
             spellCheck={false}
             required
           />
-          <p className="mt-1 text-xs text-foreground/60">
-            Checked when you submit — the server compiles it with the same library that will
-            evaluate it, so an expression accepted here is one that runs.
-          </p>
+          <p className="mt-1 text-xs text-foreground/60">{t("tools.expressionChecked")}</p>
         </div>
       )}
 
@@ -209,7 +198,7 @@ export function ToolForm() {
         />
         {/* Settable here and nowhere else: this phase's API has no update route, so a tool
             registered as disabled stays that way until it is deleted and registered again. */}
-        Enabled — a disabled tool is never bound to an agent&apos;s model
+        {t("tools.enabledLabel")}
       </label>
 
       {error && (
@@ -223,7 +212,7 @@ export function ToolForm() {
         disabled={pending}
         className="rounded bg-foreground px-4 py-2 text-background disabled:opacity-50"
       >
-        {pending ? "Creating…" : "Create tool"}
+        {pending ? t("common.creating") : t("tools.create")}
       </button>
     </form>
   );

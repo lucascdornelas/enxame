@@ -3,10 +3,11 @@
 import { useRouter } from "next/navigation";
 import { useId, useState, type FormEvent } from "react";
 
+import { useI18n } from "@/i18n/context";
+import { describeFailure } from "@/i18n/errors";
 import { api, type ProviderCatalogue } from "@/lib/api";
 import {
   defaultModelFor,
-  describeFailure,
   failureFrom,
   modelForProvider,
   modelsFor,
@@ -30,6 +31,7 @@ type UsableChoice = Extract<ProviderChoice, { usable: true }>;
  */
 export function AgentForm({ tools, providers }: { tools: Tools; providers: ProviderCatalogue }) {
   const choice = providerChoice(providers);
+  const { t } = useI18n();
 
   if (!choice.usable) {
     return (
@@ -37,14 +39,12 @@ export function AgentForm({ tools, providers }: { tools: Tools; providers: Provi
         role="status"
         className="rounded border border-amber-500/40 bg-amber-500/10 p-4 text-sm"
       >
-        <p className="font-medium">No provider is configured in this deployment.</p>
+        <p className="font-medium">{t("agents.noProvider")}</p>
         <p className="mt-2 text-foreground/70">
-          An agent is a model to call, so nothing created here could run: the API refuses a
-          provider whose key it does not hold, and it refuses it at this form rather than at
-          the first run.{" "}
+          {t("agents.noProviderWhy")}{" "}
           {choice.needs.length > 0
-            ? `Set ${choice.needs.join(" or ")} and restart the API.`
-            : "The API reports no supported providers at all, which is a fault on its side."}
+            ? t("agents.noProviderSet", { variables: choice.needs.join(" / ") })
+            : t("agents.noProviderAtAll")}
         </p>
       </div>
     );
@@ -72,6 +72,7 @@ function AgentDraft({
 }) {
   const router = useRouter();
   const fieldId = useId();
+  const { t } = useI18n();
 
   const [name, setName] = useState("");
   const [objective, setObjective] = useState("");
@@ -128,7 +129,7 @@ function AgentDraft({
       setSelected([]);
       router.refresh();
     } catch (thrown) {
-      setError(describeFailure(failureFrom(thrown)));
+      setError(describeFailure(failureFrom(thrown), t));
     } finally {
       setPending(false);
     }
@@ -138,7 +139,7 @@ function AgentDraft({
     <form onSubmit={submit} className="space-y-3 rounded border border-foreground/15 p-4">
       <div>
         <label htmlFor={`${fieldId}-name`} className="block text-sm font-medium">
-          Name
+          {t("field.name")}
         </label>
         <input
           id={`${fieldId}-name`}
@@ -151,11 +152,9 @@ function AgentDraft({
 
       <div>
         <label htmlFor={`${fieldId}-objective`} className="block text-sm font-medium">
-          Objective
+          {t("field.objective")}
         </label>
-        <p className="text-xs text-foreground/60">
-          This becomes the system prompt. Say what the agent is for and how to finish.
-        </p>
+        <p className="text-xs text-foreground/60">{t("agents.objectiveHint")}</p>
         <textarea
           id={`${fieldId}-objective`}
           className="mt-1 w-full rounded border border-foreground/20 bg-transparent p-2"
@@ -169,7 +168,7 @@ function AgentDraft({
       <div className="grid gap-3 sm:grid-cols-2">
         <div>
           <label htmlFor={`${fieldId}-provider`} className="block text-sm font-medium">
-            Provider
+            {t("agents.provider")}
           </label>
           <select
             id={`${fieldId}-provider`}
@@ -191,16 +190,13 @@ function AgentDraft({
             ))}
           </select>
           {choice.unconfigured.length > 0 && (
-            <p className="mt-1 text-xs text-foreground/60">
-              A greyed-out provider has no key in this deployment. Set the variable it names
-              and restart the API to make it selectable.
-            </p>
+            <p className="mt-1 text-xs text-foreground/60">{t("agents.unconfiguredHint")}</p>
           )}
         </div>
 
         <div>
           <label htmlFor={`${fieldId}-model`} className="block text-sm font-medium">
-            Model
+            {t("agents.model")}
           </label>
           {/* A select, not a text box, and that is the whole point of the catalogue: a typed
               model belonging to another provider used to be accepted with a 201 and found as
@@ -219,19 +215,14 @@ function AgentDraft({
               </option>
             ))}
           </select>
-          <p className="mt-1 text-xs text-foreground/60">
-            Every model this provider serves. Changing the provider moves this to that
-            provider&apos;s default unless it offers the one already selected.
-          </p>
+          <p className="mt-1 text-xs text-foreground/60">{t("agents.modelHint")}</p>
         </div>
       </div>
 
       <fieldset className="space-y-1">
-        <legend className="text-sm font-medium">Tools</legend>
+        <legend className="text-sm font-medium">{t("nav.tools")}</legend>
         {tools.length === 0 && (
-          <p className="text-xs text-foreground/60">
-            No tools registered. The agent will be able to answer, but not to call anything.
-          </p>
+          <p className="text-xs text-foreground/60">{t("agents.noToolsHint")}</p>
         )}
         {tools.map((tool) => (
           <label key={tool.id} className="flex items-center gap-2 text-sm">
@@ -245,11 +236,7 @@ function AgentDraft({
         ))}
       </fieldset>
 
-      <p className="text-xs text-foreground/60">
-        The iteration limit still takes the API&apos;s default in this phase. Provider
-        parameters are not offered here either; each provider accepts its own set, so they
-        are not one field.
-      </p>
+      <p className="text-xs text-foreground/60">{t("agents.defaultsNote")}</p>
 
       {error && (
         <p role="alert" className="text-sm text-red-600 dark:text-red-400">
@@ -262,7 +249,7 @@ function AgentDraft({
         disabled={pending}
         className="rounded bg-foreground px-4 py-2 text-background disabled:opacity-50"
       >
-        {pending ? "Creating…" : "Create agent"}
+        {pending ? t("common.creating") : t("agents.create")}
       </button>
     </form>
   );

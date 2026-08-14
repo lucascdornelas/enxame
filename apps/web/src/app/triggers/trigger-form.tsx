@@ -3,36 +3,25 @@
 import { useRouter } from "next/navigation";
 import { useId, useState, type FormEvent } from "react";
 
+import { useI18n } from "@/i18n/context";
+import type { MessageKey } from "@/i18n/dictionaries";
+import { describeFailure } from "@/i18n/errors";
 import { api, type Agent, type TriggerType } from "@/lib/api";
-import {
-  CHAINABLE_STATUSES,
-  describeFailure,
-  failureFrom,
-  triggerFromDraft,
-  webhookUrl,
-} from "@/lib/forms";
+import { CHAINABLE_STATUSES, failureFrom, triggerFromDraft, webhookUrl } from "@/lib/forms";
 
-const TYPES: { value: TriggerType; label: string; hint: string }[] = [
-  { value: "cron", label: "Schedule", hint: "Runs on a cron expression, in a zone you pick." },
-  {
-    value: "webhook",
-    label: "Webhook",
-    hint: "Gives you a URL. Anything that POSTs to it starts a run.",
-  },
-  {
-    value: "agent_completion",
-    label: "After another agent",
-    hint: "Runs when the agent you name finishes.",
-  },
-  { value: "manual", label: "Manual", hint: "Never fires by itself; you press the button." },
+/** The four types, and the two keys that word each one. Order is the order on screen. */
+const TYPES: { value: TriggerType; label: MessageKey; hint: MessageKey }[] = [
+  { value: "cron", label: "triggers.typeCron", hint: "triggers.typeCronHint" },
+  { value: "webhook", label: "triggers.typeWebhook", hint: "triggers.typeWebhookHint" },
+  { value: "agent_completion", label: "triggers.typeChained", hint: "triggers.typeChainedHint" },
+  { value: "manual", label: "triggers.typeManual", hint: "triggers.typeManualHint" },
 ];
 
-const TEMPLATE_HINT: Record<TriggerType, string> = {
-  cron: "No payload — a schedule has nothing to interpolate.",
-  webhook: "Read the posted body with {{ payload.field }}, including nested paths.",
-  agent_completion:
-    "Read the previous run with {{ source.output }}, {{ source.status }}, {{ source.error }}.",
-  manual: "Read the payload you type when firing with {{ payload.field }}.",
+const TEMPLATE_HINT: Record<TriggerType, MessageKey> = {
+  cron: "triggers.templateHintCron",
+  webhook: "triggers.templateHintWebhook",
+  agent_completion: "triggers.templateHintChained",
+  manual: "triggers.templateHintManual",
 };
 
 /**
@@ -54,6 +43,7 @@ const TEMPLATE_HINT: Record<TriggerType, string> = {
 export function TriggerForm({ agents }: { agents: Agent[] }) {
   const router = useRouter();
   const fieldId = useId();
+  const { t } = useI18n();
 
   const [type, setType] = useState<TriggerType>("cron");
   const [name, setName] = useState("");
@@ -85,7 +75,7 @@ export function TriggerForm({ agents }: { agents: Agent[] }) {
       const { occurrences } = await api.previewCron(cronExpression, timezone);
       setPreview(occurrences);
     } catch (thrown) {
-      setPreviewError(describeFailure(failureFrom(thrown)));
+      setPreviewError(describeFailure(failureFrom(thrown), t));
     }
   }
 
@@ -114,7 +104,7 @@ export function TriggerForm({ agents }: { agents: Agent[] }) {
       enabled,
     });
     if (!built.ok) {
-      setError(describeFailure(built.failure));
+      setError(describeFailure(built.failure, t));
       return;
     }
 
@@ -132,7 +122,7 @@ export function TriggerForm({ agents }: { agents: Agent[] }) {
       setInputTemplate("");
       router.refresh();
     } catch (thrown) {
-      setError(describeFailure(failureFrom(thrown)));
+      setError(describeFailure(failureFrom(thrown), t));
     } finally {
       setPending(false);
     }
@@ -141,7 +131,7 @@ export function TriggerForm({ agents }: { agents: Agent[] }) {
   if (agents.length === 0) {
     return (
       <p className="rounded border border-foreground/15 p-4 text-sm text-foreground/60">
-        Register an agent first — a trigger is a way of starting one.
+        {t("triggers.needAnAgent")}
       </p>
     );
   }
@@ -150,7 +140,7 @@ export function TriggerForm({ agents }: { agents: Agent[] }) {
     <form onSubmit={submit} className="space-y-3 rounded border border-foreground/15 p-4">
       <div>
         <label htmlFor={`${fieldId}-type`} className="block text-sm font-medium">
-          Type
+          {t("triggers.type")}
         </label>
         <select
           id={`${fieldId}-type`}
@@ -160,18 +150,18 @@ export function TriggerForm({ agents }: { agents: Agent[] }) {
         >
           {TYPES.map((option) => (
             <option key={option.value} value={option.value}>
-              {option.label}
+              {t(option.label)}
             </option>
           ))}
         </select>
         <p className="mt-1 text-xs text-foreground/60">
-          {TYPES.find((option) => option.value === type)?.hint}
+          {t(TYPES.find((option) => option.value === type)!.hint)}
         </p>
       </div>
 
       <div>
         <label htmlFor={`${fieldId}-name`} className="block text-sm font-medium">
-          Name
+          {t("field.name")}
         </label>
         <input
           id={`${fieldId}-name`}
@@ -184,7 +174,7 @@ export function TriggerForm({ agents }: { agents: Agent[] }) {
 
       <div>
         <label htmlFor={`${fieldId}-agent`} className="block text-sm font-medium">
-          Agent to run
+          {t("triggers.agentToRun")}
         </label>
         <select
           id={`${fieldId}-agent`}
@@ -196,7 +186,9 @@ export function TriggerForm({ agents }: { agents: Agent[] }) {
             <option key={agent.id} value={agent.id}>
               {/* Said in the option itself rather than only after the fact: every run this
                   trigger starts is refused while the agent is paused. */}
-              {agent.status === "paused" ? `${agent.name} — paused` : agent.name}
+              {agent.status === "paused"
+                ? t("triggers.agentPausedOption", { name: agent.name })
+                : agent.name}
             </option>
           ))}
         </select>
@@ -206,7 +198,7 @@ export function TriggerForm({ agents }: { agents: Agent[] }) {
         <div className="space-y-2 rounded border border-foreground/10 p-3">
           <div>
             <label htmlFor={`${fieldId}-cron`} className="block text-sm font-medium">
-              Cron expression
+              {t("field.cronExpression")}
             </label>
             <input
               id={`${fieldId}-cron`}
@@ -218,11 +210,9 @@ export function TriggerForm({ agents }: { agents: Agent[] }) {
           </div>
           <div>
             <label htmlFor={`${fieldId}-tz`} className="block text-sm font-medium">
-              Timezone
+              {t("field.timezone")}
             </label>
-            <p className="text-xs text-foreground/60">
-              An IANA name. 08:00 means 08:00 here, not in UTC.
-            </p>
+            <p className="text-xs text-foreground/60">{t("triggers.timezoneHint")}</p>
             <input
               id={`${fieldId}-tz`}
               className="mt-1 w-full rounded border border-foreground/20 bg-transparent p-2 font-mono"
@@ -236,7 +226,7 @@ export function TriggerForm({ agents }: { agents: Agent[] }) {
             onClick={showPreview}
             className="rounded border border-foreground/20 px-3 py-1 text-sm"
           >
-            Preview next 5 runs
+            {t("triggers.preview")}
           </button>
           {previewError && (
             <p role="alert" className="text-sm text-red-600 dark:text-red-400">
@@ -257,7 +247,7 @@ export function TriggerForm({ agents }: { agents: Agent[] }) {
         <div className="space-y-2 rounded border border-foreground/10 p-3">
           <div>
             <label htmlFor={`${fieldId}-source`} className="block text-sm font-medium">
-              Agent to follow
+              {t("field.sourceAgent")}
             </label>
             <select
               id={`${fieldId}-source`}
@@ -273,11 +263,8 @@ export function TriggerForm({ agents }: { agents: Agent[] }) {
             </select>
           </div>
           <fieldset>
-            <legend className="text-sm font-medium">Fire when it ends as</legend>
-            <p className="text-xs text-foreground/60">
-              Chaining from a failure is legitimate — an agent that reports errors has nothing
-              else to react to.
-            </p>
+            <legend className="text-sm font-medium">{t("triggers.fireWhenEndsAs")}</legend>
+            <p className="text-xs text-foreground/60">{t("triggers.chainFromFailureHint")}</p>
             <div className="mt-1 flex flex-wrap gap-3">
               {CHAINABLE_STATUSES.map((status) => (
                 <label key={status} className="flex items-center gap-1 text-sm">
@@ -296,9 +283,9 @@ export function TriggerForm({ agents }: { agents: Agent[] }) {
 
       <div>
         <label htmlFor={`${fieldId}-template`} className="block text-sm font-medium">
-          Input template
+          {t("triggers.inputTemplate")}
         </label>
-        <p className="text-xs text-foreground/60">{TEMPLATE_HINT[type]}</p>
+        <p className="text-xs text-foreground/60">{t(TEMPLATE_HINT[type])}</p>
         <textarea
           id={`${fieldId}-template`}
           className="mt-1 w-full rounded border border-foreground/20 bg-transparent p-2 font-mono text-xs"
@@ -307,10 +294,7 @@ export function TriggerForm({ agents }: { agents: Agent[] }) {
           rows={4}
           required
         />
-        <p className="mt-1 text-xs text-foreground/60">
-          A placeholder that is not in the payload resolves to nothing and the run records a
-          warning — it does not stop.
-        </p>
+        <p className="mt-1 text-xs text-foreground/60">{t("triggers.placeholderHint")}</p>
       </div>
 
       <label className="flex items-center gap-2 text-sm">
@@ -319,7 +303,7 @@ export function TriggerForm({ agents }: { agents: Agent[] }) {
           checked={enabled}
           onChange={(event) => setEnabled(event.target.checked)}
         />
-        Enabled
+        {t("triggers.enabled")}
       </label>
 
       {error && (
@@ -332,22 +316,22 @@ export function TriggerForm({ agents }: { agents: Agent[] }) {
         <div className="space-y-2 rounded border border-amber-500/40 bg-amber-500/10 p-3 text-sm">
           {created.url && (
             <div>
-              <p className="font-medium">
-                This URL is shown once. Copy it now — the only way to see one again is to
-                regenerate, which breaks every sender using the old one.
-              </p>
+              <p className="font-medium">{t("triggers.urlShownOnce")}</p>
               <code className="mt-1 block overflow-x-auto rounded bg-foreground/5 p-2 font-mono text-xs">
                 {created.url}
               </code>
             </div>
           )}
+          {/* Still English: `describe_cycle` composes this from agent names and sends no
+              code, so there is nothing here to look up. Closing it means the API sending
+              the cycle as data. */}
           {created.warning && <p>{created.warning}</p>}
           <button
             type="button"
             onClick={() => setCreated(null)}
             className="rounded border border-foreground/20 px-3 py-1 text-xs"
           >
-            Dismiss
+            {t("common.dismiss")}
           </button>
         </div>
       )}
@@ -357,7 +341,7 @@ export function TriggerForm({ agents }: { agents: Agent[] }) {
         disabled={pending}
         className="rounded bg-foreground px-4 py-2 text-background disabled:opacity-50"
       >
-        {pending ? "Creating…" : "Create trigger"}
+        {pending ? t("common.creating") : t("triggers.create")}
       </button>
     </form>
   );

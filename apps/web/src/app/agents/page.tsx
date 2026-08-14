@@ -1,6 +1,8 @@
 import Link from "next/link";
 
 import { ApiFailure } from "@/components/api-failure";
+import { t } from "@/i18n/dictionaries";
+import { messages } from "@/i18n/server";
 import { api, type Agent, type ProviderCatalogue, type Tool } from "@/lib/api";
 
 import { AgentForm } from "./agent-form";
@@ -10,6 +12,9 @@ import { AgentForm } from "./agent-form";
 export const dynamic = "force-dynamic";
 
 export default async function AgentsPage() {
+  const { dictionary } = await messages();
+  const say = (key: Parameters<typeof t>[1]) => t(dictionary, key);
+
   let agents: Agent[];
   let tools: Tool[];
   let providers: ProviderCatalogue;
@@ -28,17 +33,14 @@ export default async function AgentsPage() {
       api.listProviders(),
     ]);
   } catch (thrown) {
-    return <ApiFailure title="Agents" error={thrown} />;
+    return <ApiFailure title={say("nav.agents")} error={thrown} />;
   }
   const byId = new Map(tools.map((tool) => [tool.id, tool]));
 
   return (
     <main className="mx-auto w-full max-w-4xl p-8">
-      <h1 className="text-2xl font-semibold">Agents</h1>
-      <p className="mt-2 mb-6 text-sm text-foreground/60">
-        An agent is an objective, a model, and the tools it may call. The objective becomes
-        the system prompt.
-      </p>
+      <h1 className="text-2xl font-semibold">{say("nav.agents")}</h1>
+      <p className="mt-2 mb-6 text-sm text-foreground/60">{say("agents.intro")}</p>
 
       <AgentForm
         tools={tools.map((tool) => ({ id: tool.id, name: tool.name }))}
@@ -70,7 +72,9 @@ export default async function AgentsPage() {
             <p className="mt-2 text-sm whitespace-pre-wrap text-foreground/70">{agent.objective}</p>
 
             <div className="mt-2 flex flex-wrap items-center gap-2 text-xs">
-              {agent.tool_ids.length === 0 && <span className="text-foreground/50">no tools</span>}
+              {agent.tool_ids.length === 0 && (
+                <span className="text-foreground/50">{say("agents.noTools")}</span>
+              )}
               {agent.tool_ids.map((toolId) => {
                 const tool = byId.get(toolId);
                 // A tool that is switched off is still attached, and `AgentOut` keeps it in
@@ -85,7 +89,7 @@ export default async function AgentsPage() {
                         ? "bg-amber-500/20 text-amber-700 dark:text-amber-300"
                         : "bg-foreground/10"
                     }`}
-                    title={tool?.enabled === false ? "disabled: no run can call this" : undefined}
+                    title={tool?.enabled === false ? say("agents.toolDisabled") : undefined}
                   >
                     {tool?.name ?? toolId}
                   </span>
@@ -97,14 +101,14 @@ export default async function AgentsPage() {
               href={`/agents/${agent.id}`}
               className="mt-3 inline-block text-sm underline underline-offset-4"
             >
-              Open
+              {say("common.open")}
             </Link>
           </li>
         ))}
       </ul>
 
       {agents.length === 0 && (
-        <p className="mt-8 text-sm text-foreground/60">No agents yet.</p>
+        <p className="mt-8 text-sm text-foreground/60">{say("agents.empty")}</p>
       )}
     </main>
   );

@@ -128,13 +128,16 @@ describe("naming a step", () => {
       "delegation_result",
       "error",
     ]) {
-      expect(stepLabel(type)).not.toBe(type);
-      expect(stepLabel(type)).not.toBe("");
+      // A key, not a sentence: the wording moved to the dictionaries, and what this file
+      // still owns is that every type the domain defines has one.
+      expect(stepLabel(type)).toMatch(/^runs\.step/);
     }
   });
 
-  test("a type this app has never heard of is shown as it arrived", () => {
-    expect(stepLabel("handoff")).toBe("handoff");
+  test("a type this app has never heard of has no key, so the caller can show it raw", () => {
+    // `null` rather than a fallback key: a lookup on a key no dictionary has would render a
+    // blank where the step type belongs, and `handoff` on screen is the useful answer.
+    expect(stepLabel("handoff")).toBeNull();
   });
 });
 

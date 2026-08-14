@@ -1,4 +1,6 @@
 import { ApiFailure } from "@/components/api-failure";
+import { t } from "@/i18n/dictionaries";
+import { messages } from "@/i18n/server";
 import { api, type Tool } from "@/lib/api";
 
 import { ToolActions } from "./tool-actions";
@@ -10,22 +12,22 @@ import { ToolForm } from "./tool-form";
 export const dynamic = "force-dynamic";
 
 export default async function ToolsPage() {
+  const { dictionary } = await messages();
+  const say = (key: Parameters<typeof t>[1]) => t(dictionary, key);
+
   let tools: Tool[];
   try {
     tools = await api.listTools();
   } catch (thrown) {
     // The form is left off deliberately: a screen that cannot list is a screen that cannot
     // show what a create did, and offering one is offering to lose what was typed into it.
-    return <ApiFailure title="Tools" error={thrown} />;
+    return <ApiFailure title={say("tools.title")} error={thrown} />;
   }
 
   return (
     <main className="mx-auto w-full max-w-4xl p-8">
-      <h1 className="text-2xl font-semibold">Tools</h1>
-      <p className="mt-2 mb-6 text-sm text-foreground/60">
-        A tool is one HTTP call an agent may make. The description is not documentation: the
-        model reads it to decide whether to call this tool at all.
-      </p>
+      <h1 className="text-2xl font-semibold">{say("tools.title")}</h1>
+      <p className="mt-2 mb-6 text-sm text-foreground/60">{say("tools.intro")}</p>
 
       <ToolForm />
 
@@ -37,7 +39,7 @@ export default async function ToolsPage() {
               <span className="font-mono font-medium">{tool.name}</span>
               {tool.enabled ? (
                 <span className="rounded bg-foreground/5 px-2 py-0.5 text-xs text-foreground/60">
-                  enabled
+                  {say("tools.enabled")}
                 </span>
               ) : (
                 // Loud on purpose, and never absent: a disabled tool is dropped before it can
@@ -45,9 +47,9 @@ export default async function ToolsPage() {
                 // call it. Two rows that look identical is how that becomes unexplainable.
                 <span
                   className="rounded bg-amber-500/20 px-2 py-0.5 text-xs text-amber-700 dark:text-amber-300"
-                  title="Disabled tools are dropped before an agent's model is bound, so no run can call this."
+                  title={say("tools.disabledHint")}
                 >
-                  disabled
+                  {say("tools.disabled")}
                 </span>
               )}
             </div>
@@ -56,7 +58,7 @@ export default async function ToolsPage() {
 
             <details className="mt-3">
               <summary className="cursor-pointer text-xs text-foreground/60">
-                Registration
+                {say("tools.registration")}
               </summary>
               <div className="mt-2 grid gap-3 sm:grid-cols-2">
                 <div>
@@ -85,10 +87,7 @@ export default async function ToolsPage() {
       </ul>
 
       {tools.length === 0 && (
-        <p className="mt-8 text-sm text-foreground/60">
-          No tools registered yet. An agent with no tools can still run — it just has nothing
-          to call.
-        </p>
+        <p className="mt-8 text-sm text-foreground/60">{say("tools.empty")}</p>
       )}
     </main>
   );

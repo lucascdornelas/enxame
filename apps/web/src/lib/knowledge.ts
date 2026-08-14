@@ -26,11 +26,27 @@ const SETTLED = new Set(["ready", "failed"]);
 
 export type IngestionTone = "good" | "bad" | "waiting";
 
+/**
+ * What happened to a document, as data rather than as a sentence.
+ *
+ * Same rule as `FieldProblem` in `forms.ts`: this module is pure and is imported by both
+ * halves of the app, so it names conditions and `i18n/errors.ts` words them. `failed`
+ * carries the API's own `error` string, which is written by the ingestion pipeline and is
+ * English by the same project rule that keeps the rest of the source English.
+ */
+export type IngestionDetail =
+  | { reason: "passages"; count: number }
+  | { reason: "failedWithReason"; error: string }
+  | { reason: "failedWithoutReason" }
+  | { reason: "queued" }
+  | { reason: "embedding" }
+  | { reason: "unknown" };
+
 export type DescribedIngestion = {
   /** The status itself, shown as it is stored so it can be searched for in a log. */
   label: string;
-  /** The sentence beside it: what happened, or what is being waited on. */
-  detail: string;
+  /** What happened, or what is being waited on. */
+  detail: IngestionDetail;
   tone: IngestionTone;
 };
 
@@ -49,21 +65,24 @@ export function describeIngestion(document: KnowledgeDocument): DescribedIngesti
         // The chunk count is the only evidence the file was actually read. A PDF whose text
         // layer covers one page of five ingests successfully and then answers from a fifth
         // of itself, and this number is where that shows.
-        detail: `${document.chunk_count} searchable ${document.chunk_count === 1 ? "passage" : "passages"}`,
+        detail: { reason: "passages", count: document.chunk_count },
         tone: "good",
       };
     case "failed":
       return {
         label: "failed",
-        detail: document.error ?? "the ingestion failed without recording a reason",
+        detail:
+          document.error === null
+            ? { reason: "failedWithoutReason" }
+            : { reason: "failedWithReason", error: document.error },
         tone: "bad",
       };
     case "pending":
-      return { label: "pending", detail: "queued — waiting for a worker", tone: "waiting" };
+      return { label: "pending", detail: { reason: "queued" }, tone: "waiting" };
     case "processing":
-      return { label: "processing", detail: "being read and embedded", tone: "waiting" };
+      return { label: "processing", detail: { reason: "embedding" }, tone: "waiting" };
     default:
-      return { label: document.status, detail: "in progress", tone: "waiting" };
+      return { label: document.status, detail: { reason: "unknown" }, tone: "waiting" };
   }
 }
 
@@ -78,14 +97,19 @@ export function isStillIngesting(documents: KnowledgeDocument[]): boolean {
 }
 
 /** Why this file will not be accepted, or `null` when it will. */
-export function refuseUpload(file: File): string | null {
+export type UploadRefusal =
+  | { reason: "unsupportedFormat"; extension: string }
+  | { reason: "empty" }
+  | { reason: "tooLarge"; size: number; ceiling: number };
+
+export function refuseUpload(file: File): UploadRefusal | null {
   const extension = extensionOf(file.name);
   if (!SUPPORTED_EXTENSIONS.includes(extension as (typeof SUPPORTED_EXTENSIONS)[number])) {
-    return `this platform cannot read ${extension || "a file with no extension"}: supported formats are ${SUPPORTED_EXTENSIONS.join(", ")}`;
+    return { reason: "unsupportedFormat", extension };
   }
-  if (file.size === 0) return "the file is empty";
+  if (file.size === 0) return { reason: "empty" };
   if (file.size > MAX_UPLOAD_BYTES) {
-    return `the file is ${formatBytes(file.size)}, over the ${formatBytes(MAX_UPLOAD_BYTES)} ceiling`;
+    return { reason: "tooLarge", size: file.size, ceiling: MAX_UPLOAD_BYTES };
   }
   return null;
 }
@@ -93,21 +117,4 @@ export function refuseUpload(file: File): string | null {
 function extensionOf(filename: string): string {
   const dot = filename.lastIndexOf(".");
   return dot === -1 ? "" : filename.slice(dot).toLowerCase();
-}
-
-/** A size a person can compare at a glance. */
-export function formatBytes(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-}
-
-/**
- * A similarity as a percentage.
- *
- * The scale is cosine similarity with a floor at 0.3, so two decimal places of a fraction is
- * the same information with more punctuation in it.
- */
-export function formatScore(score: number): string {
-  return `${Math.round(score * 100)}%`;
 }

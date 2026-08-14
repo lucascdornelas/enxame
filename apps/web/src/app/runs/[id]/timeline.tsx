@@ -3,6 +3,8 @@
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 
+import { useI18n } from "@/i18n/context";
+import type { MessageKey } from "@/i18n/dictionaries";
 import { isRunFinished, type RunStep } from "@/lib/api";
 import { mergeStep, parseStep, stepBody, stepLabel } from "@/lib/runs";
 
@@ -31,6 +33,7 @@ export function Timeline({
   initialStatus: string;
 }) {
   const router = useRouter();
+  const { t } = useI18n();
   const [steps, setSteps] = useState<RunStep[]>(initialSteps);
   const [status, setStatus] = useState(initialStatus);
   const [connection, setConnection] = useState<Connection>("live");
@@ -83,13 +86,11 @@ export function Timeline({
         <span className="rounded bg-foreground/10 px-2 py-0.5 text-xs">{status}</span>
         {waiting && connection === "reconnecting" && (
           <span className="text-xs text-amber-700 dark:text-amber-300">
-            Connection lost — retrying. The run carries on without this page.
+            {t("runs.reconnecting")}
           </span>
         )}
         {waiting && connection === "closed" && (
-          <span className="text-xs text-red-600 dark:text-red-400">
-            Not following this run any more. Reload to pick it up again.
-          </span>
+          <span className="text-xs text-red-600 dark:text-red-400">{t("runs.notFollowing")}</span>
         )}
       </div>
 
@@ -98,9 +99,17 @@ export function Timeline({
           <li key={step.ordinal} className="rounded border border-foreground/15 p-3">
             <div className="flex flex-wrap items-center gap-2 text-xs text-foreground/50">
               <span className="font-mono">#{step.ordinal}</span>
-              <span>iteration {step.iteration}</span>
-              <span className="font-medium text-foreground/80">{stepLabel(step.type)}</span>
-              {step.duration_ms !== null && <span className="ml-auto">{step.duration_ms} ms</span>}
+              <span>{t("runs.iteration", { number: step.iteration })}</span>
+              <span className="font-medium text-foreground/80">
+                {/* The raw type when the dictionary has no word for it: a step written by a
+                    newer API is still legible as `delegation_result`, and a blank is not. */}
+                {stepLabel(step.type) === null
+                  ? step.type
+                  : t(stepLabel(step.type) as MessageKey)}
+              </span>
+              {step.duration_ms !== null && (
+                <span className="ml-auto">{t("runs.duration", { ms: step.duration_ms })}</span>
+              )}
             </div>
             <pre className="mt-2 overflow-x-auto text-sm whitespace-pre-wrap">{stepBody(step)}</pre>
           </li>
@@ -109,7 +118,7 @@ export function Timeline({
 
       {steps.length === 0 && (
         <p className="mt-4 text-sm text-foreground/60">
-          {waiting ? "Nothing has happened yet." : "This run recorded no steps."}
+          {waiting ? t("runs.nothingYet") : t("runs.noSteps")}
         </p>
       )}
     </section>

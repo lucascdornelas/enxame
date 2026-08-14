@@ -3,8 +3,10 @@
 import { useRouter } from "next/navigation";
 import { useId, useState, type FormEvent } from "react";
 
+import { useI18n } from "@/i18n/context";
+import { describeFailure } from "@/i18n/errors";
 import { api, type ToolTestResult } from "@/lib/api";
-import { blankInputFor, describeFailure, failureFrom, parseJsonObject } from "@/lib/forms";
+import { blankInputFor, failureFrom, parseJsonObject } from "@/lib/forms";
 
 /**
  * The two things an operator does to a tool that already exists: try it, and remove it.
@@ -29,6 +31,7 @@ export function ToolActions({
 }) {
   const router = useRouter();
   const fieldId = useId();
+  const { t } = useI18n();
 
   const [testing, setTesting] = useState(false);
   // From the schema, computed once: the operator wrote it, then submitted the form that
@@ -45,7 +48,7 @@ export function ToolActions({
 
     const parsed = parseJsonObject("input", input);
     if (!parsed.ok) {
-      setError(describeFailure(parsed.failure));
+      setError(describeFailure(parsed.failure, t));
       setResult(null);
       return;
     }
@@ -59,7 +62,7 @@ export function ToolActions({
       // answer to what this tool does, not a failure to answer.
       setResult(await api.testTool(id, parsed.value));
     } catch (thrown) {
-      setError(describeFailure(failureFrom(thrown)));
+      setError(describeFailure(failureFrom(thrown), t));
     } finally {
       setPending(false);
     }
@@ -68,7 +71,7 @@ export function ToolActions({
   async function remove() {
     if (pending) return;
     // A tool is deleted by one click on a row among rows, and nothing brings it back.
-    if (!window.confirm(`Delete the tool "${name}"? This cannot be undone.`)) return;
+    if (!window.confirm(t("tools.confirmDelete", { name }))) return;
 
     setPending(true);
     setError(null);
@@ -78,7 +81,7 @@ export function ToolActions({
     } catch (thrown) {
       // Where the 409 arrives: "the tool is in use by an agent", which tells the operator
       // to detach it first rather than that the delete broke.
-      setError(describeFailure(failureFrom(thrown)));
+      setError(describeFailure(failureFrom(thrown), t));
     } finally {
       setPending(false);
     }
@@ -94,7 +97,7 @@ export function ToolActions({
           aria-expanded={testing}
           aria-controls={`${fieldId}-panel`}
         >
-          {testing ? "Hide test" : "Test"}
+          {testing ? t("tools.hideTest") : t("tools.test")}
         </button>
         <button
           type="button"
@@ -102,14 +105,14 @@ export function ToolActions({
           disabled={pending}
           className="rounded border border-red-600/40 px-3 py-1 text-sm text-red-600 disabled:opacity-50 dark:text-red-400"
         >
-          Delete
+          {t("common.delete")}
         </button>
       </div>
 
       {testing && (
         <form id={`${fieldId}-panel`} onSubmit={runTest} className="mt-3 space-y-2">
           <label htmlFor={`${fieldId}-input`} className="block text-sm font-medium">
-            input
+            {t("tools.input")}
           </label>
           <textarea
             id={`${fieldId}-input`}
@@ -124,7 +127,7 @@ export function ToolActions({
             disabled={pending}
             className="rounded bg-foreground px-3 py-1 text-sm text-background disabled:opacity-50"
           >
-            {pending ? "Running…" : "Run tool"}
+            {pending ? t("tools.running") : t("tools.runTool")}
           </button>
         </form>
       )}
@@ -132,7 +135,7 @@ export function ToolActions({
       {result && (
         <div className="mt-3 rounded border border-foreground/15 p-3">
           <p className="text-sm font-medium">
-            {result.is_error ? "The tool reported an error" : "The tool answered"}
+            {result.is_error ? t("tools.reportedError") : t("tools.answered")}
             {result.status_code !== null && (
               <span className="ml-2 font-normal text-foreground/60">
                 HTTP {result.status_code}

@@ -1,3 +1,5 @@
+import { t } from "@/i18n/dictionaries";
+import { messages } from "@/i18n/server";
 import type { Agent, Trigger } from "@/lib/api";
 import { chainEdges, findChainCycles } from "@/lib/chains";
 
@@ -13,7 +15,7 @@ import { chainEdges, findChainCycles } from "@/lib/chains";
  * is the only thing that stops a loop, and a limit nobody can see is a limit nobody accounts
  * for.
  */
-export function ChainView({
+export async function ChainView({
   triggers,
   agents,
   maxChainDepth = 5,
@@ -25,15 +27,16 @@ export function ChainView({
   const edges = chainEdges(triggers, agents);
   if (edges.length === 0) return null;
 
+  const { dictionary } = await messages();
+  const say = (key: Parameters<typeof t>[1], values?: Parameters<typeof t>[2]) =>
+    t(dictionary, key, values);
   const cycles = findChainCycles(edges);
 
   return (
     <section className="mt-8 rounded border border-foreground/15 p-4">
-      <h2 className="text-sm font-medium">Chain</h2>
+      <h2 className="text-sm font-medium">{say("triggers.chain")}</h2>
       <p className="mt-1 text-xs text-foreground/60">
-        Each link starts a new run of the agent on the right when the one on the left
-        finishes. A run more than {maxChainDepth} links deep does not start another — that
-        limit is the only thing stopping a loop in this version.
+        {say("triggers.chainIntro", { depth: maxChainDepth })}
       </p>
 
       <ul className="mt-3 space-y-1 text-sm">
@@ -45,11 +48,11 @@ export function ChainView({
             </span>
             <span>{edge.to}</span>
             <span className="font-mono text-xs text-foreground/60">
-              on {edge.onStatus.join(", ")}
+              {say("triggers.onStatuses", { statuses: edge.onStatus.join(", ") })}
             </span>
             {!edge.enabled && (
               <span className="rounded bg-foreground/10 px-2 py-0.5 text-xs text-foreground/60">
-                disabled
+                {say("triggers.disabledBadge")}
               </span>
             )}
           </li>
@@ -61,8 +64,7 @@ export function ChainView({
           key={cycle}
           className="mt-3 rounded border border-amber-500/40 bg-amber-500/10 p-2 text-sm"
         >
-          This is a loop: {cycle}. It is allowed — an agent that reprocesses until a check
-          passes is one on purpose — but nothing stops it except the depth limit above.
+          {say("triggers.loopWarning", { cycle })}
         </p>
       ))}
     </section>

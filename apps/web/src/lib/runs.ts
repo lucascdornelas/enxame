@@ -25,31 +25,31 @@ import type { RunStep } from "./api";
  * the map is where that is cheapest to prevent.
  */
 export const STEP_LABEL: Record<string, string> = {
-  thinking: "Reasoning",
-  text: "Reply",
-  tool_call: "Tool call",
-  tool_result: "Tool result",
-  retrieval: "Knowledge lookup",
-  delegation: "Delegation",
-  delegation_result: "Delegation result",
-  error: "Error",
+  thinking: "runs.stepThinking",
+  text: "runs.stepText",
+  tool_call: "runs.stepToolCall",
+  tool_result: "runs.stepToolResult",
+  retrieval: "runs.stepRetrieval",
+  delegation: "runs.stepDelegation",
+  delegation_result: "runs.stepDelegationResult",
+  error: "runs.stepError",
   // Written *about* a run rather than by it: what a trigger fired it with, a placeholder
   // that resolved to nothing, a chain that stopped at the depth limit. Not labelled as an
   // error, because none of them failed.
-  note: "Note",
+  note: "runs.stepNote",
 };
 
 /**
- * The sentence for a step type, or the type itself.
+ * The dictionary key for a step type, or `null` when there is none.
  *
- * The fallback is the point: this map is a copy of an enum that lives in another repository
- * of another language, so it can fall behind, and a step whose type is not in it must still
- * be legible. Showing the raw `delegation_result` is worse than showing "Delegation result"
- * and far better than showing "Step" — or than showing nothing, which is what an `undefined`
- * would render as.
+ * `null` rather than a fallback key, and that is the point: this map is a copy of an enum
+ * that lives in another repository in another language, so it can fall behind, and a step
+ * whose type is not in it must still be legible. The caller shows the raw `delegation_result`
+ * — worse than "Delegation result" and far better than a blank, which is what a lookup on a
+ * missing key would render as.
  */
-export function stepLabel(type: string): string {
-  return STEP_LABEL[type] ?? type;
+export function stepLabel(type: string): string | null {
+  return STEP_LABEL[type] ?? null;
 }
 
 /**

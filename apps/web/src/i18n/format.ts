@@ -49,3 +49,35 @@ export function formatCostCents(cents: string, locale: Locale): string {
     maximumFractionDigits: places,
   }).format(dollars);
 }
+
+/**
+ * A size a person can compare at a glance.
+ *
+ * Through `Intl` rather than `toFixed` because the decimal separator is not shared: `2.0 KB`
+ * is `2,0 KB` in Portuguese, and a reader of that language parses the point as a thousands
+ * separator — so the untranslated form does not merely look foreign, it reads as a different
+ * number. The units stay as they are; `B`, `KB` and `MB` are not translated in either.
+ */
+export function formatBytes(bytes: number, locale: Locale): string {
+  const decimal = (value: number) =>
+    new Intl.NumberFormat(locale, { minimumFractionDigits: 1, maximumFractionDigits: 1 }).format(
+      value,
+    );
+
+  if (bytes < 1024) return `${new Intl.NumberFormat(locale).format(bytes)} B`;
+  if (bytes < 1024 * 1024) return `${decimal(bytes / 1024)} KB`;
+  return `${decimal(bytes / (1024 * 1024))} MB`;
+}
+
+/**
+ * A similarity as a percentage.
+ *
+ * The scale is cosine similarity with a floor at 0.3, so two decimal places of a fraction is
+ * the same information with more punctuation in it. `style: "percent"` also puts the sign
+ * where each language puts it — which is not the same place.
+ */
+export function formatScore(score: number, locale: Locale): string {
+  return new Intl.NumberFormat(locale, { style: "percent", maximumFractionDigits: 0 }).format(
+    score,
+  );
+}

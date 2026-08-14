@@ -3,8 +3,10 @@
 import { useRouter } from "next/navigation";
 import { useId, useState, type FormEvent } from "react";
 
+import { useI18n } from "@/i18n/context";
+import { describeFailure } from "@/i18n/errors";
 import { api } from "@/lib/api";
-import { describeFailure, failureFrom } from "@/lib/forms";
+import { failureFrom } from "@/lib/forms";
 
 /**
  * Register a knowledge base.
@@ -21,6 +23,7 @@ import { describeFailure, failureFrom } from "@/lib/forms";
 export function BaseForm() {
   const router = useRouter();
   const fieldId = useId();
+  const { t } = useI18n();
 
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
@@ -41,7 +44,7 @@ export function BaseForm() {
       setDescription("");
       router.refresh();
     } catch (thrown) {
-      setError(describeFailure(failureFrom(thrown)));
+      setError(describeFailure(failureFrom(thrown), t));
     } finally {
       setPending(false);
     }
@@ -49,12 +52,12 @@ export function BaseForm() {
 
   return (
     <form onSubmit={submit} className="rounded border border-foreground/15 p-4">
-      <h2 className="font-medium">New base</h2>
+      <h2 className="font-medium">{t("knowledge.newBase")}</h2>
 
       <div className="mt-3 grid gap-3 sm:grid-cols-[1fr_2fr]">
         <div>
           <label htmlFor={`${fieldId}-name`} className="block text-sm">
-            Name
+            {t("field.name")}
           </label>
           <input
             id={`${fieldId}-name`}
@@ -62,13 +65,13 @@ export function BaseForm() {
             onChange={(event) => setName(event.target.value)}
             required
             className="mt-1 w-full rounded border border-foreground/20 bg-transparent px-2 py-1 text-sm"
-            placeholder="runbooks"
+            placeholder={t("knowledge.namePlaceholder")}
           />
         </div>
 
         <div>
           <label htmlFor={`${fieldId}-description`} className="block text-sm">
-            Description
+            {t("field.description")}
           </label>
           <input
             id={`${fieldId}-description`}
@@ -76,12 +79,9 @@ export function BaseForm() {
             onChange={(event) => setDescription(event.target.value)}
             required
             className="mt-1 w-full rounded border border-foreground/20 bg-transparent px-2 py-1 text-sm"
-            placeholder="Operational runbooks: how each process is meant to go."
+            placeholder={t("knowledge.descriptionPlaceholder")}
           />
-          <p className="mt-1 text-xs text-foreground/60">
-            The agent reads this to decide whether to search. Say what is in the base, not
-            what the base is.
-          </p>
+          <p className="mt-1 text-xs text-foreground/60">{t("knowledge.descriptionHint")}</p>
         </div>
       </div>
 
@@ -92,7 +92,7 @@ export function BaseForm() {
         disabled={pending}
         className="mt-4 rounded bg-foreground px-3 py-1.5 text-sm text-background disabled:opacity-50"
       >
-        {pending ? "Creating…" : "Create base"}
+        {pending ? t("common.creating") : t("knowledge.createBase")}
       </button>
     </form>
   );

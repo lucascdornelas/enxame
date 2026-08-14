@@ -2,6 +2,8 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 
 import { ApiFailure } from "@/components/api-failure";
+import { t } from "@/i18n/dictionaries";
+import { messages } from "@/i18n/server";
 import { ApiError, api, type Agent, type RunPage } from "@/lib/api";
 import { utcStamp } from "@/lib/runs";
 
@@ -18,6 +20,9 @@ export default async function AgentPage(props: PageProps<"/agents/[id]">) {
   // the browser to reproduce a read this side already does — and the URL version is
   // shareable, survives a reload, and works with the back button for free.
   const cursor = (await props.searchParams).cursor;
+  const { dictionary } = await messages();
+  const say = (key: Parameters<typeof t>[1], values?: Parameters<typeof t>[2]) =>
+    t(dictionary, key, values);
 
   let agent: Agent;
   let page: RunPage;
@@ -38,13 +43,13 @@ export default async function AgentPage(props: PageProps<"/agents/[id]">) {
     // exist. `notFound()` renders that, and it throws — deliberately from inside the catch,
     // where nothing will catch it again.
     if (thrown instanceof ApiError && thrown.status === 404) notFound();
-    return <ApiFailure title="Agent" error={thrown} />;
+    return <ApiFailure title={say("agents.one")} error={thrown} />;
   }
 
   return (
     <main className="mx-auto w-full max-w-4xl p-8">
       <Link href="/agents" className="text-sm text-foreground/60 hover:text-foreground">
-        ← Agents
+        ← {say("nav.agents")}
       </Link>
 
       <div className="mt-2 flex flex-wrap items-center gap-2">
@@ -55,7 +60,7 @@ export default async function AgentPage(props: PageProps<"/agents/[id]">) {
           // clicking sends the operator looking for a fault in the worker.
           <span
             className="rounded bg-amber-500/20 px-2 py-0.5 text-xs text-amber-700 dark:text-amber-300"
-            title="Only an active agent can be run."
+            title={say("agents.onlyActiveRuns")}
           >
             {agent.status}
           </span>
@@ -68,15 +73,18 @@ export default async function AgentPage(props: PageProps<"/agents/[id]">) {
         <p className="mt-2 text-sm whitespace-pre-wrap text-foreground/60">{agent.guidance}</p>
       )}
       <p className="mt-2 text-xs text-foreground/50">
-        {agent.provider} · at most {agent.max_iterations} iterations · {agent.tool_ids.length}{" "}
-        tool{agent.tool_ids.length === 1 ? "" : "s"}
+        {say("agents.summaryLine", {
+          provider: agent.provider,
+          iterations: agent.max_iterations,
+          tools: agent.tool_ids.length,
+        })}
       </p>
 
       <div className="mt-6">
         <RunTrigger agentId={agent.id} />
       </div>
 
-      <h2 className="mt-10 mb-3 text-lg font-medium">Runs</h2>
+      <h2 className="mt-10 mb-3 text-lg font-medium">{say("agents.runs")}</h2>
       <ul className="space-y-2">
         {page.items.map((run) => (
           <li key={run.id} className="rounded border border-foreground/15 p-3 text-sm">
@@ -107,12 +115,12 @@ export default async function AgentPage(props: PageProps<"/agents/[id]">) {
               href={`/agents/${agent.id}?cursor=${encodeURIComponent(page.next_cursor)}`}
               className="underline underline-offset-4"
             >
-              Older runs →
+              {say("agents.olderRuns")} →
             </Link>
           )}
           {cursor && (
             <Link href={`/agents/${agent.id}`} className="text-foreground/60 underline underline-offset-4">
-              ← Newest
+              ← {say("agents.newest")}
             </Link>
           )}
         </div>
@@ -120,9 +128,7 @@ export default async function AgentPage(props: PageProps<"/agents/[id]">) {
 
       {page.items.length === 0 && (
         <p className="text-sm text-foreground/60">
-          {cursor
-            ? "No runs past this point — this is the end of the history."
-            : "This agent has not run yet. The box above is how to start one."}
+          {cursor ? say("agents.noOlderRuns") : say("agents.neverRan")}
         </p>
       )}
     </main>

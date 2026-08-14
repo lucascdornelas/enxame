@@ -10,15 +10,7 @@
 import { describe, expect, test } from "vitest";
 
 import type { KnowledgeDocument } from "./api";
-import {
-  MAX_UPLOAD_BYTES,
-  SUPPORTED_EXTENSIONS,
-  describeIngestion,
-  formatBytes,
-  formatScore,
-  isStillIngesting,
-  refuseUpload,
-} from "./knowledge";
+import { MAX_UPLOAD_BYTES, describeIngestion, isStillIngesting, refuseUpload } from "./knowledge";
 
 function document(overrides: Partial<KnowledgeDocument> = {}): KnowledgeDocument {
   return {
@@ -41,7 +33,7 @@ describe("what a document's status means", () => {
     const described = describeIngestion(document({ status: "ready", chunk_count: 4 }));
 
     expect(described.label).toBe("ready");
-    expect(described.detail).toContain("4");
+    expect(described.detail).toEqual({ reason: "passages", count: 4 });
     expect(described.tone).toBe("good");
   });
 
@@ -51,7 +43,10 @@ describe("what a document's status means", () => {
     );
 
     expect(described.tone).toBe("bad");
-    expect(described.detail).toBe("no text could be extracted");
+    expect(described.detail).toEqual({
+      reason: "failedWithReason",
+      error: "no text could be extracted",
+    });
   });
 
   test("a failure with no recorded reason still says something", () => {
@@ -59,7 +54,9 @@ describe("what a document's status means", () => {
     // none. "failed" with an empty line beside it reads as a rendering bug.
     const described = describeIngestion(document({ status: "failed", error: null }));
 
-    expect(described.detail).not.toBe("");
+    // A distinct reason rather than an empty string: "failed" with a blank line beside it
+    // reads as a rendering bug, and the interface has a sentence for this one.
+    expect(described.detail).toEqual({ reason: "failedWithoutReason" });
   });
 
   test("a pending document is waiting on a worker, not on the operator", () => {
@@ -68,7 +65,7 @@ describe("what a document's status means", () => {
     const described = describeIngestion(document({ status: "pending", chunk_count: 0 }));
 
     expect(described.tone).toBe("waiting");
-    expect(described.detail).toMatch(/queue|worker/i);
+    expect(described.detail).toEqual({ reason: "queued" });
   });
 
   test("a processing document says the work has started", () => {
@@ -122,11 +119,12 @@ describe("which files are worth sending", () => {
   });
 
   test("a format the platform cannot read is refused by name", () => {
-    // The same refusal the API makes, said before a 20 MiB upload rather than after it.
-    const refusal = refuseUpload(new File(["x"], "archive.zip"));
-
-    expect(refusal).toContain(".zip");
-    for (const extension of SUPPORTED_EXTENSIONS) expect(refusal).toContain(extension);
+    // The same refusal the API makes, said before a 20 MiB upload rather than after it. The
+    // extension travels with the refusal so the sentence can name it in either language.
+    expect(refuseUpload(new File(["x"], "archive.zip"))).toEqual({
+      reason: "unsupportedFormat",
+      extension: ".zip",
+    });
   });
 
   test("a file with no extension is refused", () => {
@@ -134,7 +132,7 @@ describe("which files are worth sending", () => {
   });
 
   test("an empty file is refused before it is sent", () => {
-    expect(refuseUpload(new File([], "runbook.md"))).toContain("empty");
+    expect(refuseUpload(new File([], "runbook.md"))).toEqual({ reason: "empty" });
   });
 
   test("a file over the ceiling is refused here rather than after the upload", () => {
@@ -142,21 +140,10 @@ describe("which files are worth sending", () => {
     // been spooled by two processes. This is the same number said before that happens.
     const oversized = new File([new Uint8Array(MAX_UPLOAD_BYTES + 1)], "runbook.md");
 
-    expect(refuseUpload(oversized)).toMatch(/20/);
-  });
-});
-
-describe("what a number reads as", () => {
-  test("bytes become a size a person can compare", () => {
-    expect(formatBytes(512)).toBe("512 B");
-    expect(formatBytes(2048)).toBe("2.0 KB");
-    expect(formatBytes(5 * 1024 * 1024)).toBe("5.0 MB");
-  });
-
-  test("a score becomes a percentage, because that is what it is", () => {
-    // The floor is 0.3 and the scale is cosine similarity, so two decimal places of a
-    // fraction is the same information with more punctuation.
-    expect(formatScore(0.8123)).toBe("81%");
-    expect(formatScore(1)).toBe("100%");
+    expect(refuseUpload(oversized)).toEqual({
+      reason: "tooLarge",
+      size: MAX_UPLOAD_BYTES + 1,
+      ceiling: MAX_UPLOAD_BYTES,
+    });
   });
 });

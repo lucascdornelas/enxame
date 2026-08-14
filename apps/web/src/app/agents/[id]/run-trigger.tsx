@@ -3,8 +3,10 @@
 import { useRouter } from "next/navigation";
 import { useId, useState, type FormEvent } from "react";
 
+import { useI18n } from "@/i18n/context";
+import { describeFailure } from "@/i18n/errors";
 import { api } from "@/lib/api";
-import { describeFailure, failureFrom } from "@/lib/forms";
+import { failureFrom } from "@/lib/forms";
 
 /**
  * Start a run by hand, and say so when the API will not.
@@ -20,6 +22,7 @@ import { describeFailure, failureFrom } from "@/lib/forms";
 export function RunTrigger({ agentId }: { agentId: string }) {
   const router = useRouter();
   const fieldId = useId();
+  const { t } = useI18n();
 
   const [input, setInput] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -41,7 +44,7 @@ export function RunTrigger({ agentId }: { agentId: string }) {
       // for the moment in between.
       router.push(`/runs/${run.id}`);
     } catch (thrown) {
-      setError(describeFailure(failureFrom(thrown)));
+      setError(describeFailure(failureFrom(thrown), t));
       setPending(false);
     }
   }
@@ -49,12 +52,9 @@ export function RunTrigger({ agentId }: { agentId: string }) {
   return (
     <form onSubmit={submit} className="space-y-2 rounded border border-foreground/15 p-4">
       <label htmlFor={`${fieldId}-input`} className="block text-sm font-medium">
-        Run now
+        {t("agents.runNow")}
       </label>
-      <p className="text-xs text-foreground/60">
-        What the agent should do this time. It is the first message of the conversation, not
-        the objective.
-      </p>
+      <p className="text-xs text-foreground/60">{t("agents.runInputHint")}</p>
       <textarea
         id={`${fieldId}-input`}
         className="mt-1 w-full rounded border border-foreground/20 bg-transparent p-2"
@@ -75,7 +75,7 @@ export function RunTrigger({ agentId }: { agentId: string }) {
         disabled={pending}
         className="rounded bg-foreground px-4 py-2 text-background disabled:opacity-50"
       >
-        {pending ? "Starting…" : "Run now"}
+        {pending ? t("agents.starting") : t("agents.runNow")}
       </button>
     </form>
   );

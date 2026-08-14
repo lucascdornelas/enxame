@@ -2,8 +2,9 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 
 import { ApiFailure } from "@/components/api-failure";
+import { t } from "@/i18n/dictionaries";
 import { formatCostCents } from "@/i18n/format";
-import { currentLocale } from "@/i18n/server";
+import { messages } from "@/i18n/server";
 import { ApiError, api, type Run } from "@/lib/api";
 import { utcStamp } from "@/lib/runs";
 
@@ -15,9 +16,11 @@ export const dynamic = "force-dynamic";
 
 export default async function RunPage(props: PageProps<"/runs/[id]">) {
   const { id } = await props.params;
-  // Passed to the formatter rather than left to `Intl` to resolve: on the server it would
-  // resolve the container's locale, which is nobody's.
-  const locale = await currentLocale();
+  // The locale is passed to the formatters rather than left to `Intl` to resolve: on the
+  // server it would resolve the container's, which is nobody's.
+  const { locale, dictionary } = await messages();
+  const say = (key: Parameters<typeof t>[1], values?: Parameters<typeof t>[2]) =>
+    t(dictionary, key, values);
 
   let run: Run;
   try {
@@ -27,7 +30,7 @@ export default async function RunPage(props: PageProps<"/runs/[id]">) {
     // such run, which is Next's not-found page rather than this app's "could not read the
     // API" screen — that one says the stack is down, and would be a lie here.
     if (thrown instanceof ApiError && thrown.status === 404) notFound();
-    return <ApiFailure title="Run" error={thrown} />;
+    return <ApiFailure title={say("runs.one")} error={thrown} />;
   }
 
   return (
@@ -36,7 +39,7 @@ export default async function RunPage(props: PageProps<"/runs/[id]">) {
         href={`/agents/${run.agent_id}`}
         className="text-sm text-foreground/60 hover:text-foreground"
       >
-        ← Agent
+        ← {say("runs.agent")}
       </Link>
 
       <div className="mt-2 flex flex-wrap items-baseline gap-3">
@@ -46,11 +49,13 @@ export default async function RunPage(props: PageProps<"/runs/[id]">) {
             two are one fact: a figure without its tokens cannot be checked, and tokens
             without a figure are what this page showed while `cost_cents` had no writer. */}
         <span className="ml-auto text-xs text-foreground/50">
-          {run.input_tokens} in · {run.output_tokens} out
-          {run.cache_read_tokens > 0 && ` · ${run.cache_read_tokens} cached`} ·{" "}
+          {say("runs.tokens", { input: run.input_tokens, output: run.output_tokens })}
+          {run.cache_read_tokens > 0 &&
+            ` · ${say("runs.cachedTokens", { cached: run.cache_read_tokens })}`}{" "}
+          ·{" "}
           <span
             className="text-foreground/70"
-            title="Priced from the tokens above at this model's published rates. A model with no entry in the price table reports zero."
+            title={say("runs.costHint")}
           >
             {formatCostCents(run.cost_cents, locale)}
           </span>
@@ -61,12 +66,12 @@ export default async function RunPage(props: PageProps<"/runs/[id]">) {
         // The link back up the chain. Without it a pipeline of five runs is five unrelated
         // rows in a list, and the list is where somebody looks after it has misbehaved.
         <p className="mt-2 text-xs text-foreground/60">
-          Link {run.chain_depth} of a chain ·{" "}
+          {say("runs.chainLink", { depth: run.chain_depth })} ·{" "}
           <Link
             href={`/runs/${run.parent_run_id}`}
             className="underline underline-offset-2"
           >
-            the run that started it
+            {say("runs.theRunThatStartedIt")}
           </Link>
         </p>
       )}
@@ -76,7 +81,7 @@ export default async function RunPage(props: PageProps<"/runs/[id]">) {
       {run.error && (
         <div className="mt-4 rounded border border-red-600/40 p-3">
           <p className="text-sm font-medium text-red-600 dark:text-red-400">
-            The run ended on an error
+            {say("runs.endedOnError")}
           </p>
           <p className="mt-1 text-sm whitespace-pre-wrap text-foreground/70">{run.error}</p>
         </div>
@@ -84,7 +89,7 @@ export default async function RunPage(props: PageProps<"/runs/[id]">) {
 
       {run.output && (
         <div className="mt-4 rounded border border-foreground/15 p-3">
-          <p className="text-xs text-foreground/60">Output</p>
+          <p className="text-xs text-foreground/60">{say("runs.output")}</p>
           <p className="mt-1 text-sm whitespace-pre-wrap">{run.output}</p>
         </div>
       )}
