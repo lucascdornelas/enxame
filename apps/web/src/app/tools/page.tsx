@@ -1,10 +1,14 @@
 import { ApiFailure } from "@/components/api-failure";
+import { Badge } from "@/components/ui/badge";
+import { Card, CardContent, CardHeader } from "@/components/ui/card";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { t } from "@/i18n/dictionaries";
 import { messages } from "@/i18n/server";
 import { api, type Tool } from "@/lib/api";
 
 import { ToolActions } from "./tool-actions";
 import { ToolForm } from "./tool-form";
+import { ToolRegistration } from "./tool-registration";
 
 // The catalogue changes whenever this page's own form is used, so a prerendered copy would
 // be wrong before it was shown. It also keeps the build from calling an API that need not be
@@ -25,64 +29,60 @@ export default async function ToolsPage() {
   }
 
   return (
-    <main className="mx-auto w-full max-w-4xl p-8">
-      <h1 className="text-2xl font-semibold">{say("tools.title")}</h1>
-      <p className="mt-2 mb-6 text-sm text-foreground/60">{say("tools.intro")}</p>
+    <main className="mx-auto w-full max-w-5xl px-6 py-10">
+      <h1 className="text-2xl font-semibold tracking-tight">{say("tools.title")}</h1>
+      <p className="mt-1 mb-8 text-sm text-muted-foreground">{say("tools.intro")}</p>
 
       <ToolForm />
 
-      <ul className="mt-8 space-y-3">
+      <ul className="mt-8 space-y-4">
         {tools.map((tool) => (
-          <li key={tool.id} className="rounded border border-foreground/15 p-4">
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="rounded bg-foreground/10 px-2 py-0.5 text-xs">{tool.kind}</span>
-              <span className="font-mono font-medium">{tool.name}</span>
-              {tool.enabled ? (
-                <span className="rounded bg-foreground/5 px-2 py-0.5 text-xs text-foreground/60">
-                  {say("tools.enabled")}
-                </span>
-              ) : (
-                // Loud on purpose, and never absent: a disabled tool is dropped before it can
-                // be bound to any agent's model, so an agent that lists it silently cannot
-                // call it. Two rows that look identical is how that becomes unexplainable.
-                <span
-                  className="rounded bg-amber-500/20 px-2 py-0.5 text-xs text-amber-700 dark:text-amber-300"
-                  title={say("tools.disabledHint")}
-                >
-                  {say("tools.disabled")}
-                </span>
-              )}
-            </div>
-
-            <p className="mt-2 text-sm text-foreground/70">{tool.description}</p>
-
-            <details className="mt-3">
-              <summary className="cursor-pointer text-xs text-foreground/60">
-                {say("tools.registration")}
-              </summary>
-              <div className="mt-2 grid gap-3 sm:grid-cols-2">
-                <div>
-                  <p className="text-xs text-foreground/60">input_schema</p>
-                  <pre className="mt-1 overflow-x-auto rounded bg-foreground/5 p-2 font-mono text-xs">
-                    {JSON.stringify(tool.input_schema, null, 2)}
-                  </pre>
+          <li key={tool.id}>
+            <Card>
+              <CardHeader className="gap-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  {/* The name in the mono face, because it is an identifier the model calls
+                      by — not a title somebody chose to read. */}
+                  <span className="font-mono font-medium">{tool.name}</span>
+                  <Badge variant="outline" className="font-mono font-normal">
+                    {tool.kind}
+                  </Badge>
+                  {!tool.enabled && (
+                    // Shown only when off, and never absent then: a disabled tool is dropped
+                    // before it can be bound to any agent's model, so an agent that lists it
+                    // silently cannot call it. Two rows that look identical is how that
+                    // becomes unexplainable. The enabled case needs no badge — it is what
+                    // every other row already is.
+                    <Tooltip>
+                      <TooltipTrigger asChild>
+                        <Badge className="border-amber-500/40 bg-amber-500/15 font-normal text-amber-700 dark:text-amber-300">
+                          {say("tools.disabled")}
+                        </Badge>
+                      </TooltipTrigger>
+                      <TooltipContent className="max-w-xs">
+                        {say("tools.disabledHint")}
+                      </TooltipContent>
+                    </Tooltip>
+                  )}
                 </div>
-                <div>
-                  <p className="text-xs text-foreground/60">config</p>
-                  <pre className="mt-1 overflow-x-auto rounded bg-foreground/5 p-2 font-mono text-xs">
-                    {JSON.stringify(tool.config, null, 2)}
-                  </pre>
-                </div>
-              </div>
-            </details>
+                <p className="text-sm text-muted-foreground">{tool.description}</p>
+              </CardHeader>
 
-            <ToolActions tool={tool} />
+              <CardContent>
+                <ToolRegistration tool={tool} label={say("tools.registration")} />
+                <ToolActions tool={tool} />
+              </CardContent>
+            </Card>
           </li>
         ))}
       </ul>
 
       {tools.length === 0 && (
-        <p className="mt-8 text-sm text-foreground/60">{say("tools.empty")}</p>
+        <Card className="mt-8">
+          <CardContent className="py-10 text-center text-sm text-muted-foreground">
+            {say("tools.empty")}
+          </CardContent>
+        </Card>
       )}
     </main>
   );

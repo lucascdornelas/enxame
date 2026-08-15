@@ -3,6 +3,19 @@
 import { useRouter } from "next/navigation";
 import { useId, useState, type FormEvent } from "react";
 
+import { Button } from "@/components/ui/button";
+import { Card, CardContent } from "@/components/ui/card";
+import { Checkbox } from "@/components/ui/checkbox";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import { Textarea } from "@/components/ui/textarea";
 import { useI18n } from "@/i18n/context";
 import { describeFailure } from "@/i18n/errors";
 import { api, type Tool } from "@/lib/api";
@@ -59,7 +72,15 @@ export function ToolForm({ initial, onDone }: { initial?: Tool; onDone?: () => v
     // 409 for a name the operator submitted once, which reads as the name being taken.
     if (pending) return;
 
-    const built = toolFromDraft({ kind, name, description, inputSchema, config, expression, enabled });
+    const built = toolFromDraft({
+      kind,
+      name,
+      description,
+      inputSchema,
+      config,
+      expression,
+      enabled,
+    });
     if (!built.ok) {
       setError(describeFailure(built.failure, t));
       return;
@@ -99,150 +120,141 @@ export function ToolForm({ initial, onDone }: { initial?: Tool; onDone?: () => v
   }
 
   return (
-    <form onSubmit={submit} className="space-y-3 rounded border border-foreground/15 p-4">
-      <div>
-        <label htmlFor={`${fieldId}-kind`} className="block text-sm font-medium">
-          {t("tools.kind")}
-        </label>
-        <p className="text-xs text-foreground/60">
-          {kind === "http" ? t("tools.kindHttpHint") : t("tools.kindTransformHint")}
-        </p>
-        {/* First, and it decides the rest of the form: the two kinds share a name, a
-            description and a switch, and share nothing else. Rendering both sets of fields
-            and disabling one would leave an operator filling in boxes that are not part of
-            the registration they are making. */}
-        <select
-          id={`${fieldId}-kind`}
-          className="mt-1 w-full rounded border border-foreground/20 bg-transparent p-2"
-          value={kind}
-          onChange={(event) => setKind(event.target.value as ToolKind)}
-          // Fixed once the tool exists, and disabled rather than hidden so the operator can
-          // see which kind they are editing. The API refuses a change by name.
-          disabled={editing}
-        >
-          <option value="http">{t("tools.kindHttp")}</option>
-          <option value="transform">{t("tools.kindTransform")}</option>
-        </select>
-      </div>
+    <Card>
+      <CardContent>
+        <form onSubmit={submit} className="space-y-5">
+          <div className="space-y-2">
+            <Label htmlFor={`${fieldId}-kind`}>{t("tools.kind")}</Label>
+            <p className="text-xs text-muted-foreground">
+              {kind === "http" ? t("tools.kindHttpHint") : t("tools.kindTransformHint")}
+            </p>
+            {/* First, and it decides the rest of the form: the two kinds share a name, a
+                description and a switch, and share nothing else. Rendering both sets of fields
+                and disabling one would leave an operator filling in boxes that are not part of
+                the registration they are making. */}
+            <Select
+              value={kind}
+              onValueChange={(value) => setKind(value as ToolKind)}
+              // Fixed once the tool exists, and disabled rather than hidden so the operator
+              // can see which kind they are editing. The API refuses a change by name.
+              disabled={editing}
+            >
+              <SelectTrigger id={`${fieldId}-kind`} className="w-full">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="http">{t("tools.kindHttp")}</SelectItem>
+                <SelectItem value="transform">{t("tools.kindTransform")}</SelectItem>
+              </SelectContent>
+            </Select>
+          </div>
 
-      <div>
-        {/* Real labels rather than placeholders throughout: a placeholder disappears at the
-            first keystroke and is not what a screen reader announces as the field's name. */}
-        <label htmlFor={`${fieldId}-name`} className="block text-sm font-medium">
-          {t("field.name")}
-        </label>
-        <p className="text-xs text-foreground/60">{t("tools.nameHint")}</p>
-        <input
-          id={`${fieldId}-name`}
-          className="mt-1 w-full rounded border border-foreground/20 bg-transparent p-2 font-mono"
-          value={name}
-          onChange={(event) => setName(event.target.value)}
-          // The API's own pattern, so the browser refuses before the request does.
-          pattern="[a-z0-9_]{1,64}"
-          maxLength={64}
-          required
-        />
-      </div>
-
-      <div>
-        <label htmlFor={`${fieldId}-description`} className="block text-sm font-medium">
-          {t("field.description")}
-        </label>
-        <p className="text-xs text-foreground/60">{t("tools.descriptionHint")}</p>
-        <textarea
-          id={`${fieldId}-description`}
-          className="mt-1 w-full rounded border border-foreground/20 bg-transparent p-2"
-          value={description}
-          onChange={(event) => setDescription(event.target.value)}
-          rows={3}
-          required
-        />
-      </div>
-
-      {kind === "http" ? (
-        <>
-          <div>
-            <label htmlFor={`${fieldId}-schema`} className="block text-sm font-medium">
-              {t("tools.inputSchemaLabel")}
-            </label>
-            <textarea
-              id={`${fieldId}-schema`}
-              className="mt-1 w-full rounded border border-foreground/20 bg-transparent p-2 font-mono text-xs"
-              value={inputSchema}
-              onChange={(event) => setInputSchema(event.target.value)}
-              rows={8}
-              spellCheck={false}
+          <div className="space-y-2">
+            {/* Real labels rather than placeholders throughout: a placeholder disappears at
+                the first keystroke and is not what a screen reader announces as the field's
+                name. */}
+            <Label htmlFor={`${fieldId}-name`}>{t("field.name")}</Label>
+            <p className="text-xs text-muted-foreground">{t("tools.nameHint")}</p>
+            <Input
+              id={`${fieldId}-name`}
+              className="font-mono"
+              value={name}
+              onChange={(event) => setName(event.target.value)}
+              // The API's own pattern, so the browser refuses before the request does.
+              pattern="[a-z0-9_]{1,64}"
+              maxLength={64}
+              required
             />
           </div>
 
-          <div>
-            <label htmlFor={`${fieldId}-config`} className="block text-sm font-medium">
-              {t("tools.configLabel")}
-            </label>
-            <p className="text-xs text-foreground/60">{t("tools.configHint")}</p>
-            <textarea
-              id={`${fieldId}-config`}
-              className="mt-1 w-full rounded border border-foreground/20 bg-transparent p-2 font-mono text-xs"
-              value={config}
-              onChange={(event) => setConfig(event.target.value)}
-              rows={6}
-              spellCheck={false}
+          <div className="space-y-2">
+            <Label htmlFor={`${fieldId}-description`}>{t("field.description")}</Label>
+            <p className="text-xs text-muted-foreground">{t("tools.descriptionHint")}</p>
+            <Textarea
+              id={`${fieldId}-description`}
+              value={description}
+              onChange={(event) => setDescription(event.target.value)}
+              rows={3}
+              required
             />
           </div>
-        </>
-      ) : (
-        <div>
-          <label htmlFor={`${fieldId}-expression`} className="block text-sm font-medium">
-            {t("tools.expressionLabel")}
-          </label>
-          {/* No input_schema box, and that absence is the design: the platform generates the
-              calling convention for this kind, so there is nothing here to write. */}
-          <p className="text-xs text-foreground/60">
-            {t("tools.expressionHint", { shape: '{"data": …}' })}
-          </p>
-          <textarea
-            id={`${fieldId}-expression`}
-            className="mt-1 w-full rounded border border-foreground/20 bg-transparent p-2 font-mono text-xs"
-            value={expression}
-            onChange={(event) => setExpression(event.target.value)}
-            rows={4}
-            spellCheck={false}
-            required
-          />
-          <p className="mt-1 text-xs text-foreground/60">{t("tools.expressionChecked")}</p>
-        </div>
-      )}
 
-      <label className="flex items-center gap-2 text-sm">
-        <input
-          type="checkbox"
-          checked={enabled}
-          onChange={(event) => setEnabled(event.target.checked)}
-        />
-        {/* Settable here and nowhere else: this phase's API has no update route, so a tool
-            registered as disabled stays that way until it is deleted and registered again. */}
-        {t("tools.enabledLabel")}
-      </label>
+          {kind === "http" ? (
+            <>
+              <div className="space-y-2">
+                <Label htmlFor={`${fieldId}-schema`}>{t("tools.inputSchemaLabel")}</Label>
+                <Textarea
+                  id={`${fieldId}-schema`}
+                  className="font-mono text-xs"
+                  value={inputSchema}
+                  onChange={(event) => setInputSchema(event.target.value)}
+                  rows={8}
+                  spellCheck={false}
+                />
+              </div>
 
-      {error && (
-        <p role="alert" className="text-sm text-red-600 dark:text-red-400">
-          {error}
-        </p>
-      )}
+              <div className="space-y-2">
+                <Label htmlFor={`${fieldId}-config`}>{t("tools.configLabel")}</Label>
+                <p className="text-xs text-muted-foreground">{t("tools.configHint")}</p>
+                <Textarea
+                  id={`${fieldId}-config`}
+                  className="font-mono text-xs"
+                  value={config}
+                  onChange={(event) => setConfig(event.target.value)}
+                  rows={6}
+                  spellCheck={false}
+                />
+              </div>
+            </>
+          ) : (
+            <div className="space-y-2">
+              <Label htmlFor={`${fieldId}-expression`}>{t("tools.expressionLabel")}</Label>
+              {/* No input_schema box, and that absence is the design: the platform generates
+                  the calling convention for this kind, so there is nothing here to write. */}
+              <p className="text-xs text-muted-foreground">
+                {t("tools.expressionHint", { shape: '{"data": …}' })}
+              </p>
+              <Textarea
+                id={`${fieldId}-expression`}
+                className="font-mono text-xs"
+                value={expression}
+                onChange={(event) => setExpression(event.target.value)}
+                rows={4}
+                spellCheck={false}
+                required
+              />
+              <p className="text-xs text-muted-foreground">{t("tools.expressionChecked")}</p>
+            </div>
+          )}
 
-      <button
-        type="submit"
-        disabled={pending}
-        className="rounded bg-foreground px-4 py-2 text-background disabled:opacity-50"
-      >
-        {pending
-          ? editing
-            ? t("common.saving")
-            : t("common.creating")
-          : editing
-            ? t("common.save")
-            : t("tools.create")}
-      </button>
-    </form>
+          <div className="flex items-center gap-2">
+            <Checkbox
+              id={`${fieldId}-enabled`}
+              checked={enabled}
+              onCheckedChange={(value) => setEnabled(value === true)}
+            />
+            <Label htmlFor={`${fieldId}-enabled`} className="font-normal">
+              {t("tools.enabledLabel")}
+            </Label>
+          </div>
+
+          {error && (
+            <p role="alert" className="text-sm text-destructive">
+              {error}
+            </p>
+          )}
+
+          <Button type="submit" disabled={pending}>
+            {pending
+              ? editing
+                ? t("common.saving")
+                : t("common.creating")
+              : editing
+                ? t("common.save")
+                : t("tools.create")}
+          </Button>
+        </form>
+      </CardContent>
+    </Card>
   );
 }
