@@ -577,6 +577,36 @@ class AgentRepository:
     async def delete(self, row: AgentRow) -> None:
         await self._session.delete(row)
 
+    async def rows_by_ids(self, agent_ids: list[uuid.UUID]) -> list[AgentRow]:
+        """The agents among these ids that exist, with their own delegations loaded.
+
+        Rows rather than a membership set — the difference from ``ToolRepository.existing_ids``
+        — because the caller has three questions and two of them need the row: whether each id
+        exists, whether any of them is inactive, and whether any of them already delegates to
+        somebody. The third is what caps depth at 1 (§4.3), and it is a fact about the stored
+        row rather than about the request.
+        """
+        if not agent_ids:
+            return []
+        result = await self._session.execute(
+            select(AgentRow).options(*_agent_load()).where(AgentRow.id.in_(agent_ids))
+        )
+        return list(result.scalars())
+
+    async def is_a_subagent(self, agent_id: uuid.UUID) -> bool:
+        """Whether some coordinator already delegates to this agent.
+
+        The other half of the depth check. An agent that is somebody's subagent may not be
+        given subagents of its own — checking only the first direction leaves the reverse
+        order of editing as a way to build the two-level coordinator §4.3 forbids.
+        """
+        result = await self._session.execute(
+            select(func.count())
+            .select_from(AgentSubagentRow)
+            .where(AgentSubagentRow.subagent_id == agent_id)
+        )
+        return result.scalar_one() > 0
+
     async def get_row(self, agent_id: uuid.UUID) -> AgentRow | None:
         return await self._session.get(AgentRow, agent_id, options=list(_agent_load()))
 

@@ -232,6 +232,15 @@ class Tool(BaseModel):
     def name_must_not_be_reserved(cls, value: str) -> str:
         if value in RESERVED_TOOL_NAMES:
             raise ValueError(f"the name {value} is reserved by the platform")
+        # A prefix as well as a word, because delegation names are a family: every subagent a
+        # coordinator holds becomes ``delegate_to_<alias>`` and is bound beside the registered
+        # tools (§3.5.4). ``startswith`` rather than ``in``, so ``delegate`` and
+        # ``run_delegate_to_x`` stay legal — they collide with nothing.
+        if value.startswith(DELEGATE_TOOL_PREFIX):
+            raise ValueError(
+                f"names beginning with {DELEGATE_TOOL_PREFIX} are reserved by the platform: "
+                "they are how a coordinator's subagents are offered to a model"
+            )
         return value
 
     @field_validator("input_schema")

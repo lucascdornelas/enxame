@@ -45,12 +45,15 @@ from enxame.api.schemas import (
     AgentWrite,
     RunCreate,
     RunOut,
+    SubagentOut,
+    SubagentWrite,
 )
 from enxame.db.models import AgentRow, RunRow
 from enxame.db.repositories import (
     AgentRepository,
     KnowledgeBaseRepository,
     RunRepository,
+    SubagentLink,
     ToolRepository,
 )
 from enxame.domain.governance import month_window
@@ -58,6 +61,7 @@ from enxame.domain.models import (
     AGENT_ACTIVE,
     AGENT_ARCHIVED,
     AGENT_PAUSED,
+    MAX_DELEGATION_DEPTH,
     MONTHLY_COST_CAP,
     MixedEmbeddingModelsError,
     one_embedding,
@@ -138,6 +142,12 @@ def _out(row: AgentRow, spent: Decimal | None = None) -> AgentOut:
         month_to_date_cents=None if spent is None else str(spent),
         tool_ids=[str(tool.id) for tool in row.tools],
         knowledge_base_ids=[str(base.id) for base in row.knowledge_bases],
+        subagents=[
+            SubagentOut(
+                subagent_id=str(link.subagent_id), alias=link.alias, task_hint=link.task_hint
+            )
+            for link in row.subagents
+        ],
         # ``or`` on the two with client-side defaults, for the reason ``to_agent`` gives about
         # ``provider_params``: a row the INSERT has not touched carries ``None`` where the
         # column's default will be, and the response model does not accept one.
@@ -226,6 +236,89 @@ async def _check_links(
         ) from exc
 
 
+def _links(subagents: list[SubagentWrite]) -> list[SubagentLink]:
+    """The request's delegations as the repository writes them.
+
+    A translation of three fields, and it exists so the handler does not hand an API schema to
+    the data layer: ``SubagentLink`` is what a writer needs — an id, a name, a sentence — and
+    nothing below this line should have to know what a request body looks like.
+    """
+    return [
+        SubagentLink(subagent_id=e.subagent_id, alias=e.alias, task_hint=e.task_hint)
+        for e in subagents
+    ]
+
+
+async def _check_subagents(
+    session: SessionDep, coordinator_id: uuid.UUID | None, subagents: list[SubagentWrite]
+) -> None:
+    """Every rule about delegation that needs the stored rows (§4.3).
+
+    Checked before anything is written, like ``_check_links`` and for the same reason: the
+    constraints on ``agent_subagents`` fire at flush as an ``IntegrityError`` that this layer
+    cannot read a cause off, so a request refused here by name is the difference between a
+    sentence an operator can act on and "an agent with that name already exists".
+
+    ``coordinator_id`` is ``None`` on a registration, where the agent has no id yet. That
+    makes the self-reference check unnecessary rather than skipped: an id that does not exist
+    cannot be in the list.
+
+    **Depth is checked in both directions**, because both orders of editing exist. An agent
+    already acting as somebody's subagent may not be given subagents of its own, and an agent
+    that has subagents may not be handed to a coordinator. Checking one side only leaves the
+    other order as the way to build the thing §4.3 forbids.
+    """
+    if not subagents:
+        return
+
+    wanted = [entry.subagent_id for entry in subagents]
+    if coordinator_id is not None and coordinator_id in wanted:
+        raise ApiError(
+            status.HTTP_422_UNPROCESSABLE_CONTENT,
+            ErrorCode.SUBAGENT_IS_SELF,
+            "an agent cannot delegate to itself",
+        )
+
+    repo = AgentRepository(session)
+    rows = await repo.rows_by_ids(wanted)
+    found = {row.id: row for row in rows}
+    missing = sorted(str(agent_id) for agent_id in wanted if agent_id not in found)
+    if missing:
+        raise ApiError(
+            status.HTTP_422_UNPROCESSABLE_CONTENT,
+            ErrorCode.UNKNOWN_SUBAGENTS,
+            "no agent is registered under: " + ", ".join(missing),
+        )
+
+    inactive = sorted(row.name for row in rows if row.status != AGENT_ACTIVE)
+    if inactive:
+        # An archived or paused subagent refuses every run, so a coordinator holding one is a
+        # coordinator with a tool that always fails. Refused at registration rather than
+        # discovered mid-run, which is the whole argument of this module.
+        raise ApiError(
+            status.HTTP_422_UNPROCESSABLE_CONTENT,
+            ErrorCode.SUBAGENT_NOT_ACTIVE,
+            "these agents are not active and would refuse every delegation: " + ", ".join(inactive),
+        )
+
+    coordinators = sorted(row.name for row in rows if row.subagents)
+    if coordinators:
+        raise ApiError(
+            status.HTTP_422_UNPROCESSABLE_CONTENT,
+            ErrorCode.SUBAGENT_DEPTH_EXCEEDED,
+            f"delegation goes {MAX_DELEGATION_DEPTH} level deep, and these already delegate "
+            "to somebody: " + ", ".join(coordinators),
+        )
+
+    if coordinator_id is not None and await repo.is_a_subagent(coordinator_id):
+        raise ApiError(
+            status.HTTP_422_UNPROCESSABLE_CONTENT,
+            ErrorCode.SUBAGENT_DEPTH_EXCEEDED,
+            f"delegation goes {MAX_DELEGATION_DEPTH} level deep, and this agent is already "
+            "a subagent of another one",
+        )
+
+
 async def _check_model_reachable(provider: str, model: str) -> None:
     """Ask the vendor whether this deployment's key reaches this pair, before storing it.
 
@@ -286,12 +379,16 @@ async def list_agents(session: SessionDep, include_archived: bool = False) -> Ag
 async def create_agent(payload: AgentCreate, session: SessionDep) -> AgentOut:
     """Register an agent and attach the tools it names."""
     await _check_links(session, payload.tool_ids, payload.knowledge_base_ids)
+    # ``None`` for the coordinator: it has no id yet, which makes the self-reference check
+    # unnecessary rather than skipped — an id that does not exist cannot be in the list.
+    await _check_subagents(session, None, payload.subagents)
     await _check_model_reachable(payload.provider, payload.model)
 
     try:
         row = await AgentRepository(session).create(
             tool_ids=payload.tool_ids,
             knowledge_base_ids=payload.knowledge_base_ids,
+            subagents=_links(payload.subagents),
             name=payload.name,
             objective=payload.objective,
             guidance=payload.guidance,
@@ -379,6 +476,14 @@ async def patch_agent(agent_id: uuid.UUID, payload: AgentPatch, session: Session
             "max_iterations": row.max_iterations,
             "tool_ids": [tool.id for tool in row.tools],
             "knowledge_base_ids": [base.id for base in row.knowledge_bases],
+            "subagents": [
+                {
+                    "subagent_id": link.subagent_id,
+                    "alias": link.alias,
+                    "task_hint": link.task_hint,
+                }
+                for link in row.subagents
+            ],
             "monthly_cap_cents": row.monthly_cap_cents,
         }
         try:
@@ -394,6 +499,11 @@ async def patch_agent(agent_id: uuid.UUID, payload: AgentPatch, session: Session
             ) from exc
 
         await _check_links(session, merged.tool_ids, merged.knowledge_base_ids)
+        # On the merged list for the reason the model pair is checked merged: a patch naming
+        # only ``subagents`` is validated against the agent it would produce, and this agent's
+        # own id is now known — so the self-reference check applies where a create had nothing
+        # to compare against.
+        await _check_subagents(session, row.id, merged.subagents)
 
         # On the merged pair, and only when this patch touched it. The pair is what a run
         # builds a client from, so an edit naming only ``model`` is checked against the
@@ -433,6 +543,10 @@ async def patch_agent(agent_id: uuid.UUID, payload: AgentPatch, session: Session
             row,
             tool_ids=fields.get("tool_ids"),
             knowledge_base_ids=fields.get("knowledge_base_ids"),
+            # ``fields`` rather than ``merged``, like the two above: what is in it is what the
+            # patch *mentioned*, and a list nobody mentioned must be left alone rather than
+            # rewritten with what was already there.
+            subagents=None if "subagents" not in fields else _links(merged.subagents),
         )
         await session.commit()
     except IntegrityError as exc:
@@ -477,7 +591,19 @@ async def delete_agent(agent_id: uuid.UUID, session: SessionDep) -> None:
         )
 
     await repo.delete(row)
-    await session.commit()
+    try:
+        await session.commit()
+    except IntegrityError as exc:
+        # ``agent_subagents.subagent_id`` is ``ON DELETE RESTRICT``, so this is a coordinator
+        # still delegating to the agent being deleted. Caught rather than pre-checked, unlike
+        # the run count above: the constraint is the authority, and a query asking the same
+        # question first would be a second opinion with a window between it and the delete.
+        await session.rollback()
+        raise ApiError(
+            status.HTTP_409_CONFLICT,
+            ErrorCode.SUBAGENT_IN_USE,
+            "another agent delegates to this one: remove it from that agent's subagents first",
+        ) from exc
     logger.info("agent.deleted", agent_id=str(agent_id))
 
 

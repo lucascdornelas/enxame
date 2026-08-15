@@ -400,3 +400,156 @@ async def test_deleting_a_coordinator_takes_its_delegation_configuration_with_it
         assert left.scalar_one() == 0
         # The subagent itself is untouched: it was never the coordinator's to delete.
         assert await AgentRepository(session).get_row(sub.id) is not None
+
+
+# --- what the registration route refuses, against the rows it reads them from ---
+
+
+async def created(body: dict[str, Any]) -> tuple[int, dict[str, Any]]:
+    async with await client() as http:
+        response = await http.post("/api/v1/agents", json=body)
+    return response.status_code, response.json()
+
+
+async def test_a_coordinator_can_be_registered_with_its_subagents() -> None:
+    sub = await make_agent("sub")
+
+    status, body = await created(
+        agent_body(
+            unique("coord"),
+            subagents=[
+                {"subagent_id": str(sub.id), "alias": "pesquisa", "task_hint": "Looks things up."}
+            ],
+        )
+    )
+
+    assert status == 201
+    assert body["subagents"] == [
+        {"subagent_id": str(sub.id), "alias": "pesquisa", "task_hint": "Looks things up."}
+    ]
+
+
+async def test_an_agent_that_does_not_exist_cannot_be_delegated_to() -> None:
+    status, body = await created(
+        agent_body(
+            unique("coord"),
+            subagents=[
+                {"subagent_id": str(uuid.uuid4()), "alias": "ghost", "task_hint": "nothing"}
+            ],
+        )
+    )
+
+    assert status == 422
+    assert body["code"] == "unknown_subagents"
+
+
+async def test_an_archived_agent_cannot_be_delegated_to() -> None:
+    """It refuses every run, so a coordinator holding one has a tool that always fails.
+
+    Refused at registration rather than found mid-run, which is the argument the whole
+    validation block in this route rests on.
+    """
+    sub = await make_agent("sub")
+    async with get_session_factory()() as session:
+        row = await AgentRepository(session).get_row(sub.id)
+        assert row is not None
+        row.status = "archived"
+        await session.commit()
+
+    status, body = await created(
+        agent_body(
+            unique("coord"),
+            subagents=[{"subagent_id": str(sub.id), "alias": "put_away", "task_hint": "x"}],
+        )
+    )
+
+    assert status == 422
+    assert body["code"] == "subagent_not_active"
+
+
+async def test_delegation_does_not_go_two_levels_deep() -> None:
+    """A coordinator may not be somebody else's subagent, in either order of editing."""
+    leaf = await make_agent("leaf")
+    _, middle = await created(
+        agent_body(
+            unique("middle"),
+            subagents=[{"subagent_id": str(leaf.id), "alias": "leaf", "task_hint": "x"}],
+        )
+    )
+
+    # Downwards: pointing at an agent that already delegates.
+    status, body = await created(
+        agent_body(
+            unique("top"),
+            subagents=[{"subagent_id": middle["id"], "alias": "middle", "task_hint": "x"}],
+        )
+    )
+    assert status == 422
+    assert body["code"] == "subagent_depth_exceeded"
+
+    # Upwards: giving subagents to an agent that is already one. Same rule, other direction,
+    # and checking only the first would leave this order as the way to build it.
+    another = await make_agent("another")
+    async with await client() as http:
+        response = await http.patch(
+            f"/api/v1/agents/{leaf.id}",
+            json={
+                "subagents": [
+                    {"subagent_id": str(another.id), "alias": "another", "task_hint": "x"}
+                ]
+            },
+        )
+    assert response.status_code == 422
+    assert response.json()["code"] == "subagent_depth_exceeded"
+
+
+async def test_an_agent_cannot_delegate_to_itself() -> None:
+    coordinator = await make_agent("coord")
+
+    async with await client() as http:
+        response = await http.patch(
+            f"/api/v1/agents/{coordinator.id}",
+            json={
+                "subagents": [{"subagent_id": str(coordinator.id), "alias": "me", "task_hint": "x"}]
+            },
+        )
+
+    assert response.status_code == 422
+    assert response.json()["code"] == "subagent_is_self"
+
+
+async def test_an_edit_that_names_no_subagents_leaves_them_alone() -> None:
+    """``None`` is "not mentioned", and only ``[]`` detaches. A rename must not silently
+    strip a coordinator of everything it delegates to."""
+    sub = await make_agent("sub")
+    _, coordinator = await created(
+        agent_body(
+            unique("coord"),
+            subagents=[{"subagent_id": str(sub.id), "alias": "keep", "task_hint": "x"}],
+        )
+    )
+
+    async with await client() as http:
+        response = await http.patch(
+            f"/api/v1/agents/{coordinator['id']}", json={"guidance": "Be brief."}
+        )
+
+    assert response.status_code == 200
+    assert [entry["alias"] for entry in response.json()["subagents"]] == ["keep"]
+
+
+async def test_deleting_an_agent_that_is_delegated_to_is_a_conflict() -> None:
+    """The 409 the ``RESTRICT`` produces, named rather than surfaced as a 500."""
+    sub = await make_agent("sub")
+    await created(
+        agent_body(
+            unique("coord"),
+            subagents=[{"subagent_id": str(sub.id), "alias": "held", "task_hint": "x"}],
+        )
+    )
+
+    async with await client() as http:
+        response = await http.delete(f"/api/v1/agents/{sub.id}")
+
+    assert response.status_code == 409
+    assert response.json()["code"] == "subagent_in_use"

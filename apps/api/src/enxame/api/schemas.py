@@ -38,6 +38,7 @@ from enxame.adapters.chat_models import (
 from enxame.config import get_settings
 from enxame.domain.models import (
     CONFIG_BY_KIND,
+    MAX_SUBAGENTS,
     TRANSFORM_INPUT_SCHEMA,
     Hit,
     RunStatus,
@@ -182,6 +183,33 @@ class ToolTestResponse(BaseModel):
     status_code: int | None = None
 
 
+class SubagentWrite(BaseModel):
+    """One delegation, as a client states it: which agent, under what name, for what.
+
+    ``alias`` carries the same pattern the domain's ``Subagent`` does, and repeating it is
+    deliberate: refused here it is a 422 naming the field on a form somebody is looking at,
+    and refused only in the domain it is a 500 from inside the handler. The pattern is the
+    one a *tool name* must satisfy, because that is what it becomes — ``delegate_to_<alias>``
+    reaches a provider, and a space or a capital there is a call the vendor rejects.
+
+    ``task_hint`` is required and non-empty for the reason a tool's ``description`` is: it is
+    the only text the coordinator reads when deciding whether to hand this work over.
+    """
+
+    subagent_id: uuid.UUID
+    alias: str = Field(pattern=r"^[a-z0-9_]{1,32}$")
+    task_hint: str = Field(min_length=1)
+
+
+class SubagentOut(BaseModel):
+    """A delegation as the API publishes it. The mirror of ``SubagentWrite``, with the id as
+    a string for the reason every other id on this model is one."""
+
+    subagent_id: str
+    alias: str
+    task_hint: str
+
+
 class AgentWrite(BaseModel):
     """Everything about an agent that a client may set, and every rule about it.
 
@@ -227,6 +255,28 @@ class AgentWrite(BaseModel):
     # ``runs.cost_cents`` — and negative is refused because a ceiling below nothing is not an
     # instruction anybody meant to give.
     monthly_cap_cents: Decimal | None = Field(default=None, ge=0)
+    # The agents this one may delegate to (§4.3). Every rule that needs the *stored* rows —
+    # that each id exists, that none of them is a coordinator itself, that this agent is not
+    # already somebody's subagent — is checked in the handler, which has a session. What is
+    # checked here is what the request can be wrong about on its own: the shape, the count,
+    # and two aliases colliding inside one body.
+    subagents: list[SubagentWrite] = Field(default_factory=list, max_length=MAX_SUBAGENTS)
+
+    @field_validator("subagents")
+    @classmethod
+    def aliases_must_differ(cls, value: list[SubagentWrite]) -> list[SubagentWrite]:
+        """Two subagents under one alias would be two tools with one name.
+
+        The database refuses it too, and the handler turns that into its own refusal — but the
+        constraint fires at flush, after the agent row is written, so catching it here is the
+        difference between a 422 naming the field and a rolled-back transaction reported as a
+        name collision.
+        """
+        aliases = [entry.alias for entry in value]
+        duplicated = sorted({alias for alias in aliases if aliases.count(alias) > 1})
+        if duplicated:
+            raise ValueError("two subagents share an alias: " + ", ".join(duplicated))
+        return value
 
     @model_validator(mode="before")
     @classmethod
@@ -371,6 +421,11 @@ class AgentOut(BaseModel):
     month_to_date_cents: str | None = None
     tool_ids: list[str]
     knowledge_base_ids: list[str]
+    # Published as the pairs they were written as, not as the agents behind them: this is the
+    # shape an edit sends back, and a client that had to rebuild it from names would be
+    # guessing at ids. The agent's own name is not here for the same reason ``tool_ids``
+    # carries no names — the list screen already holds the catalogue.
+    subagents: list[SubagentOut]
     # Published because it is prompt content the operator never wrote. An agent that learned
     # something wrong otherwise behaves oddly for a reason nothing on its page explains.
     memory_enabled: bool
@@ -571,6 +626,12 @@ class AgentPatch(BaseModel):
     max_iterations: int | None = Field(default=None, ge=1, le=50)
     tool_ids: list[uuid.UUID] | None = None
     knowledge_base_ids: list[uuid.UUID] | None = None
+    # ``[]`` detaches every subagent and omitting the field leaves them alone — the same
+    # distinction the two lists above carry, and the one ``replace_links`` is written around.
+    # The rules are not repeated here: the handler validates the *merged* agent through
+    # ``AgentWrite``, so the ceiling and the alias collision are checked once, in the model
+    # that a registration goes through as well.
+    subagents: list[SubagentWrite] | None = None
     # ``null`` removes the ceiling and is distinct from omitting the field, which leaves it
     # as it was — the distinction ``exclude_unset`` exists to preserve.
     monthly_cap_cents: Decimal | None = Field(default=None, ge=0)

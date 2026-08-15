@@ -56,6 +56,20 @@ class ErrorCode(StrEnum):
     # Deleting would take the runs with it (``ON DELETE CASCADE``). Archiving is the answer,
     # and the refusal says so.
     AGENT_HAS_RUNS = "agent_has_runs"
+    # --- delegation (§4.3) --------------------------------------------------------
+    # Every one of these is refused at registration rather than at the run, because that is
+    # where an operator can still fix it: a coordinator built wrong fails minutes later, in
+    # the middle of somebody's work, in words about a tool.
+    UNKNOWN_SUBAGENTS = "unknown_subagents"
+    SUBAGENT_IS_SELF = "subagent_is_self"
+    SUBAGENT_DEPTH_EXCEEDED = "subagent_depth_exceeded"
+    TOO_MANY_SUBAGENTS = "too_many_subagents"
+    SUBAGENT_ALIAS_TAKEN = "subagent_alias_taken"
+    SUBAGENT_NOT_ACTIVE = "subagent_not_active"
+    # The 409 on deleting an agent somebody delegates to — ``ON DELETE RESTRICT`` refusing to
+    # strip a capability from a coordinator that still lists it. The same shape as
+    # ``tool_in_use``, and named the same way.
+    SUBAGENT_IN_USE = "subagent_in_use"
     # Resuming is for a pause. An archived agent was put away on purpose and is brought back
     # by an edit, which is a different intention and a different button.
     AGENT_ARCHIVED = "agent_archived"

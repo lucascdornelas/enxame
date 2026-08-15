@@ -70,6 +70,41 @@ def test_tool_rejects_input_schema_that_is_not_object():
         )
 
 
+def test_a_tool_may_not_take_a_delegation_name() -> None:
+    """The other synthetic name, and a family rather than one entry.
+
+    Every subagent a coordinator holds becomes ``delegate_to_<alias>`` (§3.5.4), built by the
+    runtime and bound alongside the registered tools. A stored tool under one of those names
+    would be a second tool with the same name in front of one model, and the call resolves to
+    whichever the library reached first — the same hazard ``search_knowledge_base`` is
+    protected from, arriving as a prefix instead of as a word.
+    """
+    for name in ["delegate_to_pesquisa", "delegate_to_", "delegate_to_x"]:
+        with pytest.raises(ValueError, match="reserved"):
+            Tool(
+                id="0192f0c0-0000-7000-8000-000000000004",
+                kind=ToolKind.HTTP,
+                name=name,
+                description="x",
+                input_schema={"type": "object", "properties": {}},
+                config={"method": "GET", "url_template": "https://example.com"},
+            )
+
+
+def test_a_tool_whose_name_merely_mentions_delegation_is_allowed() -> None:
+    # The guard is a prefix, not a substring: ``delegate`` and ``run_delegate_to_x`` collide
+    # with nothing, and refusing them would be this rule reaching past what it protects.
+    for name in ["delegate", "delegates", "run_delegate_to_x"]:
+        Tool(
+            id="0192f0c0-0000-7000-8000-000000000005",
+            kind=ToolKind.HTTP,
+            name=name,
+            description="x",
+            input_schema={"type": "object", "properties": {}},
+            config={"method": "GET", "url_template": "https://example.com"},
+        )
+
+
 class TestSubagents:
     """Delegation as the domain holds it (§4.3)."""
 
