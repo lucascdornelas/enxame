@@ -127,7 +127,7 @@ class FakeSession:
         self.calls.append("add_step")
         return FakeResult([statement.compile().params])
 
-    async def get(self, entity: Any, identity: Any) -> Any:
+    async def get(self, entity: Any, identity: Any, **_: Any) -> Any:
         if entity is TriggerRow:
             return self.trigger
         return self.agent

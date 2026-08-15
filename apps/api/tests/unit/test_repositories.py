@@ -22,7 +22,7 @@ from typing import Any
 
 from sqlalchemy.dialects import postgresql
 
-from enxame.db.models import AgentRow, ToolRow
+from enxame.db.models import AgentRow, AgentSubagentRow, ToolRow
 from enxame.db.repositories import (
     RunRepository,
     _abandon_update,
@@ -110,6 +110,41 @@ def test_to_agent_maps_every_column() -> None:
     assert agent.max_iterations == 8
     assert agent.status == "active"
     assert agent.paused_reason is None
+
+
+def make_subagent_link(alias: str = "pesquisa") -> AgentSubagentRow:
+    """A link row with the far side already attached, as ``selectin`` leaves it."""
+    row = AgentSubagentRow(
+        coordinator_id=uuid.uuid4(),
+        subagent_id=uuid.uuid4(),
+        alias=alias,
+        task_hint="Looks a supplier up in the registry.",
+    )
+    row.subagent = make_agent_row(name=f"sub-{alias}", objective="Look things up.")
+    return row
+
+
+def test_to_agent_carries_the_agents_it_may_delegate_to() -> None:
+    """The alias and the hint travel with the agent, because the tool is built from all three.
+
+    A translation that handed back only the agents would drop the two strings the model reads
+    to choose between them — and `delegate_to_<alias>` would have no name.
+    """
+    row = make_agent_row()
+    row.subagents = [make_subagent_link()]
+
+    agent = to_agent(row)
+
+    assert [sub.alias for sub in agent.subagents] == ["pesquisa"]
+    assert agent.subagents[0].task_hint.startswith("Looks a supplier up")
+    # The whole agent, not an id: the runtime runs its graph from what is here.
+    assert agent.subagents[0].agent.name == "sub-pesquisa"
+    assert agent.subagents[0].agent.objective == "Look things up."
+
+
+def test_to_agent_of_an_agent_with_no_subagents_is_an_empty_list() -> None:
+    # The ordinary case, and it is what decides whether any delegation tool is built at all.
+    assert to_agent(make_agent_row()).subagents == []
 
 
 def test_to_agent_translates_an_archived_row() -> None:

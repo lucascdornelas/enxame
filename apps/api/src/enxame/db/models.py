@@ -93,6 +93,23 @@ class AgentRow(Base):
     knowledge_bases: Mapped[list[KnowledgeBaseRow]] = relationship(
         secondary="agent_knowledge_bases", lazy="selectin"
     )
+    # Not ``secondary``, unlike the two above: the link row carries the alias and the task
+    # hint, which are the two things the coordinator's prompt is built from. A secondary
+    # relationship would hand back the agents and throw away what the model reads to choose
+    # between them.
+    #
+    # ``foreign_keys`` because both columns of that table point at this one, and SQLAlchemy
+    # cannot guess which side a coordinator is on.
+    # ``selectin`` reaches the link rows, and **not** the agents they name: this relationship
+    # is self-referential through the link table — ``AgentRow`` → ``AgentSubagentRow`` →
+    # ``AgentRow`` — and an eager loader stops at the first level of a cycle rather than
+    # recursing for ever. The far side is loaded explicitly by ``AGENT_LOAD`` in
+    # ``db.repositories``, which is where a reader will be looking when it is missing.
+    subagents: Mapped[list[AgentSubagentRow]] = relationship(
+        foreign_keys="AgentSubagentRow.coordinator_id",
+        lazy="selectin",
+        cascade="all, delete-orphan",
+    )
 
 
 class AgentToolRow(Base):
@@ -104,6 +121,36 @@ class AgentToolRow(Base):
     tool_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True), ForeignKey("tools.id", ondelete="RESTRICT"), primary_key=True
     )
+
+
+class AgentSubagentRow(Base):
+    """One agent a coordinator may delegate to, and the words the model chooses it by (§4.3).
+
+    A row of its own rather than a bare link table, because ``alias`` and ``task_hint`` are the
+    delegation: the alias becomes the tool name the model calls (``delegate_to_<alias>``) and
+    the hint becomes its description. They do for a subagent what ``name`` and ``description``
+    do for a registered tool.
+
+    The asymmetric foreign keys are the point, and ``0006_subagents`` argues them at length:
+    a coordinator takes its configuration with it, and an agent that somebody delegates *to*
+    cannot be deleted out from under them.
+    """
+
+    __tablename__ = "agent_subagents"
+
+    coordinator_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("agents.id", ondelete="CASCADE"), primary_key=True
+    )
+    subagent_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("agents.id", ondelete="RESTRICT"), primary_key=True
+    )
+    alias: Mapped[str] = mapped_column(Text, nullable=False)
+    task_hint: Mapped[str] = mapped_column(Text, nullable=False)
+
+    # The agent on the far side, eagerly, because the runtime needs the whole of it to run the
+    # sub-graph — its provider, its model, its tools. ``selectin`` for the reason every other
+    # relationship on ``AgentRow`` uses it: the executor loads an agent outside a request.
+    subagent: Mapped[AgentRow] = relationship(foreign_keys=[subagent_id], lazy="selectin")
 
 
 class TriggerRow(Base):

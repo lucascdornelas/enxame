@@ -118,7 +118,7 @@ class FakeSession:
         self.steps.append(step)
         return FakeResult([step])
 
-    async def get(self, entity: Any, identity: Any) -> Any:
+    async def get(self, entity: Any, identity: Any, **_: Any) -> Any:
         return self.agent
 
     def add(self, row: Any) -> None:

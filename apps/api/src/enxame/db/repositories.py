@@ -34,11 +34,13 @@ from sqlalchemy import (
     update,
 )
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
 
 from enxame.db.models import (
     CHUNK_ROWS,
     AgentKnowledgeBaseRow,
     AgentRow,
+    AgentSubagentRow,
     AgentToolRow,
     DocumentRow,
     KnowledgeBaseRow,
@@ -56,6 +58,7 @@ from enxame.domain.models import (
     Hit,
     KnowledgeBaseRef,
     RunStatus,
+    Subagent,
     Tool,
     ToolKind,
     Trigger,
@@ -64,6 +67,28 @@ from enxame.domain.models import (
 from enxame.domain.pricing import cost_of
 
 RUN_LIST_LIMIT = 50
+
+
+def _agent_load() -> tuple[Any, ...]:
+    """The one relationship an agent's own eager loaders cannot reach for it.
+
+    ``AgentRow.subagents`` is self-referential through the link table, so the mapper's eager
+    loader stops after the link rows rather than recursing into the agents they name. Left
+    there, ``to_agent`` walks ``link.subagent`` and triggers a lazy load — which works inside a
+    request and raises ``MissingGreenlet`` in the worker, where the executor loads an agent and
+    then builds a graph from it long after the session closed. That failure names nothing that
+    leads back to here, which is why this is spelled out rather than left to a default.
+
+    **The third hop looks pointless and is not.** Depth is 1 (§4.3), so the agents on the far
+    side have no subagents — but ``to_agent`` recurses into them and reads the collection to
+    find that out. Unloaded, that read is the lazy load this function exists to prevent, and it
+    is the one that actually fired: an empty collection still has to be *known* to be empty.
+    """
+    return (
+        selectinload(AgentRow.subagents)
+        .selectinload(AgentSubagentRow.subagent)
+        .selectinload(AgentRow.subagents),
+    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -122,6 +147,14 @@ def to_agent(row: AgentRow) -> Agent:
         memory_enabled=row.memory_enabled if row.memory_enabled is not None else True,
         memory_summary=row.memory_summary,
         memory_summary_runs=row.memory_summary_runs or 0,
+        # Recursive, and bounded by the registration rule rather than by anything here: depth
+        # is 1, so the agent on the far side has no subagents of its own and the recursion
+        # stops one level down. ``build_graph`` asserts that rather than trusting it, because a
+        # row written before the rule existed would otherwise be a cost nobody modelled.
+        subagents=[
+            Subagent(alias=link.alias, task_hint=link.task_hint, agent=to_agent(link.subagent))
+            for link in row.subagents
+        ],
     )
 
 
@@ -327,6 +360,51 @@ def _agent_base_links(
     ]
 
 
+@dataclass(frozen=True, slots=True)
+class SubagentLink:
+    """A delegation as the *writer* names it: an id, not the agent behind it.
+
+    Distinct from ``domain.models.Subagent``, which carries the whole agent because the runtime
+    runs its graph. Nothing writing a link needs that, and asking a caller to load an agent in
+    order to point at one would make every edit read the table it is about to write.
+    """
+
+    subagent_id: uuid.UUID
+    alias: str
+    task_hint: str
+
+
+def _agent_subagent_links(
+    coordinator_id: uuid.UUID, subagents: list[SubagentLink]
+) -> list[AgentSubagentRow]:
+    """One link row per distinct subagent, in the order the caller listed them.
+
+    Deduplicated on the *subagent*, not on the alias, because that is what the primary key is:
+    naming one agent twice under two aliases would violate it at flush, and the route reads
+    that ``IntegrityError`` as a name collision — the wrong status to act on and a false
+    statement about the request. Two aliases for one agent is also not a thing an operator
+    means: it puts two tools with the same destination in front of the model, and the choice
+    between them is a coin flip dressed as a decision.
+
+    The alias collision is left to the database. It has a constraint for it, the route turns
+    that into its own refusal, and a check here would be a second opinion that can drift.
+    """
+    seen: dict[uuid.UUID, SubagentLink] = {}
+    for entry in subagents:
+        # First wins, like ``dict.fromkeys`` in the two helpers above: the order is the
+        # operator's, and the alias they typed first is the one they were looking at.
+        seen.setdefault(entry.subagent_id, entry)
+    return [
+        AgentSubagentRow(
+            coordinator_id=coordinator_id,
+            subagent_id=entry.subagent_id,
+            alias=entry.alias,
+            task_hint=entry.task_hint,
+        )
+        for entry in seen.values()
+    ]
+
+
 class KnowledgeBaseRepository:
     def __init__(self, session: AsyncSession) -> None:
         self._session = session
@@ -393,7 +471,7 @@ class AgentRepository:
         runs link to it, and a timeline whose agent cannot be read is a history with a hole
         in it.
         """
-        statement = select(AgentRow).order_by(AgentRow.created_at.desc())
+        statement = select(AgentRow).options(*_agent_load()).order_by(AgentRow.created_at.desc())
         if not include_archived:
             statement = statement.where(AgentRow.status != AGENT_ARCHIVED)
         result = await self._session.execute(statement)
@@ -463,6 +541,7 @@ class AgentRepository:
         *,
         tool_ids: list[uuid.UUID] | None = None,
         knowledge_base_ids: list[uuid.UUID] | None = None,
+        subagents: list[SubagentLink] | None = None,
     ) -> None:
         """Set an agent's tools and bases to exactly these, leaving ``None`` alone.
 
@@ -484,7 +563,12 @@ class AgentRepository:
                 delete(AgentKnowledgeBaseRow).where(AgentKnowledgeBaseRow.agent_id == row.id)
             )
             self._session.add_all(_agent_base_links(row.id, knowledge_base_ids))
-        if tool_ids is not None or knowledge_base_ids is not None:
+        if subagents is not None:
+            await self._session.execute(
+                delete(AgentSubagentRow).where(AgentSubagentRow.coordinator_id == row.id)
+            )
+            self._session.add_all(_agent_subagent_links(row.id, subagents))
+        if tool_ids is not None or knowledge_base_ids is not None or subagents is not None:
             await self._session.flush()
             # For the reason ``create`` refreshes: the links were written as rows rather
             # than through the relationship, so ``row.tools`` still holds what was loaded.
@@ -494,7 +578,7 @@ class AgentRepository:
         await self._session.delete(row)
 
     async def get_row(self, agent_id: uuid.UUID) -> AgentRow | None:
-        return await self._session.get(AgentRow, agent_id)
+        return await self._session.get(AgentRow, agent_id, options=list(_agent_load()))
 
     async def get_domain(self, agent_id: uuid.UUID) -> Agent | None:
         row = await self.get_row(agent_id)
@@ -504,6 +588,7 @@ class AgentRepository:
         self,
         tool_ids: list[uuid.UUID],
         knowledge_base_ids: list[uuid.UUID] | None = None,
+        subagents: list[SubagentLink] | None = None,
         **fields: Any,
     ) -> AgentRow:
         """Insert an agent and its links. See ``ToolRepository.create`` on ``fields``."""
@@ -514,6 +599,7 @@ class AgentRepository:
         await self._session.flush()
         self._session.add_all(_agent_tool_links(row.id, tool_ids))
         self._session.add_all(_agent_base_links(row.id, knowledge_base_ids or []))
+        self._session.add_all(_agent_subagent_links(row.id, subagents or []))
         await self._session.flush()
         # The links were written as rows, not through the relationship, so ``row.tools``
         # is still the empty collection a new instance starts with. Without the refresh

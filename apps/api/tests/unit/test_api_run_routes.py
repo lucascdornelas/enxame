@@ -647,7 +647,7 @@ class SpySession:
         self.closed = True
         self._factory.open_sessions -= 1
 
-    async def get(self, entity: Any, identity: Any) -> RunRow | None:
+    async def get(self, entity: Any, identity: Any, **_: Any) -> RunRow | None:
         return self._factory.run
 
     async def execute(self, statement: Select[Any]) -> Any:
@@ -798,7 +798,7 @@ class FakeSession:
         self.updates: list[Any] = []
         self.calls: list[str] = []
 
-    async def get(self, entity: Any, identity: Any) -> RunRow | None:
+    async def get(self, entity: Any, identity: Any, **_: Any) -> RunRow | None:
         return self._found
 
     async def execute(self, statement: Any) -> FakeResult:

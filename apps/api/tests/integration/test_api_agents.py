@@ -25,12 +25,13 @@ from typing import Any
 import pytest
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
 
 from enxame.api.main import create_app
 from enxame.api.routes import agents as routes
 from enxame.db.base import get_session_factory
-from enxame.db.models import AgentRow, KnowledgeBaseRow, RunRow
-from enxame.db.repositories import AgentRepository
+from enxame.db.models import AgentRow, AgentSubagentRow, KnowledgeBaseRow, RunRow
+from enxame.db.repositories import AgentRepository, SubagentLink
 
 pytestmark = pytest.mark.integration
 
@@ -263,3 +264,139 @@ async def test_a_paused_agent_is_refused_before_a_run_row_exists() -> None:
         )
 
     assert queued == 0
+
+
+# --- delegation links, which only Postgres can answer for ---
+
+
+async def make_agent(name: str) -> AgentRow:
+    async with get_session_factory()() as session:
+        row = await AgentRepository(session).create(tool_ids=[], name=unique(name), objective="x")
+        await session.commit()
+        return row
+
+
+async def test_a_coordinator_comes_back_holding_the_agent_it_delegates_to() -> None:
+    """The link, the alias and the hint survive a round trip, and so does the far agent.
+
+    ``selectin`` on both relationships is what makes this true outside a request — the run
+    executor loads an agent from a session it then closes, so a lazy load here would raise
+    ``MissingGreenlet`` inside a worker, naming nothing that leads back to the model.
+    """
+    coordinator = await make_agent("coord")
+    sub = await make_agent("sub")
+
+    async with get_session_factory()() as session:
+        repo = AgentRepository(session)
+        row = await repo.get_row(coordinator.id)
+        assert row is not None
+        await repo.replace_links(
+            row,
+            subagents=[
+                SubagentLink(subagent_id=sub.id, alias="pesquisa", task_hint="Looks things up.")
+            ],
+        )
+        await session.commit()
+
+    async with get_session_factory()() as session:
+        agent = await AgentRepository(session).get_domain(coordinator.id)
+
+    assert agent is not None
+    assert [s.alias for s in agent.subagents] == ["pesquisa"]
+    assert agent.subagents[0].agent.id == str(sub.id)
+    # Depth 1: the agent on the far side has none of its own, which is what stops the
+    # recursion in ``to_agent``.
+    assert agent.subagents[0].agent.subagents == []
+
+
+async def test_an_empty_list_detaches_every_subagent() -> None:
+    """``[]`` means "delegate to nobody" and ``None`` means "not mentioned in this patch".
+
+    Truthiness cannot tell those apart, and the first is a legitimate edit — a coordinator
+    that should stop handing work out.
+    """
+    coordinator = await make_agent("coord")
+    sub = await make_agent("sub")
+
+    async with get_session_factory()() as session:
+        repo = AgentRepository(session)
+        row = await repo.get_row(coordinator.id)
+        assert row is not None
+        await repo.replace_links(
+            row, subagents=[SubagentLink(subagent_id=sub.id, alias="a", task_hint="h")]
+        )
+        await session.commit()
+
+    async with get_session_factory()() as session:
+        repo = AgentRepository(session)
+        row = await repo.get_row(coordinator.id)
+        assert row is not None
+        await repo.replace_links(row, subagents=[])
+        await session.commit()
+
+    async with get_session_factory()() as session:
+        agent = await AgentRepository(session).get_domain(coordinator.id)
+
+    assert agent is not None
+    assert agent.subagents == []
+
+
+async def test_deleting_an_agent_another_one_delegates_to_is_refused() -> None:
+    """``ON DELETE RESTRICT``, asserted against the database that enforces it.
+
+    A double would report this as held while testing nothing. What it protects is a
+    coordinator silently losing a capability it still lists — the same failure ``tool_in_use``
+    refuses from the other side.
+    """
+    coordinator = await make_agent("coord")
+    sub = await make_agent("sub")
+
+    async with get_session_factory()() as session:
+        repo = AgentRepository(session)
+        row = await repo.get_row(coordinator.id)
+        assert row is not None
+        await repo.replace_links(
+            row, subagents=[SubagentLink(subagent_id=sub.id, alias="a", task_hint="h")]
+        )
+        await session.commit()
+
+    async with get_session_factory()() as session:
+        repo = AgentRepository(session)
+        doomed = await repo.get_row(sub.id)
+        assert doomed is not None
+        await repo.delete(doomed)
+        with pytest.raises(IntegrityError):
+            await session.commit()
+
+
+async def test_deleting_a_coordinator_takes_its_delegation_configuration_with_it() -> None:
+    """``ON DELETE CASCADE`` on the other column, and the asymmetry is the design: the
+    configuration is a property of the coordinator, and the agent it points at is not."""
+    coordinator = await make_agent("coord")
+    sub = await make_agent("sub")
+
+    async with get_session_factory()() as session:
+        repo = AgentRepository(session)
+        row = await repo.get_row(coordinator.id)
+        assert row is not None
+        await repo.replace_links(
+            row, subagents=[SubagentLink(subagent_id=sub.id, alias="a", task_hint="h")]
+        )
+        await session.commit()
+
+    async with get_session_factory()() as session:
+        repo = AgentRepository(session)
+        row = await repo.get_row(coordinator.id)
+        assert row is not None
+        await repo.delete(row)
+        await session.commit()
+
+    async with get_session_factory()() as session:
+        left = await session.execute(
+            select(func.count())
+            .select_from(AgentSubagentRow)
+            .where(AgentSubagentRow.coordinator_id == coordinator.id)
+        )
+        assert left.scalar_one() == 0
+        # The subagent itself is untouched: it was never the coordinator's to delete.
+        assert await AgentRepository(session).get_row(sub.id) is not None

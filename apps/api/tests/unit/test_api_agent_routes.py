@@ -186,7 +186,11 @@ class FakeSession:
             return FakeResult(list(self._bases))
         return FakeResult(list(self._rows))
 
-    async def get(self, entity: Any, identity: Any) -> AgentRow | None:
+    async def get(self, entity: Any, identity: Any, **_: Any) -> AgentRow | None:
+        # ``**_`` swallows the eager-loading ``options`` that ``AgentRepository.get_row``
+        # passes. A real session honours them and a double has nothing to do with them — but a
+        # signature narrower than its caller's turns a loading strategy into a ``TypeError``
+        # across seventy-five unrelated tests, which is how this was found.
         return self.found
 
     def add(self, row: Any) -> None:

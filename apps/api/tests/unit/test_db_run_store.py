@@ -61,7 +61,7 @@ class FakeSession:
         self.calls: list[str] = []
         self.statements: list[Any] = []
 
-    async def get(self, model: type, primary_key: uuid.UUID) -> Any:
+    async def get(self, model: Any, primary_key: Any, **_: Any) -> Any:
         self.calls.append("get")
         return self.rows.get(primary_key)
 

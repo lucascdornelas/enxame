@@ -81,7 +81,7 @@ class FakeSession:
         self._raises = raises
         self.calls: list[str] = []
 
-    async def get(self, entity: Any, identity: Any) -> Any:
+    async def get(self, entity: Any, identity: Any, **_: Any) -> Any:
         # Two repositories reach for `session.get`, and which row is wanted is decided by
         # the entity asked for rather than by the order of the calls.
         return self.document if entity is DocumentRow else self.found

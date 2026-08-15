@@ -108,7 +108,7 @@ class FakeSession:
     async def execute(self, statement: Any) -> FakeResult:
         return FakeResult(self._rows)
 
-    async def get(self, entity: Any, identity: Any) -> ToolRow | None:
+    async def get(self, entity: Any, identity: Any, **_: Any) -> ToolRow | None:
         return self.found
 
     def add(self, row: ToolRow) -> None:

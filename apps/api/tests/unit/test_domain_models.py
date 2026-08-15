@@ -1,6 +1,17 @@
-import pytest
+from typing import Any
 
-from enxame.domain.models import HttpToolConfig, Tool, ToolKind
+import pytest
+from pydantic import ValidationError
+
+from enxame.domain.models import (
+    MAX_DELEGATION_DEPTH,
+    MAX_SUBAGENTS,
+    Agent,
+    HttpToolConfig,
+    Subagent,
+    Tool,
+    ToolKind,
+)
 
 
 def test_http_config_rejects_non_https_url():
@@ -57,3 +68,56 @@ def test_tool_rejects_input_schema_that_is_not_object():
             input_schema={"type": "string"},
             config={"method": "GET", "url_template": "https://example.com"},
         )
+
+
+class TestSubagents:
+    """Delegation as the domain holds it (§4.3)."""
+
+    def make(self, **overrides: Any) -> dict[str, Any]:
+        fields: dict[str, Any] = {
+            "alias": "pesquisa",
+            "task_hint": "Looks a supplier up in the registry and reports what it found.",
+            "agent": Agent(id="a1", name="researcher", objective="Look things up."),
+        }
+        fields.update(overrides)
+        return fields
+
+    def test_a_subagent_carries_the_two_words_the_model_chooses_it_by(self) -> None:
+        """The alias becomes the tool name and the hint becomes its description, so both are
+        as load-bearing here as ``name`` and ``description`` are on a registered tool."""
+        subagent = Subagent(**self.make())
+
+        assert subagent.alias == "pesquisa"
+        assert subagent.agent.name == "researcher"
+
+    def test_the_alias_is_constrained_to_what_a_tool_name_may_contain(self) -> None:
+        # It is concatenated into ``delegate_to_<alias>`` and handed to a provider as a tool
+        # name. A space or a capital there is a tool the vendor refuses, discovered inside a
+        # run rather than at registration.
+        for bad in ["Pesquisa", "com espaco", "acentuação", "", "x" * 33]:
+            with pytest.raises(ValidationError):
+                Subagent(**self.make(alias=bad))
+
+    def test_an_agent_holds_no_subagents_until_it_is_given_some(self) -> None:
+        assert Agent(id="a", name="n", objective="o").subagents == []
+
+    def test_a_coordinator_carries_the_whole_agent_it_delegates_to(self) -> None:
+        """Not a reference. The runtime runs the subagent's own graph, which needs its
+        provider, its model and its tools — a name and an id would send the executor back to
+        the database from inside a tool call."""
+        coordinator = Agent(
+            id="c",
+            name="coordinator",
+            objective="Answer with help.",
+            subagents=[Subagent(**self.make())],
+        )
+
+        assert coordinator.subagents[0].agent.objective == "Look things up."
+
+    def test_the_ceiling_on_subagents_is_five(self) -> None:
+        # §7 fixes it. Above five, the delegation descriptions dominate the prompt and the
+        # quality of the choice degrades — which is a failure nobody can see in a log.
+        assert MAX_SUBAGENTS == 5
+
+    def test_delegation_goes_exactly_one_level_deep(self) -> None:
+        assert MAX_DELEGATION_DEPTH == 1

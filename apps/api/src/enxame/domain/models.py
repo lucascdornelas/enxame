@@ -197,6 +197,26 @@ def validate_input_schema(value: dict[str, Any]) -> dict[str, Any]:
 # registration, where the operator can still rename it.
 RESERVED_TOOL_NAMES = frozenset({"search_knowledge_base"})
 
+# The other synthetic name, and a family rather than one entry: every subagent a coordinator
+# holds becomes ``delegate_to_<alias>`` (§3.5.4). A stored tool taking one of those names would
+# be bound alongside the synthetic one — two tools, one name, and the call resolves to whichever
+# the library reached first.
+DELEGATE_TOOL_PREFIX = "delegate_to_"
+
+#: The ceiling on subagents per coordinator (§7).
+#:
+#: Not configurable, and next to ``MEMORY_MAX_CHARS`` rather than in ``Settings`` for the same
+#: reason: above five, the delegation descriptions dominate the prompt and the quality of the
+#: model's choice degrades. That is a failure with no symptom in a log, so a knob to raise it
+#: would be an invitation to raise it without reading why it is here.
+MAX_SUBAGENTS = 5
+
+#: How deep delegation goes (§4.3). One: subagents do not delegate.
+#:
+#: Without the limit the expansion of context and cost is combinatorial and unpredictable (P4),
+#: and a coordinator two levels deep is a bill nobody modelled.
+MAX_DELEGATION_DEPTH = 1
+
 
 class Tool(BaseModel):
     id: str
@@ -352,6 +372,15 @@ class Agent(BaseModel):
     # that writes the next summary names the number it read, so two summarisers finishing at
     # once cannot overwrite each other's work with a version that never saw it.
     memory_summary_runs: int = 0
+    # The agents this one may hand work to (§3.5.4). Empty is the ordinary case, and it is
+    # what decides whether any ``delegate_to_*`` tool is built at all — an agent with no
+    # subagent is not offered a delegation tool it has nowhere to send.
+    #
+    # Depth is 1, so every agent nested in here has an empty list of its own. That is enforced
+    # at registration, where an operator can still fix it, and asserted again when the graph is
+    # built — a row written before the rule existed would otherwise be a combinatorial cost
+    # nobody asked for.
+    subagents: list[Subagent] = Field(default_factory=list)
 
     def system_prompt(self) -> str:
         """The system message, assembled in the order §4.3.1 fixes.
@@ -382,6 +411,36 @@ class Agent(BaseModel):
                 f"{self.memory_summary[:MEMORY_MAX_CHARS]}"
             )
         return "\n\n".join(blocks)
+
+
+class Subagent(BaseModel):
+    """One agent a coordinator may hand a task to, and the two words it is chosen by (§3.5.4).
+
+    **The whole agent, not a reference.** The runtime runs the subagent's own graph inside the
+    coordinator's run — it needs the provider, the model and the tools — and an id here would
+    send the executor back to the database from inside a tool call, on a session that belongs
+    to somebody else.
+
+    **The alias is a tool name.** It is concatenated into ``delegate_to_<alias>`` and handed to
+    a provider, so it is constrained to what a tool name may contain rather than to what reads
+    nicely: a space or a capital there is a call the vendor refuses, discovered inside a run
+    instead of at registration.
+
+    **The hint is a description, and it carries the same weight.** It is the only text the
+    model reads when deciding whether to delegate, exactly as a tool's ``description`` is the
+    only text it reads when deciding whether to call one. A vague hint is a subagent that is
+    never used, or one that is used for everything, and neither failure looks like anything.
+    """
+
+    alias: str = Field(pattern=r"^[a-z0-9_]{1,32}$")
+    task_hint: str = Field(min_length=1)
+    agent: Agent
+
+
+# ``Agent`` names ``Subagent`` in a field and ``Subagent`` names ``Agent`` back. Postponed
+# annotations let both be written; this is what resolves them, and without it the first
+# ``Agent(...)`` raises about an undefined type rather than about anything a caller did.
+Agent.model_rebuild()
 
 
 class DocumentStatus(StrEnum):
