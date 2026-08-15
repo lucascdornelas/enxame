@@ -3,10 +3,12 @@ import { notFound } from "next/navigation";
 
 import { ApiFailure } from "@/components/api-failure";
 import { t } from "@/i18n/dictionaries";
+import { formatCostCents } from "@/i18n/format";
 import { messages } from "@/i18n/server";
 import { ApiError, api, type Agent, type RunPage } from "@/lib/api";
 import { utcStamp } from "@/lib/runs";
 
+import { ResumeButton } from "./resume-button";
 import { RunTrigger } from "./run-trigger";
 
 // The run list changes the moment the trigger below is used, and the build must not need a
@@ -20,7 +22,7 @@ export default async function AgentPage(props: PageProps<"/agents/[id]">) {
   // the browser to reproduce a read this side already does — and the URL version is
   // shareable, survives a reload, and works with the back button for free.
   const cursor = (await props.searchParams).cursor;
-  const { dictionary } = await messages();
+  const { locale, dictionary } = await messages();
   const say = (key: Parameters<typeof t>[1], values?: Parameters<typeof t>[2]) =>
     t(dictionary, key, values);
 
@@ -72,6 +74,41 @@ export default async function AgentPage(props: PageProps<"/agents/[id]">) {
       {agent.guidance && (
         <p className="mt-2 text-sm whitespace-pre-wrap text-foreground/60">{agent.guidance}</p>
       )}
+      {/* The month's spend against the ceiling, and the reason it is stopped if it is. Both
+          here rather than on the list: this is the screen somebody opens after a run, and the
+          spend is a SUM the list deliberately does not compute per row. */}
+      {agent.month_to_date_cents !== null && (
+        <p className="mt-2 text-xs text-foreground/60">
+          {say("agents.spentThisMonth")}:{" "}
+          <span className="font-mono">
+            {agent.monthly_cap_cents === null
+              ? say("agents.noCap", {
+                  spent: formatCostCents(agent.month_to_date_cents, locale),
+                })
+              : say("agents.ofCap", {
+                  spent: formatCostCents(agent.month_to_date_cents, locale),
+                  cap: formatCostCents(agent.monthly_cap_cents, locale),
+                })}
+          </span>
+        </p>
+      )}
+
+      {agent.status === "paused" && (
+        <div className="mt-3 rounded border border-amber-500/40 bg-amber-500/10 p-3 text-sm">
+          <p>
+            {agent.paused_reason === "monthly_cost_cap"
+              ? say("agents.pausedByCap")
+              : say("agents.pausedBecause", { reason: agent.paused_reason ?? "—" })}
+          </p>
+          {agent.paused_reason === "monthly_cost_cap" && (
+            <p className="mt-1 text-xs text-foreground/60">{say("agents.resumeCapHint")}</p>
+          )}
+          <div className="mt-2">
+            <ResumeButton agentId={agent.id} />
+          </div>
+        </div>
+      )}
+
       <p className="mt-2 text-xs text-foreground/50">
         {say("agents.summaryLine", {
           provider: agent.provider,

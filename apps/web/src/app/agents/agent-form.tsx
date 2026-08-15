@@ -108,6 +108,10 @@ function AgentDraft({
   const [provider, setProvider] = useState(initial?.provider ?? choice.provider);
   const [model, setModel] = useState(initial?.model ?? choice.model);
   const [selected, setSelected] = useState<string[]>(initial?.tool_ids ?? []);
+  // A string, because the box is a box and the column is exact. Empty means "no ceiling",
+  // which is distinct from a ceiling of zero — the API takes `null` for the first and `0`
+  // for the second, and turning an empty box into `0` would stop the agent on its first run.
+  const [cap, setCap] = useState(initial?.monthly_cap_cents ?? "");
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
 
@@ -150,6 +154,7 @@ function AgentDraft({
         // answer to what they meant.
         model: model.trim() || defaultModelFor(catalogue, provider),
         tool_ids: selected,
+        monthly_cap_cents: cap.trim() === "" ? null : cap.trim(),
       };
 
       if (initial) {
@@ -166,6 +171,7 @@ function AgentDraft({
         setProvider(choice.provider);
         setModel(choice.model);
         setSelected([]);
+        setCap("");
       }
       router.refresh();
     } catch (thrown) {
@@ -257,6 +263,22 @@ function AgentDraft({
           </select>
           <p className="mt-1 text-xs text-foreground/60">{t("agents.modelHint")}</p>
         </div>
+      </div>
+
+      <div>
+        <label htmlFor={`${fieldId}-cap`} className="block text-sm font-medium">
+          {t("agents.monthlyCap")}
+        </label>
+        <p className="text-xs text-foreground/60">{t("agents.monthlyCapHint")}</p>
+        <input
+          id={`${fieldId}-cap`}
+          type="number"
+          min="0"
+          step="0.0001"
+          className="mt-1 w-full rounded border border-foreground/20 bg-transparent p-2 font-mono text-sm"
+          value={cap}
+          onChange={(event) => setCap(event.target.value)}
+        />
       </div>
 
       <fieldset className="space-y-1">

@@ -13,6 +13,9 @@ function agent(id: string, name: string): Agent {
     model: "gemini-2.5-pro",
     max_iterations: 15,
     status: "active",
+    paused_reason: null,
+    monthly_cap_cents: null,
+    month_to_date_cents: null,
     tool_ids: [],
     created_at: "2026-08-13T00:00:00Z",
   };

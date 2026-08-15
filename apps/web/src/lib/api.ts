@@ -267,6 +267,23 @@ export type Agent = {
   model: string;
   max_iterations: number;
   status: string;
+  /** Why it is not active. `monthly_cost_cap` is the one the interface treats specially. */
+  paused_reason: string | null;
+  /**
+   * The monthly ceiling in cents, or `null` for no ceiling.
+   *
+   * A string, like `Run.cost_cents`, because the column is `NUMERIC` and JSON has one
+   * numeric type: sending it as a number would round a figure that is exact on both sides.
+   */
+  monthly_cap_cents: string | null;
+  /**
+   * What this agent has spent this month — filled in only by `GET /agents/{id}`.
+   *
+   * `null` on a list, and not because nothing was spent: computing it is a `SUM` per agent,
+   * and a catalogue of twenty would be twenty aggregate queries on a screen that is read far
+   * more often than it is acted on.
+   */
+  month_to_date_cents: string | null;
   tool_ids: string[];
   created_at: string;
 };
@@ -274,6 +291,8 @@ export type Agent = {
 export type AgentCreate = {
   name: string;
   objective: string;
+  /** The monthly ceiling in cents. Omitted means no ceiling, which is the default. */
+  monthly_cap_cents?: string | null;
   guidance?: string | null;
   provider?: string;
   model?: string;
@@ -413,6 +432,8 @@ export type AgentPatch = {
   max_iterations?: number;
   tool_ids?: string[];
   knowledge_base_ids?: string[];
+  /** `null` removes the ceiling; omitting the field leaves it as it was. */
+  monthly_cap_cents?: string | null;
   status?: "active" | "paused" | "archived";
   paused_reason?: string | null;
   memory_summary?: string | null;
@@ -513,6 +534,15 @@ export const api = {
     request<Agent>(`/agents/${id}`, { method: "PATCH", body: JSON.stringify(body) }),
   /** Refused with 409 `agent_has_runs` when there is a history; archive it instead. */
   deleteAgent: (id: string) => request<void>(`/agents/${id}`, { method: "DELETE" }),
+  /**
+   * Let a paused agent run again.
+   *
+   * Not the same as `patchAgent({status: "active"})`, and the difference is the whole reason
+   * this route exists: resuming a *cost* pause records an override for the month, without
+   * which the next run sums the same month, finds the same excess, and pauses the agent
+   * again. Idempotent on an agent that is already active.
+   */
+  resumeAgent: (id: string) => request<Agent>(`/agents/${id}/resume`, { method: "POST" }),
   runAgent: (id: string, input: string) =>
     request<Run>(`/agents/${id}/run`, { method: "POST", body: JSON.stringify({ input }) }),
 
@@ -566,6 +596,14 @@ export const api = {
    * unfiltered list in the page showed an agent *nothing at all* as soon as a page of newer
    * runs existed elsewhere, and showed it as an empty history rather than as a truncation.
    */
+  /**
+   * Stop a run that has not finished.
+   *
+   * Exact for a pending run — it can never be claimed afterwards — and best effort for one
+   * already running, which is signalled. A run that finished in between answers 409.
+   */
+  cancelRun: (id: string) => request<Run>(`/runs/${id}/cancel`, { method: "POST" }),
+
   listRuns: (options: { agentId?: string; cursor?: string; limit?: number } = {}) => {
     const query = new URLSearchParams();
     if (options.agentId) query.set("agent_id", options.agentId);

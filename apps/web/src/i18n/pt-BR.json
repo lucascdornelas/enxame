@@ -270,5 +270,16 @@
   "knowledge.embeddingFixed": "O modelo de embedding não pode ser trocado: todo vetor desta base foi calculado por ele.",
   "triggers.edit": "Editar",
   "triggers.editFixed": "O tipo e o agente não podem ser trocados: as execuções que este gatilho já produziu estão ligadas a ele, e trocar qualquer um faria o histórico descrever algo que nunca aconteceu.",
-  "triggers.save": "Salvar"
+  "triggers.save": "Salvar",
+  "agents.monthlyCap": "Teto mensal",
+  "agents.monthlyCapHint": "Em centavos. Vazio, não há teto. Em 80% a execução registra um aviso; em 100% o agente pausa e precisa ser retomado à mão.",
+  "agents.spentThisMonth": "Gasto neste mês",
+  "agents.ofCap": "{spent} de {cap}",
+  "agents.noCap": "{spent} · sem teto",
+  "agents.pausedBecause": "Pausado: {reason}",
+  "agents.pausedByCap": "Pausado: o gasto deste mês atingiu o teto.",
+  "agents.resumeCapHint": "Retomar não diminui o gasto do mês, então também registra que você decidiu continuar — caso contrário a próxima execução pausaria o agente de novo.",
+  "runs.cancel": "Cancelar execução",
+  "runs.cancelling": "Cancelando…",
+  "runs.confirmCancel": "Cancelar esta execução? Uma execução já iniciada é solicitada a parar, o que mata o processo do worker que a atende."
 }

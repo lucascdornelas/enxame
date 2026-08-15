@@ -270,5 +270,16 @@
   "knowledge.embeddingFixed": "The embedding model cannot be changed: every vector in this base was computed by it.",
   "triggers.edit": "Edit",
   "triggers.editFixed": "The type and the agent cannot be changed: the runs this trigger already produced are attached to it, and changing either would make the history describe something that never happened.",
-  "triggers.save": "Save"
+  "triggers.save": "Save",
+  "agents.monthlyCap": "Monthly ceiling",
+  "agents.monthlyCapHint": "In cents. Left empty there is no ceiling. At 80% the run log records a warning; at 100% the agent pauses and has to be resumed by hand.",
+  "agents.spentThisMonth": "Spent this month",
+  "agents.ofCap": "{spent} of {cap}",
+  "agents.noCap": "{spent} · no ceiling",
+  "agents.pausedBecause": "Paused: {reason}",
+  "agents.pausedByCap": "Paused: this month's spend reached the ceiling.",
+  "agents.resumeCapHint": "Resuming does not lower this month's spend, so it also records that you decided to continue — otherwise the next run would pause the agent again.",
+  "runs.cancel": "Cancel run",
+  "runs.cancelling": "Cancelling…",
+  "runs.confirmCancel": "Cancel this run? A run that has already started is asked to stop, which kills the worker process handling it."
 }

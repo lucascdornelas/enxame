@@ -5,7 +5,9 @@ import { useEffect, useState } from "react";
 
 import { useI18n } from "@/i18n/context";
 import type { MessageKey } from "@/i18n/dictionaries";
-import { isRunFinished, type RunStep } from "@/lib/api";
+import { describeFailure } from "@/i18n/errors";
+import { api, isRunFinished, type RunStep } from "@/lib/api";
+import { failureFrom } from "@/lib/forms";
 import { mergeStep, parseStep, stepBody, stepLabel } from "@/lib/runs";
 
 /** What the connection is doing, which is not the same question as what the run is doing. */
@@ -37,6 +39,8 @@ export function Timeline({
   const [steps, setSteps] = useState<RunStep[]>(initialSteps);
   const [status, setStatus] = useState(initialStatus);
   const [connection, setConnection] = useState<Connection>("live");
+  const [cancelling, setCancelling] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
   // Decided once, at mount, and deliberately not re-derived from the prop. The effect below
   // depends on what it reads, so reading `initialStatus` there would tear down the
@@ -80,6 +84,23 @@ export function Timeline({
 
   const waiting = !isRunFinished(status);
 
+  async function cancel() {
+    if (cancelling || !window.confirm(t("runs.confirmCancel"))) return;
+    setCancelling(true);
+    setError(null);
+    try {
+      const run = await api.cancelRun(runId);
+      // Taken from the response rather than waited for on the stream: a cancelled run's
+      // worker is killed, so there may be no `done` frame coming at all.
+      setStatus(run.status);
+      router.refresh();
+    } catch (thrown) {
+      setError(describeFailure(failureFrom(thrown), t));
+    } finally {
+      setCancelling(false);
+    }
+  }
+
   return (
     <section className="mt-6">
       <div className="flex flex-wrap items-center gap-3">
@@ -92,7 +113,23 @@ export function Timeline({
         {waiting && connection === "closed" && (
           <span className="text-xs text-red-600 dark:text-red-400">{t("runs.notFollowing")}</span>
         )}
+        {waiting && (
+          <button
+            type="button"
+            onClick={cancel}
+            disabled={cancelling}
+            className="ml-auto rounded border border-red-600/40 px-3 py-1 text-xs text-red-600 disabled:opacity-50 dark:text-red-400"
+          >
+            {cancelling ? t("runs.cancelling") : t("runs.cancel")}
+          </button>
+        )}
       </div>
+
+      {error && (
+        <p role="alert" className="mt-2 text-sm text-red-600 dark:text-red-400">
+          {error}
+        </p>
+      )}
 
       <ol className="mt-4 space-y-3">
         {steps.map((step) => (
