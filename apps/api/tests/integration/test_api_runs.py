@@ -35,6 +35,7 @@ from enxame.db.base import get_session_factory
 from enxame.db.models import AgentRow, RunRow
 from enxame.db.repositories import RunRepository
 from enxame.domain.events import AgentEvent, StepType
+from enxame.domain.models import RunStatus
 from enxame.services.db_run_store import DbRunStore
 
 pytestmark = pytest.mark.integration
@@ -72,9 +73,7 @@ async def store_step(run_id: uuid.UUID, event: AgentEvent) -> int:
 
 async def finish(run_id: uuid.UUID, status: str = "succeeded") -> None:
     async with get_session_factory()() as session:
-        run = await RunRepository(session).get(run_id)
-        assert run is not None
-        await RunRepository(session).finish(run, status, output="done")
+        await RunRepository(session).finish(run_id, status, output="done")
         await session.commit()
 
 
@@ -244,3 +243,55 @@ async def test_a_reconnecting_client_is_not_sent_the_history_it_has() -> None:
         await bus.close()
 
     assert [f["id"] for f in frames if f["event"] == "step"] == ["3"]
+
+
+# --- the terminal write, and what it must not overwrite ---
+
+
+async def test_a_cancelled_run_is_not_finished_over_by_the_worker_it_killed() -> None:
+    """The cancellation an operator was just told about has to survive the dying worker.
+
+    Cancelling a run in flight writes ``cancelled`` from the API and then revokes the task
+    with ``terminate``. The SIGTERM that reaches the worker raises something descended from
+    ``BaseException``, so no ``except`` in ``RunExecutor`` matches and the ``finally`` writes
+    the default terminal state it starts the run with — ``failed``, carrying the error that
+    says the run reported no outcome. Written unconditionally, that lands *after* the
+    cancellation and replaces it: the API answers ``cancelled`` and the row reads ``failed``
+    a second later, with an error naming nothing the operator did.
+
+    ``_cancel_update`` has refused to overwrite a finished run since Phase 4 — this is the
+    same guarantee from the other side, and the half that was missing.
+    """
+    run = await make_run("running")
+
+    async with get_session_factory()() as session:
+        assert await RunRepository(session).cancel(run.id) is True
+        await session.commit()
+
+    # Exactly what the executor's ``finally`` does with the state it never got to change.
+    async with get_session_factory()() as session:
+        await DbRunStore(session).finish(
+            str(run.id),
+            RunStatus.FAILED,
+            error="the run ended without reporting an outcome",
+        )
+
+    async with get_session_factory()() as session:
+        stored = await RunRepository(session).get(run.id)
+        assert stored is not None
+        assert stored.status == "cancelled"
+        assert stored.error is None
+
+
+async def test_an_ordinary_run_still_records_how_it_ended() -> None:
+    """The guard is on terminal statuses, not on finishing: the ordinary path is untouched."""
+    run = await make_run("running")
+
+    async with get_session_factory()() as session:
+        await DbRunStore(session).finish(str(run.id), RunStatus.SUCCEEDED, output="the answer")
+
+    async with get_session_factory()() as session:
+        stored = await RunRepository(session).get(run.id)
+        assert stored is not None
+        assert stored.status == "succeeded"
+        assert stored.output == "the answer"

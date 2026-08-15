@@ -712,6 +712,30 @@ def _cancel_update(run_id: uuid.UUID) -> Update:
     )
 
 
+def _finish_update(run_id: uuid.UUID, status: str, output: str | None, error: str | None) -> Update:
+    """The statement that ends a run — conditional, and for the mirror of the reason above.
+
+    ``_cancel_update`` refuses to overwrite a run that already finished. This is the same
+    guarantee from the other side, and it is the half that was missing: cancelling a run in
+    flight writes ``cancelled`` here and then revokes the task with ``terminate``. The SIGTERM
+    that reaches the worker raises something descended from ``BaseException``, so no ``except``
+    in ``RunExecutor`` matches it and the ``finally`` writes the default terminal state the run
+    was given on the way in — ``failed``, carrying "the run ended without reporting an
+    outcome". Written unconditionally that landed *after* the cancellation and replaced it:
+    the operator was told ``cancelled`` and the row said ``failed`` a second later, blaming
+    nothing they did.
+
+    The ordinary path is untouched. A run this executor owns is ``running`` when it reaches
+    here, and the one write that happens before the claim — the load failure — is issued
+    against a run still ``pending``.
+    """
+    return (
+        update(RunRow)
+        .where(RunRow.id == run_id, RunRow.status.in_(("pending", "running")))
+        .values(status=status, output=output, error=error, finished_at=datetime.now(UTC))
+    )
+
+
 class RunRepository:
     def __init__(self, session: AsyncSession) -> None:
         self._session = session
@@ -841,13 +865,17 @@ class RunRepository:
         return result.rowcount == 1
 
     async def finish(
-        self, run: RunRow, status: str, output: str | None = None, error: str | None = None
-    ) -> None:
-        run.status = status
-        run.output = output
-        run.error = error
-        run.finished_at = datetime.now(UTC)
-        await self._session.flush()
+        self, run_id: uuid.UUID, status: str, output: str | None = None, error: str | None = None
+    ) -> bool:
+        """Record how a run ended, reporting whether this caller was the one to say so.
+
+        By id and through a statement rather than by mutating a loaded row: the guard in
+        ``_finish_update`` is the point, and an ORM write would have to re-read the status
+        first and then race whoever changed it in between. ``False`` means the run had
+        already reached a terminal state — an ordinary outcome, not a failure.
+        """
+        result = await self._session.execute(_finish_update(run_id, status, output, error))
+        return result.rowcount == 1
 
     async def accumulate_usage(self, run: RunRow, event: AgentEvent, model: str) -> None:
         run.input_tokens += event.usage.input_tokens

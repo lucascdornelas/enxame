@@ -297,31 +297,62 @@ async def test_finish_rolls_the_session_back_before_touching_the_run() -> None:
     await store.finish(str(RUN_ID), RunStatus.SUCCEEDED, output="It was delivered.")
 
     assert session.calls[0] == "rollback"
-    assert session.calls == ["rollback", "get", "flush", "commit"]
+    assert session.calls == ["rollback", "get", "execute", "commit"]
 
 
 async def test_finish_writes_the_terminal_state() -> None:
-    row = make_run_row()
-    store, _ = make_store(rows={RUN_ID: row})
+    """Asserted on the statement rather than on a mutated row, because a statement is what
+    this now issues — and because the clause below is the part worth pinning."""
+    store, session = make_store(rows={RUN_ID: make_run_row()})
 
     await store.finish(str(RUN_ID), RunStatus.FAILED, error="RuntimeError: the provider hung up")
 
-    assert row.status == "failed"
-    assert row.error == "RuntimeError: the provider hung up"
-    assert row.output is None
-    assert row.finished_at is not None
+    params = session.statements[-1].compile().params
+    assert params["status"] == "failed"
+    assert params["error"] == "RuntimeError: the provider hung up"
+    assert params["output"] is None
+    assert params["finished_at"] is not None
+
+
+async def test_finish_refuses_to_overwrite_a_run_that_already_ended() -> None:
+    """The guard, asserted in the statement itself.
+
+    A double answering ``rowcount`` from a flag of its own evaluates no clause at all, so a
+    test that only drove the return value would pass with the ``WHERE`` deleted — which is
+    the mutant the Phase 4 build caught in the cancellation and the reason this asserts on
+    the SQL. What the clause protects is a cancellation: the API writes ``cancelled`` and
+    revokes the task, and the killed worker's ``finally`` arrives here afterwards.
+    """
+    store, session = make_store(rows={RUN_ID: make_run_row()})
+
+    await store.finish(str(RUN_ID), RunStatus.FAILED, error="the run ended without an outcome")
+
+    where = " ".join(str(session.statements[-1]).split())
+    assert "WHERE" in where
+    assert "status IN" in where
+
+
+async def test_finish_says_so_when_the_run_had_already_ended() -> None:
+    """``rowcount`` of zero is an ordinary outcome — a cancellation got there first — and it
+    is worth one line, because the alternative reading of silence is a run finishing twice."""
+    store, _ = make_store(rows={RUN_ID: make_run_row()}, rowcount=0)
+
+    with capture_logs() as logs:
+        await store.finish(str(RUN_ID), RunStatus.FAILED, error="the run ended without an outcome")
+
+    assert [entry["event"] for entry in logs] == ["run.finish_declined"]
 
 
 async def test_finish_records_the_status_as_plain_text() -> None:
     """``status`` is a text column, and ``RunStatus`` is a ``str`` only while it derives
     from one — the day it stops, the column would read ``RunStatus.SUCCEEDED``."""
-    row = make_run_row()
-    store, _ = make_store(rows={RUN_ID: row})
+    store, session = make_store(rows={RUN_ID: make_run_row()})
 
     await store.finish(str(RUN_ID), RunStatus.SUCCEEDED, output="done")
 
-    assert row.status == "succeeded"
-    assert type(row.status) is str
+    status = session.statements[-1].compile().params["status"]
+    assert status == "succeeded"
+    assert type(status) is str
 
 
 async def test_finish_on_a_run_that_is_gone_does_not_raise() -> None:

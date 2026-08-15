@@ -111,5 +111,12 @@ class DbRunStore:
             return
         # ``str(status)`` rather than the enum: the column is text, and a ``StrEnum`` is a
         # ``str`` only for as long as it derives from one.
-        await self._runs.finish(run, str(status), output=output, error=error)
+        written = await self._runs.finish(run.id, str(status), output=output, error=error)
         await self._session.commit()
+        if not written:
+            # The run reached a terminal state without this executor writing it, which is
+            # what a cancellation is: the API records ``cancelled`` and revokes the task, and
+            # what arrives here afterwards is the ``finally`` of a worker being killed. Worth
+            # one line, because the alternative reading — a run finishing twice — is not
+            # something a reader should have to infer from silence.
+            logger.info("run.finish_declined", run_id=run_id, status=str(status))
