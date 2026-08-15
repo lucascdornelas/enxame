@@ -117,6 +117,23 @@ export function BaseActions({ base }: { base: KnowledgeBase }) {
     }
   }
 
+  async function reingest(documentId: string) {
+    if (pending) return;
+    setPending(true);
+    setError(null);
+    try {
+      await api.reingestDocument(id, documentId);
+      // The row goes back to `pending`, which is a status the poll above watches — so the
+      // list starts following it again without anything else being arranged.
+      await load();
+      router.refresh();
+    } catch (thrown) {
+      setError(describeFailure(failureFrom(thrown), t));
+    } finally {
+      setPending(false);
+    }
+  }
+
   async function removeDocument(documentId: string) {
     if (pending) return;
     setPending(true);
@@ -239,11 +256,23 @@ export function BaseActions({ base }: { base: KnowledgeBase }) {
                   <span className="text-xs text-foreground/40">
                     {formatBytes(document.size_bytes, locale)}
                   </span>
+                  {/* Offered on anything a worker is not already holding: the repair for a
+                      failure, and the way to re-read a document whose base changed. */}
+                  {described.tone !== "waiting" && (
+                    <button
+                      type="button"
+                      onClick={() => void reingest(document.id)}
+                      disabled={pending}
+                      className="ml-auto text-xs text-foreground/50 hover:text-foreground disabled:opacity-50"
+                    >
+                      {t("knowledge.reingest")}
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={() => void removeDocument(document.id)}
                     disabled={pending}
-                    className="ml-auto text-xs text-foreground/50 hover:text-red-600 disabled:opacity-50"
+                    className="text-xs text-foreground/50 hover:text-red-600 disabled:opacity-50"
                   >
                     {t("knowledge.removeDocument")}
                   </button>

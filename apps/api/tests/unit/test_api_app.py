@@ -153,6 +153,7 @@ def test_the_routes_are_published_under_the_versioned_prefix(api: ModuleType) ->
         "/api/v1/knowledge-bases/{base_id}",
         "/api/v1/knowledge-bases/{base_id}/documents",
         "/api/v1/knowledge-bases/{base_id}/documents/{document_id}",
+        "/api/v1/knowledge-bases/{base_id}/documents/{document_id}/reingest",
         "/api/v1/knowledge-bases/{base_id}/search",
         "/api/v1/embedding-providers",
         # Outside the versioned prefix on purpose (§6.4): this one is pasted into somebody
@@ -180,6 +181,9 @@ def test_the_routes_are_published_under_the_versioned_prefix(api: ModuleType) ->
     assert set(paths["/api/v1/knowledge-bases/{base_id}"]) == {"patch", "delete"}
     assert set(paths["/api/v1/knowledge-bases/{base_id}/documents"]) == {"get", "post"}
     assert set(paths["/api/v1/knowledge-bases/{base_id}/documents/{document_id}"]) == {"delete"}
+    assert set(paths["/api/v1/knowledge-bases/{base_id}/documents/{document_id}/reingest"]) == {
+        "post"
+    }
     assert set(paths["/api/v1/knowledge-bases/{base_id}/search"]) == {"get"}
     assert set(paths["/api/v1/embedding-providers"]) == {"get"}
     assert set(paths["/hooks/{token}"]) == {"post"}

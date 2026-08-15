@@ -666,6 +666,17 @@ export const api = {
   listEmbeddingProviders: () => request<EmbeddingCatalogue>("/embedding-providers"),
 
   /** Refused with a 409 while an agent still holds the base. */
+  /**
+   * Read a document again, from the file already on the volume.
+   *
+   * The repair for a `worker_lost` ingestion, and the way to re-read a base whose chunking
+   * changed. Refused with 409 `document_in_flight` while a worker already holds it.
+   */
+  reingestDocument: (baseId: string, documentId: string) =>
+    request<KnowledgeDocument>(`/knowledge-bases/${baseId}/documents/${documentId}/reingest`, {
+      method: "POST",
+    }),
+
   patchKnowledgeBase: (id: string, body: KnowledgeBasePatch) =>
     request<KnowledgeBase>(`/knowledge-bases/${id}`, {
       method: "PATCH",

@@ -37,7 +37,7 @@ import structlog
 from croniter import croniter
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from enxame.db.repositories import RunRepository, TriggerRepository
+from enxame.db.repositories import DocumentRepository, RunRepository, TriggerRepository
 from enxame.services.trigger_firing import Publisher, fire
 
 logger = structlog.get_logger(__name__)
@@ -244,4 +244,26 @@ async def sweep_orphan_runs(session: AsyncSession, *, now: datetime, soft_time_l
         # Worth a line even though the recovery is automatic: this only happens when a
         # process died mid-run, and the count is the only signal an operator gets.
         logger.warning("tick.orphans_swept", count=swept, cutoff=cutoff.isoformat())
+    return swept
+
+
+async def sweep_stuck_documents(
+    session: AsyncSession, *, now: datetime, soft_time_limit: int
+) -> int:
+    """End ingestions whose worker died, answering how many were found.
+
+    The document half of ``sweep_orphan_runs``, and the fourth item on the Phase 3
+    verification's list of what to do next. Same multiplier on the cutoff and for the same
+    reason: a document *at* the limit is still being embedded and is about to record its own
+    outcome, and marking it failed from here would race that write.
+
+    ``INGESTION_SOFT_TIME_LIMIT`` rather than the run's, because that is the limit an
+    ingestion actually runs under — thirty minutes against a run's ten (§5.4.1). Passing the
+    run's would sweep a large PDF that is embedding exactly as designed.
+    """
+    cutoff = now - timedelta(seconds=ORPHAN_CUTOFF_MULTIPLIER * soft_time_limit)
+    swept = await DocumentRepository(session).sweep_stuck(cutoff)
+    await session.commit()
+    if swept:
+        logger.warning("tick.documents_swept", count=swept, cutoff=cutoff.isoformat())
     return swept

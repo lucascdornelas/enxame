@@ -292,5 +292,6 @@
   "agents.memoryBuiltFrom": "Built from {runs} runs",
   "agents.confirmForget": "Clear what this agent has learned? The summary, the run count and the timestamp are cleared together, and it starts learning again from the next run.",
   "knowledge.embeddingModel": "Embedding model",
-  "knowledge.embeddingPermanent": "Fixed once the base exists. Every vector is computed by this model and scores from two models are not comparable, so changing it later means deleting the base and uploading everything again. Bases attached to one agent must share it."
+  "knowledge.embeddingPermanent": "Fixed once the base exists. Every vector is computed by this model and scores from two models are not comparable, so changing it later means deleting the base and uploading everything again. Bases attached to one agent must share it.",
+  "knowledge.reingest": "Read again"
 }

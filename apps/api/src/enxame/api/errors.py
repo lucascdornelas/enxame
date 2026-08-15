@@ -100,6 +100,9 @@ class ErrorCode(StrEnum):
     DOCUMENT_TOO_LARGE = "document_too_large"
     DOCUMENTS_PER_BASE_EXCEEDED = "documents_per_base_exceeded"
     INGESTION_NOT_QUEUED = "ingestion_not_queued"
+    # Asked to reprocess a document a worker is already reading. Two ingestions of one file
+    # would write two sets of chunks, and the search would answer with the same passage twice.
+    DOCUMENT_IN_FLIGHT = "document_in_flight"
 
     # --- webhook ingress ----------------------------------------------------------
     WEBHOOK_NOT_FOUND = "webhook_not_found"

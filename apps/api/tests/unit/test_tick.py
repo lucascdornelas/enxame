@@ -23,6 +23,7 @@ from enxame.services.trigger_scheduler import (
     ORPHAN_CUTOFF_MULTIPLIER,
     run_due_schedules,
     sweep_orphan_runs,
+    sweep_stuck_documents,
 )
 
 AGENT_ID = uuid.UUID("0192f0c0-0000-7000-8000-0000000000a1")
@@ -218,3 +219,40 @@ async def test_the_sweep_cutoff_is_computed_from_the_clock_it_was_given():
     (statement,) = session.updates
     cutoff = statement.compile().params["started_at_1"]
     assert cutoff == NOW - timedelta(seconds=ORPHAN_CUTOFF_MULTIPLIER * 300)
+
+
+async def test_a_document_stuck_in_processing_is_swept_too():
+    """The fourth item on the phase 3 verification's list, and the same shape as the runs.
+
+    A worker killed mid-ingestion leaves its document in ``processing`` for ever: the claim
+    takes a document from ``pending`` and nothing else, so no redelivery reclaims it and
+    nothing sweeps it. The runs gained a sweep in Phase 2; the documents did not, and the
+    only recovery was to upload the file again — which nothing on the screen said.
+    """
+    session = FakeSession(swept=1)
+
+    swept = await sweep_stuck_documents(session, now=NOW, soft_time_limit=1800)
+
+    assert swept == 1
+    (statement,) = session.updates
+    compiled = statement.compile()
+    assert compiled.params["status"] == "failed"
+    assert compiled.params["error"] == "worker_lost"
+
+
+async def test_the_document_sweep_reaches_back_two_ingestion_limits():
+    """Two, like the runs, and for the same reason: a document *at* the limit is still being
+    embedded and about to record its own outcome."""
+    session = FakeSession()
+
+    await sweep_stuck_documents(session, now=NOW, soft_time_limit=1800)
+
+    (statement,) = session.updates
+    cutoff = statement.compile().params["created_at_1"]
+    assert cutoff == NOW - timedelta(seconds=ORPHAN_CUTOFF_MULTIPLIER * 1800)
+
+
+async def test_an_idle_document_sweep_writes_nothing_and_says_nothing():
+    session = FakeSession(swept=0)
+
+    assert await sweep_stuck_documents(session, now=NOW, soft_time_limit=1800) == 0

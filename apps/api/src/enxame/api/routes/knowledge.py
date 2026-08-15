@@ -75,6 +75,9 @@ BASE_NOT_FOUND = "knowledge base not found"
 
 #: The columns of a base that are fixed once it holds a single vector (§4.5, D4 of Phase 3).
 EMBEDDING_FIELDS = frozenset({"embedding_provider", "embedding_model", "embedding_dim"})
+
+#: The statuses that mean a worker already holds this document, or is about to.
+IN_FLIGHT_STATUSES = frozenset({str(DocumentStatus.PENDING), str(DocumentStatus.PROCESSING)})
 DOCUMENT_NOT_FOUND = "document not found"
 
 # Stored on the document and returned to the caller, deliberately the same sentence — the row
@@ -398,6 +401,71 @@ async def delete_document(base_id: uuid.UUID, document_id: uuid.UUID, session: S
     await documents.delete(row)
     await session.commit()
     await _remove_files([row])
+
+
+@router.post(
+    "/{base_id}/documents/{document_id}/reingest",
+    response_model=DocumentOut,
+    status_code=status.HTTP_202_ACCEPTED,
+)
+async def reingest_document(
+    base_id: uuid.UUID, document_id: uuid.UUID, session: SessionDep
+) -> DocumentOut:
+    """Read a document again, from the file already on the volume.
+
+    The repair the interface could not offer. Phase 3 shipped with exactly one recovery for a
+    failed ingestion — upload the file again — and that is worse than it sounds: the bytes are
+    already stored and the row already points at them, so a second upload writes a second copy
+    under a second generated name and orphans the first. Nothing on the screen said so either.
+
+    The case it exists for is ``worker_lost``: a process died mid-ingestion, nothing was wrong
+    with the file, and re-reading the same bytes is the whole repair. A ``ready`` document is
+    accepted too — a base whose chunking or embedding model changed is re-read the same way —
+    and the chunks are replaced rather than added to, which is ``ingest_document``'s existing
+    behaviour rather than something this route arranges.
+
+    202 for the reason the upload is 202: what exists when this returns is a row in
+    ``pending``. Refused only while a worker already holds it, because two ingestions of one
+    document write two sets of chunks and the search then answers with the same passage twice.
+    """
+    await _require(session, base_id)
+    documents = DocumentRepository(session)
+    row = await documents.get(document_id)
+    # The base is in the check as well as the id, like the delete: a document addressed
+    # through a base it does not belong to is not found, rather than acted on elsewhere.
+    if row is None or row.knowledge_base_id != base_id:
+        raise ApiError(status.HTTP_404_NOT_FOUND, ErrorCode.DOCUMENT_NOT_FOUND, DOCUMENT_NOT_FOUND)
+
+    if row.status in IN_FLIGHT_STATUSES:
+        raise ApiError(
+            status.HTTP_409_CONFLICT,
+            ErrorCode.DOCUMENT_IN_FLIGHT,
+            f"this document is already {row.status}: wait for it to finish, "
+            "or let the tick sweep it if its worker is gone",
+        )
+
+    row.status = str(DocumentStatus.PENDING)
+    # The old error goes with the status. A row reading ``pending`` beside the reason it
+    # failed last time is a row an operator reads as still broken.
+    row.error = None
+    await session.commit()
+
+    try:
+        enqueue_ingestion(str(document_id))
+    except Exception as exc:
+        # The same recovery the upload makes, and for the same reason: the row is committed
+        # and no worker will ever see it, so ``pending`` here is indistinguishable from a
+        # queue that is merely busy.
+        logger.exception("knowledge.reingestion_not_queued", document_id=str(document_id))
+        await DocumentRepository(session).mark_failed(row.id, INGESTION_NOT_QUEUED)
+        await session.commit()
+        raise ApiError(
+            status.HTTP_503_SERVICE_UNAVAILABLE,
+            ErrorCode.INGESTION_NOT_QUEUED,
+            INGESTION_NOT_QUEUED,
+        ) from exc
+
+    return _document_out(row)
 
 
 @router.get("/{base_id}/search", response_model=SearchResponse)

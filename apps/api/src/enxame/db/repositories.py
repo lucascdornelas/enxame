@@ -931,6 +931,32 @@ def _claim_document_update(document_id: uuid.UUID) -> Update:
     )
 
 
+def _sweep_documents_update(cutoff: datetime) -> Update:
+    """The statement that ends ingestions whose worker is never coming back.
+
+    The document half of ``_sweep_update``, and it exists for exactly the same reason: the
+    claim takes a document from ``pending`` and nothing else, so one left in ``processing``
+    by a killed worker is never reclaimed by any redelivery. The runs gained their sweep in
+    Phase 2; the documents did not, and the only recovery was to upload the file again.
+
+    **The cutoff is measured from ``created_at``, which is the upload and not the claim.**
+    There is no column for when processing started, and adding one would be a migration for a
+    recovery path that runs rarely — so the cutoff is read against a timestamp that is always
+    *earlier* than the one it wants, which makes the sweep fire sooner rather than later. What
+    keeps that safe is which write wins: a document swept while a worker is genuinely still
+    embedding it is marked ``failed`` and then has its real outcome written over the top by
+    that worker. The generous multiplier is what makes the case rare in the first place.
+    """
+    return (
+        update(DocumentRow)
+        .where(
+            DocumentRow.status == str(DocumentStatus.PROCESSING),
+            DocumentRow.created_at < cutoff,
+        )
+        .values(status=str(DocumentStatus.FAILED), error=WORKER_LOST)
+    )
+
+
 class DocumentRepository:
     """Documents and their chunks — the write side of ingestion.
 
@@ -1024,6 +1050,11 @@ class DocumentRepository:
             .where(DocumentRow.id == document_id)
             .values(status=str(DocumentStatus.READY), chunk_count=len(chunks), error=None)
         )
+
+    async def sweep_stuck(self, cutoff: datetime) -> int:
+        """End every ingestion left ``processing`` since before ``cutoff``, answering how many."""
+        result = await self._session.execute(_sweep_documents_update(cutoff))
+        return result.rowcount
 
     async def mark_failed(self, document_id: uuid.UUID, error: str) -> None:
         """Record why this document is not searchable, where the operator will look for it."""

@@ -33,7 +33,11 @@ import structlog
 
 from enxame.config import get_settings
 from enxame.db.base import dispose_engine, get_session_factory
-from enxame.services.trigger_scheduler import run_due_schedules, sweep_orphan_runs
+from enxame.services.trigger_scheduler import (
+    run_due_schedules,
+    sweep_orphan_runs,
+    sweep_stuck_documents,
+)
 from enxame.tasks.celery_app import celery_app
 
 logger = structlog.get_logger(__name__)
@@ -67,10 +71,16 @@ async def _tick() -> None:
             swept = await sweep_orphan_runs(
                 session, now=now, soft_time_limit=settings.run_soft_time_limit
             )
-        if fired or swept:
+            # The document half, on the ingestion's own limit rather than the run's: an
+            # ingestion runs under thirty minutes against a run's ten, and passing the run's
+            # would sweep a large PDF that is embedding exactly as designed.
+            documents = await sweep_stuck_documents(
+                session, now=now, soft_time_limit=settings.ingestion_soft_time_limit
+            )
+        if fired or swept or documents:
             # Silent on an idle tick. This runs 1,440 times a day and a line per tick would
             # bury the ones that say something.
-            logger.info("tick.done", fired=fired, swept=swept)
+            logger.info("tick.done", fired=fired, swept=swept, documents=documents)
     finally:
         await dispose_engine()
 
