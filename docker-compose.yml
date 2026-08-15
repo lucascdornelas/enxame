@@ -113,6 +113,50 @@ services:
     depends_on:
       api: {condition: service_healthy}
 
+  # Tracing (F4.5, D12), behind a profile so it is opt-in: `docker compose --profile tracing
+  # up -d`. Off by default because it is two more containers and a second database for a
+  # question most deployments never ask — and because the platform works without it, which
+  # `adapters.tracing` enforces by building no handler unless the keys are set.
+  #
+  # Self-hosted, which is the whole point of the choice (D12): LangSmith is SaaS and would
+  # send every prompt this platform runs to a third party, which CA1 refuses.
+  #
+  # Its own Postgres rather than the application's. Langfuse owns its schema and migrates it
+  # on start; pointing it at `postgres` would put a second migration story inside the
+  # database this system's own migrations manage, and a `docker compose down -v` would then
+  # be ambiguous about what it destroys.
+  langfuse-db:
+    image: postgres:16-alpine
+    profiles: [tracing]
+    environment:
+      POSTGRES_USER: langfuse
+      POSTGRES_PASSWORD: ${LANGFUSE_DB_PASSWORD:-langfuse}
+      POSTGRES_DB: langfuse
+    volumes: [langfuse_pgdata:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U langfuse"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
+  langfuse:
+    image: langfuse/langfuse:2
+    profiles: [tracing]
+    environment:
+      DATABASE_URL: postgresql://langfuse:${LANGFUSE_DB_PASSWORD:-langfuse}@langfuse-db:5432/langfuse
+      NEXTAUTH_URL: http://localhost:3001
+      NEXTAUTH_SECRET: ${NEXTAUTH_SECRET:-change-me}
+      SALT: ${LANGFUSE_SALT:-change-me}
+      TELEMETRY_ENABLED: "false"
+    # 3001 on the host because 3000 is the interface's. Inside the network it is 3000, which
+    # is what `LANGFUSE_HOST=http://langfuse:3000` in `.env` means.
+    ports: ["3001:3000"]
+    depends_on:
+      langfuse-db: {condition: service_healthy}
+    restart: unless-stopped
+
 volumes:
   pgdata:
   kb_files:
+  langfuse_pgdata:

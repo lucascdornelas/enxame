@@ -48,6 +48,7 @@ from enxame.adapters.embedders import build_embedder
 from enxame.adapters.langgraph_runtime import LangGraphRuntime
 from enxame.adapters.redis_bus import RedisEventBus
 from enxame.adapters.tool_dispatch import build_dispatcher
+from enxame.adapters.tracing import build_callbacks
 from enxame.config import get_settings
 from enxame.db.base import dispose_engine, get_session_factory
 from enxame.services.db_knowledge_search import DbChunkSearch
@@ -102,7 +103,14 @@ async def _run(run_id: str) -> None:
             executor = RunExecutor(
                 store=store,
                 bus=bus,
-                runtime=LangGraphRuntime(dispatcher=dispatcher, searcher=searcher),
+                runtime=LangGraphRuntime(
+                    dispatcher=dispatcher,
+                    searcher=searcher,
+                    # Built here because this is where the environment is. An empty list on
+                    # a deployment that configured no Langfuse, which is exactly "no
+                    # tracing" — see ``adapters.tracing``.
+                    callbacks=build_callbacks(settings),
+                ),
                 # The one Celery type that crosses into the service layer, and it crosses as
                 # an argument rather than as an import: ``services`` may not know what a
                 # broker is. This is what makes ``soft_time_limit_exceeded`` reachable — see

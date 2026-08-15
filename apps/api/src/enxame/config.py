@@ -121,6 +121,18 @@ class Settings(BaseSettings):
     # is allowed to return are the same order of magnitude.
     transform_max_input_bytes: int = 262_144
 
+    # Langfuse (§5.7, D12), and all three are optional together. Tracing answers a question
+    # the timeline cannot — how runs compare, rather than what one run did — and a deployment
+    # that never asks it should not run an exporter.
+    #
+    # ``langfuse_host`` has **no default**, deliberately. Langfuse's own client falls back to
+    # its cloud, and CA1 says nothing leaves the operator's machine unless they choose it: a
+    # default here would make forgetting one line the difference between local telemetry and
+    # every prompt this platform runs being posted to a third party.
+    langfuse_public_key: SecretStr | None = None
+    langfuse_secret_key: SecretStr | None = None
+    langfuse_host: str | None = None
+
     log_level: str = "INFO"
 
     @field_validator("cors_origins", mode="before")

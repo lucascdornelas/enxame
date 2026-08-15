@@ -1,6 +1,6 @@
 # Shortcuts for the compose stack. `make up` needs a `.env`: copy `.env.example` and fill in
 # at least one of ANTHROPIC_API_KEY and GOOGLE_API_KEY.
-.PHONY: up down logs migrate test test-integration test-all lint web check check-all
+.PHONY: up down logs migrate seed test test-integration test-all lint web check check-all
 
 up:
 	docker compose up --build -d
@@ -13,6 +13,13 @@ logs:
 
 migrate:
 	docker compose run --rm migrate
+
+# One of everything the product is made of, so a fresh instance demonstrates something
+# without an operator having to invent a plausible tool first. Idempotent, so running it
+# twice is safe — and the trigger it creates is **disabled**, because a seed that starts
+# firing on somebody else's machine spends their provider quota. See `enxame/seed.py`.
+seed:
+	docker compose run --rm api python -m enxame.seed
 
 # The default suite. Integration tests are deselected by `addopts` in pyproject.toml,
 # so this needs no server and is what runs on every change.

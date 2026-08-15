@@ -57,8 +57,17 @@ class LangGraphRuntime:
         dispatcher: KindExecutor,
         chat_model: BaseChatModel | None = None,
         searcher: KnowledgeSearch | None = None,
+        callbacks: list[Any] | None = None,
     ) -> None:
         self._dispatcher = dispatcher
+        # Tracing, injected rather than resolved here — the same reason
+        # ``RunExecutor.soft_time_limit_exceptions`` is injected. Building it in this
+        # constructor would mean reading ``Settings`` to construct a runtime, so every test
+        # that drives this class with doubles would need a database URL to do it.
+        #
+        # An empty list is exactly "no tracing", which is what a deployment that configured
+        # no Langfuse gets, and it is also what every test gets without asking.
+        self._callbacks = callbacks or []
         # Injected only by tests and by a caller that has already built one; a production
         # run has no model until it has an agent, since the agent names the provider.
         self._chat_model = chat_model
@@ -120,7 +129,9 @@ class LangGraphRuntime:
             "iteration": 0,
         }
 
-        async for chunk in graph.astream(initial, stream_mode="updates"):
+        async for chunk in graph.astream(
+            initial, stream_mode="updates", config={"callbacks": self._callbacks}
+        ):
             for node, update in chunk.items():
                 # Only the model node advances the counter. Carrying the last one over to
                 # the tools node is what files a result under the iteration whose call
