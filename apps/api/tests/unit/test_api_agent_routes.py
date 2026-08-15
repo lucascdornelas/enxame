@@ -20,6 +20,7 @@ the Celery application, which resolves ``Settings``.
 
 from __future__ import annotations
 
+import sys
 import uuid
 from datetime import UTC, datetime
 from decimal import Decimal
@@ -696,6 +697,41 @@ def test_the_route_reaches_celery_through_one_replaceable_function() -> None:
     """
     assert not hasattr(routes, "execute_run")
     assert callable(routes.enqueue_run)
+
+
+def test_the_task_is_published_under_the_run_s_own_id(monkeypatch: pytest.MonkeyPatch) -> None:
+    """What makes a run cancellable, and the one thing about the publish that is not local.
+
+    ``POST /runs/{id}/cancel`` revokes by task id and derives it from the run's id, so a
+    publish that let Celery generate one would leave a run nobody can stop: the row would
+    move to ``cancelled`` while its worker carried on. The two are a pair, and nothing else
+    would notice them coming apart — the cancel route would succeed, revoke an id belonging
+    to no task, and report success.
+
+    Stubbed through ``sys.modules`` rather than by importing the real task, for the reason
+    the test above states: importing ``enxame.tasks.runs`` builds the whole worker runtime.
+    """
+    published: dict[str, Any] = {}
+
+    class FakeTask:
+        @staticmethod
+        def apply_async(args: list[str], task_id: str) -> None:
+            published["args"] = args
+            published["task_id"] = task_id
+
+        @staticmethod
+        def delay(run_id: str) -> None:  # pragma: no cover - the shape this must not use
+            published["delay"] = run_id
+
+    module = ModuleType("enxame.tasks.runs")
+    module.execute_run = FakeTask  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "enxame.tasks.runs", module)
+
+    routes.enqueue_run("0192f0c0-0000-7000-8000-0000000000e1")
+
+    assert published["args"] == ["0192f0c0-0000-7000-8000-0000000000e1"]
+    assert published["task_id"] == "0192f0c0-0000-7000-8000-0000000000e1"
+    assert "delay" not in published
 
 
 async def test_a_link_row_is_written_per_distinct_tool(api: ModuleType) -> None:
