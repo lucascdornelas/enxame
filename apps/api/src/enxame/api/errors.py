@@ -74,6 +74,10 @@ class ErrorCode(StrEnum):
     RUN_NOT_FOUND = "run_not_found"
     RUN_NOT_QUEUED = "run_not_queued"
     CURSOR_INVALID = "cursor_invalid"
+    # A ``month`` parameter that is not ``YYYY-MM``. Refused rather than answered for the
+    # current month: a screen quietly showing a period nobody asked about is worse than an
+    # error.
+    MONTH_INVALID = "month_invalid"
     # Asked to cancel a run that had already reached a terminal state. Not a fault: the thing
     # the operator wanted has happened, by other means.
     RUN_ALREADY_FINISHED = "run_already_finished"

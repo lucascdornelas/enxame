@@ -109,3 +109,27 @@ def month_window(now: datetime) -> tuple[str, datetime, datetime]:
         else datetime(moment.year, moment.month + 1, 1, tzinfo=UTC)
     )
     return f"{moment.year:04d}-{moment.month:02d}", start, end
+
+
+def window_for(month: str) -> tuple[datetime, datetime]:
+    """The half-open interval a ``YYYY-MM`` label covers.
+
+    The inverse of ``month_window``'s first return value, and it exists so a caller can ask
+    about a month that is not the current one — a dashboard showing last month's spend, an
+    invoice being checked. Raises ``ValueError`` on anything that is not a month, which is
+    what lets the route refuse ``2026-13`` rather than quietly answering for today.
+    """
+    year, _, index = month.partition("-")
+    if len(year) != 4 or len(index) != 2 or not (year + index).isdigit():
+        raise ValueError(f"not a month: {month!r} (expected YYYY-MM)")
+    number = int(index)
+    if not 1 <= number <= 12:
+        raise ValueError(f"not a month: {month!r} (month must be 01 to 12)")
+
+    start = datetime(int(year), number, 1, tzinfo=UTC)
+    end = (
+        datetime(int(year) + 1, 1, 1, tzinfo=UTC)
+        if number == 12
+        else datetime(int(year), number + 1, 1, tzinfo=UTC)
+    )
+    return start, end

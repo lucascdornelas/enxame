@@ -474,6 +474,25 @@ export type KnowledgeBasePatch = {
   description?: string;
 };
 
+/** One agent's month, as the dashboard reads it. */
+export type AgentUsage = {
+  id: string;
+  name: string;
+  status: string;
+  /** An entry for every status the domain defines, most of them zero on most months. */
+  runs: Record<string, number>;
+  input_tokens: number;
+  output_tokens: number;
+  cost_cents: string;
+  monthly_cap_cents: string | null;
+};
+
+export type Overview = {
+  month: string;
+  agents: AgentUsage[];
+  totals: { runs: number; input_tokens: number; output_tokens: number; cost_cents: string };
+};
+
 export type KnowledgeBase = {
   id: string;
   name: string;
@@ -574,6 +593,16 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ model }),
     }),
+
+  /**
+   * What ran in a month and what it cost.
+   *
+   * A month rather than a free range, because the ceiling is monthly: a spend measured over
+   * any other window and shown beside a cap is two different numbers in one row. `month` is
+   * `YYYY-MM` and defaults to the current one.
+   */
+  overview: (month?: string) =>
+    request<Overview>(month ? `/stats/overview?month=${encodeURIComponent(month)}` : "/stats/overview"),
 
   listAgents: (options: { includeArchived?: boolean } = {}) =>
     request<{ items: Agent[] }>(

@@ -297,5 +297,16 @@
   "agents.modelTest": "Try this model",
   "agents.modelTesting": "Trying…",
   "agents.modelReachable": "This key reaches it.",
-  "agents.modelTestHint": "The catalogue says what this version can ask for; only the vendor knows what your key is entitled to. Trying it sends one tiny request."
+  "agents.modelTestHint": "The catalogue says what this version can ask for; only the vendor knows what your key is entitled to. Trying it sends one tiny request.",
+  "home.title": "enxame",
+  "home.month": "Month {month}",
+  "home.totalRuns": "Runs",
+  "home.totalCost": "Cost",
+  "home.totalTokens": "Tokens",
+  "home.runs": "runs",
+  "home.failed": "failed",
+  "home.tokens": "tokens",
+  "home.cost": "cost / ceiling",
+  "home.empty": "No agents yet. Register a tool, then an agent that calls it.",
+  "home.costNote": "Priced from the tokens each run reported, at its model's published rates. A model with no entry in the price table reports zero rather than an estimate."
 }

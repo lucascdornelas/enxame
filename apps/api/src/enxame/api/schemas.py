@@ -423,6 +423,50 @@ class ProviderList(BaseModel):
     items: list[ProviderOut]
 
 
+class AgentUsageOut(BaseModel):
+    """One agent's month: how its runs ended, what they cost, and its ceiling.
+
+    ``runs`` is a mapping with an entry for **every** status the domain defines, most of them
+    zero on most months. A table with holes in it reads as a bug, and "no failures" is a fact
+    worth stating rather than an absence to infer.
+    """
+
+    id: str
+    name: str
+    status: str
+    runs: dict[str, int]
+    input_tokens: int
+    output_tokens: int
+    # Strings for the reason every other money field is one: the column is ``NUMERIC`` and
+    # JSON has a single numeric type.
+    cost_cents: str
+    monthly_cap_cents: str | None
+
+
+class OverviewTotals(BaseModel):
+    runs: int
+    input_tokens: int
+    output_tokens: int
+    cost_cents: str
+
+
+class OverviewOut(BaseModel):
+    """The month, every agent in it, and the totals.
+
+    A month rather than an arbitrary range, which is the one shape decision here. The ceiling
+    is monthly (§5.5), so a spend compared against a cap over any other window compares two
+    different things — and the question this screen is opened with is "how much this month".
+
+    The totals are added up from the rows above rather than asked for separately: a second
+    aggregate could disagree with the table under it, over a run written between the two
+    queries, and a dashboard whose total does not match its rows is one nobody trusts again.
+    """
+
+    month: str
+    agents: list[AgentUsageOut]
+    totals: OverviewTotals
+
+
 class ProbeRequest(BaseModel):
     """Which model to try.
 

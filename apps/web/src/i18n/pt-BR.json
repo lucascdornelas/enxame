@@ -297,5 +297,16 @@
   "agents.modelTest": "Testar este modelo",
   "agents.modelTesting": "Testando…",
   "agents.modelReachable": "Esta chave alcança o modelo.",
-  "agents.modelTestHint": "O catálogo diz o que esta versão sabe pedir; só o fornecedor sabe a que a sua chave tem direito. Testar envia uma requisição mínima."
+  "agents.modelTestHint": "O catálogo diz o que esta versão sabe pedir; só o fornecedor sabe a que a sua chave tem direito. Testar envia uma requisição mínima.",
+  "home.title": "enxame",
+  "home.month": "Mês {month}",
+  "home.totalRuns": "Execuções",
+  "home.totalCost": "Custo",
+  "home.totalTokens": "Tokens",
+  "home.runs": "execuções",
+  "home.failed": "falhas",
+  "home.tokens": "tokens",
+  "home.cost": "custo / teto",
+  "home.empty": "Nenhum agente ainda. Cadastre uma ferramenta e depois um agente que a chame.",
+  "home.costNote": "Calculado a partir dos tokens que cada execução reportou, pelas tarifas publicadas do modelo dela. Um modelo sem entrada na tabela de preços reporta zero, e não uma estimativa."
 }

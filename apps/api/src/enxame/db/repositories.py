@@ -15,6 +15,7 @@ routes is what lets the run executor load an agent without going through HTTP.
 from __future__ import annotations
 
 import uuid
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from decimal import Decimal
@@ -433,6 +434,28 @@ class AgentRepository:
             )
         )
         return Decimal(result.scalar_one())
+
+    async def usage_by_agent(self, start: datetime, end: datetime) -> Sequence[Row[Any]]:
+        """One row per ``(agent, status)`` pair with runs in the window.
+
+        Grouped in the database and assembled above, rather than one query per agent: a
+        deployment with twenty agents would otherwise make twenty aggregate queries to draw
+        one table. Pairs with no runs are simply absent — filling them in is the caller's,
+        because a status missing from a table reads as a bug and zero is the honest number.
+        """
+        result = await self._session.execute(
+            select(
+                RunRow.agent_id.label("agent_id"),
+                RunRow.status.label("status"),
+                func.count().label("runs"),
+                func.coalesce(func.sum(RunRow.input_tokens), 0).label("input_tokens"),
+                func.coalesce(func.sum(RunRow.output_tokens), 0).label("output_tokens"),
+                func.coalesce(func.sum(RunRow.cost_cents), 0).label("cost_cents"),
+            )
+            .where(RunRow.created_at >= start, RunRow.created_at < end)
+            .group_by(RunRow.agent_id, RunRow.status)
+        )
+        return result.all()
 
     async def replace_links(
         self,
