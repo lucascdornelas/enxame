@@ -153,15 +153,15 @@ Antes das telas e muito antes de F5.3: a timeline aninhada é interface nova, e 
 
 Um commit por tela. Duas regras invioláveis: **nenhum literal de texto** (tudo por chave de dicionário, os dois idiomas), e **nenhuma mudança de comportamento** — o que muda é a forma.
 
-- [ ] **Task 7 — Casca e painel.** `layout.tsx` (navegação com os dois seletores, idioma e tema), `app/page.tsx` (o painel do mês em `Table` e `Card`), `components/api-failure.tsx`.
+- [x] **Task 7 — Casca e painel.** `65bdbe2`. Header fixo, `TooltipProvider` montado, e a coluna de falhas do painel virou a faixa segmentada — `runBands` em `lib/runs.ts`, com testes. `layout.tsx` (navegação com os dois seletores, idioma e tema), `app/page.tsx` (o painel do mês em `Table` e `Card`), `components/api-failure.tsx`.
 
-- [ ] **Task 8 — Ferramentas.** `tools/page.tsx`, `tool-form.tsx`, `tool-actions.tsx`.
+- [x] **Task 8 — Ferramentas.** `ac6a885`. `ConfirmButton` nasceu aqui, e o `<details>` virou `Collapsible`. `tools/page.tsx`, `tool-form.tsx`, `tool-actions.tsx`.
 
-- [ ] **Task 9 — Agentes.** `agents/page.tsx`, `agent-form.tsx` (376 linhas, a maior), `agent-actions.tsx`, `agents/[id]/*`. O `<select>` de provedor/modelo vira `Select`; o estado arquivado vira `Badge` em vez de `opacity-60`.
+- [x] **Task 9 — Agentes.** `951de36`. Lista, formulário, ações, detalhe, memória, retomada e disparo. `RunStatusBadge` e as tonalidades de desfecho saíram daqui. `agents/page.tsx`, `agent-form.tsx` (376 linhas, a maior), `agent-actions.tsx`, `agents/[id]/*`. O `<select>` de provedor/modelo vira `Select`; o estado arquivado vira `Badge` em vez de `opacity-60`.
 
-- [ ] **Task 10 — Gatilhos e bases.** `triggers/*`, `knowledge-bases/*`.
+- [x] **Task 10 — Gatilhos e bases.** `cb780cd`. `triggers/*`, `knowledge-bases/*`.
 
-- [ ] **Task 11 — Execuções, e o fim do `window.confirm`.** `runs/[id]/page.tsx` e `timeline.tsx`. Toda confirmação — `timeline.tsx:88` e os quatro `*-actions.tsx` — passa a `AlertDialog`. Não é só estética: um diálogo nativo bloqueia a thread e não é estilizável nem traduzível pelo dicionário. Erros de formulário passam a `sonner`.
+- [x] **Task 11 — Execuções, e o fim do `window.confirm`.** `20a3835`. Oito diálogos nativos em cinco arquivos, zero agora. **Desvio:** os erros de formulário **não** foram para `sonner` — um toast some, e recusa de formulário é a mensagem que precisa ficar. O `sonner` foi desinstalado em vez de ficar montado sem uso. `runs/[id]/page.tsx` e `timeline.tsx`. Toda confirmação — `timeline.tsx:88` e os quatro `*-actions.tsx` — passa a `AlertDialog`. Não é só estética: um diálogo nativo bloqueia a thread e não é estilizável nem traduzível pelo dicionário. Erros de formulário passam a `sonner`.
 
 *Demonstrável ao fim do bloco:* as sete telas redesenhadas, nos dois idiomas e nos três estados de tema.
 
