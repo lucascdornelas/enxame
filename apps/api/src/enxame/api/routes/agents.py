@@ -29,6 +29,11 @@ from fastapi.concurrency import run_in_threadpool
 from pydantic import ValidationError
 from sqlalchemy.exc import IntegrityError
 
+from enxame.adapters.chat_models import (
+    ProviderNotConfiguredError,
+    UnsupportedProviderError,
+    probe_model,
+)
 from enxame.api.deps import SessionDep
 from enxame.api.errors import ApiError, ErrorCode
 from enxame.api.schemas import (
@@ -221,6 +226,49 @@ async def _check_links(
         ) from exc
 
 
+async def _check_model_reachable(provider: str, model: str) -> None:
+    """Ask the vendor whether this deployment's key reaches this pair, before storing it.
+
+    ``AgentWrite`` already refuses a provider this deployment holds no key for, and a model
+    the provider does not serve. Neither can answer the question this does: the catalogue in
+    ``adapters.chat_models`` is hand-kept and says what the *code* knows how to ask for, while
+    what a particular key is entitled to is the vendor's to say. The two disagree in practice
+    — the Phase 4 verification found ``gemini-2.5-flash`` in the catalogue, offered by the
+    form, and answered by Google with "no longer available to new users".
+
+    Unchecked, that lands as a 404 inside a worker minutes later, on a run somebody was
+    waiting for, in the vendor's words. It has cost a live run in three phases running. The
+    probe route (§6.1) was Phase 4's answer and is advisory — an operator has to think to
+    press it — so this is where the same question stops being optional.
+
+    **It costs a small paid request, so it is asked only when the pair is being written**: a
+    patch that renames an agent or edits its guidance makes no call. And it is asked before
+    anything is written, which is the difference between a refusal and a stored agent that
+    cannot run.
+
+    A vendor that is merely *down* refuses the edit too. That is the deliberate half: this
+    cannot tell "your key is not entitled to this" from "the vendor is unreachable right now",
+    and of the two possible mistakes, refusing an edit somebody can retry is the cheaper one.
+    """
+    try:
+        await probe_model(provider, model)
+    except (ProviderNotConfiguredError, UnsupportedProviderError):
+        # This deployment's own refusals, which ``AgentWrite`` has already made in its own
+        # words. Re-reporting them here as "unreachable" would send an operator looking at
+        # the vendor for a line missing from `.env`.
+        raise
+    except Exception as exc:
+        # Blind on purpose: every SDK under this raises its own hierarchy, and what the vendor
+        # said is the whole value of the message — it is what tells an operator whether to fix
+        # the name or the key.
+        logger.info("agent.model_unreachable", provider=provider, model=model)
+        raise ApiError(
+            status.HTTP_422_UNPROCESSABLE_CONTENT,
+            ErrorCode.MODEL_UNREACHABLE,
+            f"{provider} refuses {model} for this deployment's key: {type(exc).__name__}: {exc}",
+        ) from exc
+
+
 @router.get("", response_model=AgentList)
 async def list_agents(session: SessionDep, include_archived: bool = False) -> AgentList:
     """Every agent that can still be used, and optionally the ones that cannot.
@@ -238,6 +286,7 @@ async def list_agents(session: SessionDep, include_archived: bool = False) -> Ag
 async def create_agent(payload: AgentCreate, session: SessionDep) -> AgentOut:
     """Register an agent and attach the tools it names."""
     await _check_links(session, payload.tool_ids, payload.knowledge_base_ids)
+    await _check_model_reachable(payload.provider, payload.model)
 
     try:
         row = await AgentRepository(session).create(
@@ -345,6 +394,13 @@ async def patch_agent(agent_id: uuid.UUID, payload: AgentPatch, session: Session
             ) from exc
 
         await _check_links(session, merged.tool_ids, merged.knowledge_base_ids)
+
+        # On the merged pair, and only when this patch touched it. The pair is what a run
+        # builds a client from, so an edit naming only ``model`` is checked against the
+        # provider the agent already had — the same merge the validation above rests on. An
+        # edit that names neither makes no call, because a probe is paid for.
+        if "provider" in written or "model" in written:
+            await _check_model_reachable(merged.provider, merged.model)
 
         for field in (
             "name",

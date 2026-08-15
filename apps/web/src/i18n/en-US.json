@@ -24,6 +24,7 @@
   "error.json.boolean": "a boolean",
   "error.code.agentNotFound": "no such agent",
   "error.code.agentNotActive": "the agent is not active, so it will not run",
+  "error.code.modelUnreachable": "the provider refuses this model for the key this deployment holds — probe it, or choose another",
   "error.code.agentNameTaken": "an agent with that name already exists",
   "error.code.unknownToolIds": "one of the tools named is not registered",
   "error.code.unknownKnowledgeBases": "one of the knowledge bases named is not registered",

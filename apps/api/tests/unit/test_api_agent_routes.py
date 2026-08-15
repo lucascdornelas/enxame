@@ -234,6 +234,24 @@ def api(monkeypatch: pytest.MonkeyPatch) -> ModuleType:
     return main
 
 
+@pytest.fixture(autouse=True)
+def reachable(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, str]]:
+    """Every provider/model pair this file names is reachable unless a test says otherwise.
+
+    The routes ask the vendor before storing a pair, and a unit suite must not open a socket
+    to find that out — so the default here is the answer every other test in this file
+    assumes. The list it hands back is what a test asserts *was* asked, which is the other
+    half: an edit that names no model must not spend a probe at all.
+    """
+    asked: list[tuple[str, str]] = []
+
+    async def reaches(provider: str, model: str) -> None:
+        asked.append((provider, model))
+
+    monkeypatch.setattr(routes, "probe_model", reaches)
+    return asked
+
+
 def client(api: ModuleType, session: FakeSession) -> AsyncClient:
     app = api.create_app()
     app.dependency_overrides[get_session] = lambda: session
@@ -1177,3 +1195,82 @@ class TestTheMonthlyCeiling:
             response = await http.post(f"/api/v1/agents/{AGENT_ID}/resume")
 
         assert response.status_code == 404
+
+
+# --- the catalogue against the key ---
+
+
+async def test_a_model_the_key_cannot_reach_is_refused_at_registration(
+    api: ModuleType, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The fault that cost a live run in three phases running, refused where it is cheap.
+
+    ``PROVIDERS`` is hand-kept and says what the *code* can ask for; what a particular key is
+    entitled to is a question only the vendor answers. Stored unchecked, the answer arrives as
+    a 404 inside a worker, minutes later, in the vendor's words — and the Phase 4 verification
+    found exactly that: ``gemini-2.5-flash`` sits in the catalogue, the form offers it, and the
+    key is refused with "no longer available to new users".
+    """
+
+    async def refuses(provider: str, model: str) -> None:
+        raise RuntimeError("404 NOT_FOUND: this model is no longer available to new users")
+
+    monkeypatch.setattr(routes, "probe_model", refuses)
+    session = FakeSession()
+
+    async with client(api, session) as http:
+        response = await http.post("/api/v1/agents", json={**PAYLOAD, "model": "gemini-2.5-flash"})
+
+    assert response.status_code == 422
+    assert response.json()["code"] == "model_unreachable"
+    # Refused before anything is written: the point of checking here rather than at run time.
+    assert session.added == []
+
+
+async def test_registration_asks_about_the_pair_it_is_about_to_store(
+    api: ModuleType, reachable: list[tuple[str, str]]
+) -> None:
+    async with client(api, FakeSession()) as http:
+        response = await http.post(
+            "/api/v1/agents", json={**PAYLOAD, "provider": "google", "model": "gemini-3.5-flash"}
+        )
+
+    assert response.status_code == 201
+    assert reachable == [("google", "gemini-3.5-flash")]
+
+
+async def test_an_edit_that_names_no_model_spends_no_probe(
+    api: ModuleType, reachable: list[tuple[str, str]]
+) -> None:
+    """A probe is a paid request. Renaming an agent is not a reason to make one."""
+    row = make_agent_row()
+
+    async with client(api, FakeSession(found=row)) as http:
+        response = await http.patch(
+            f"/api/v1/agents/{AGENT_ID}", json={"guidance": "Answer in one sentence."}
+        )
+
+    assert response.status_code == 200
+    assert reachable == []
+
+
+async def test_an_edit_that_names_a_model_is_checked_like_a_registration(
+    api: ModuleType, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The pair is what is checked, not the field that changed — an edit naming only the
+    model is stored beside a provider the agent already had."""
+
+    async def refuses(provider: str, model: str) -> None:
+        raise RuntimeError("404 NOT_FOUND")
+
+    monkeypatch.setattr(routes, "probe_model", refuses)
+    row = make_agent_row()
+
+    async with client(api, FakeSession(found=row)) as http:
+        response = await http.patch(
+            f"/api/v1/agents/{AGENT_ID}", json={"model": "claude-haiku-4-5"}
+        )
+
+    assert response.status_code == 422
+    assert response.json()["code"] == "model_unreachable"
+    assert row.model != "claude-haiku-4-5"

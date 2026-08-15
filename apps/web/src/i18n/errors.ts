@@ -60,6 +60,7 @@ const CODE_MESSAGES: Record<string, MessageKey> = {
   webhook_not_found: "error.code.webhookNotFound",
   webhook_body_too_large: "error.code.webhookBodyTooLarge",
   webhook_body_not_json: "error.code.webhookBodyNotJson",
+  model_unreachable: "error.code.modelUnreachable",
 };
 
 const FIELD_LABELS: Record<string, MessageKey> = {

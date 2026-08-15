@@ -69,6 +69,11 @@ class ErrorCode(StrEnum):
     # Probing spends tokens, so a model the catalogue never offered is refused rather than
     # tried.
     MODEL_NOT_IN_CATALOGUE = "model_not_in_catalogue"
+    # In the catalogue, and refused by the vendor anyway. The catalogue says what the code
+    # knows how to ask for; this is what a particular key turns out to be entitled to, and the
+    # two disagree in practice — the Phase 4 verification found `gemini-2.5-flash` listed,
+    # offered by the form, and answered with "no longer available to new users".
+    MODEL_UNREACHABLE = "model_unreachable"
 
     # --- runs ---------------------------------------------------------------------
     RUN_NOT_FOUND = "run_not_found"

@@ -24,6 +24,7 @@
   "error.json.boolean": "um booleano",
   "error.code.agentNotFound": "agente inexistente",
   "error.code.agentNotActive": "o agente não está ativo, então não vai executar",
+  "error.code.modelUnreachable": "o provedor recusa este modelo para a chave desta instalação — sonde-o, ou escolha outro",
   "error.code.agentNameTaken": "já existe um agente com esse nome",
   "error.code.unknownToolIds": "uma das ferramentas indicadas não está cadastrada",
   "error.code.unknownKnowledgeBases": "uma das bases de conhecimento indicadas não está cadastrada",
