@@ -3,6 +3,19 @@
 import { useRouter } from "next/navigation";
 import { useId, useState, type FormEvent } from "react";
 
+import { Button } from "@/components/ui/button";
+import { Card, CardContent } from "@/components/ui/card";
+import { Checkbox } from "@/components/ui/checkbox";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import { Textarea } from "@/components/ui/textarea";
 import { useI18n } from "@/i18n/context";
 import { describeFailure } from "@/i18n/errors";
 import { api, type Agent, type ProviderCatalogue } from "@/lib/api";
@@ -47,18 +60,17 @@ export function AgentForm({
 
   if (!choice.usable) {
     return (
-      <div
-        role="status"
-        className="rounded border border-amber-500/40 bg-amber-500/10 p-4 text-sm"
-      >
-        <p className="font-medium">{t("agents.noProvider")}</p>
-        <p className="mt-2 text-foreground/70">
-          {t("agents.noProviderWhy")}{" "}
-          {choice.needs.length > 0
-            ? t("agents.noProviderSet", { variables: choice.needs.join(" / ") })
-            : t("agents.noProviderAtAll")}
-        </p>
-      </div>
+      <Card role="status" className="border-amber-500/40 bg-amber-500/10">
+        <CardContent className="space-y-2 text-sm">
+          <p className="font-medium">{t("agents.noProvider")}</p>
+          <p className="text-muted-foreground">
+            {t("agents.noProviderWhy")}{" "}
+            {choice.needs.length > 0
+              ? t("agents.noProviderSet", { variables: choice.needs.join(" / ") })
+              : t("agents.noProviderAtAll")}
+          </p>
+        </CardContent>
+      </Card>
     );
   }
 
@@ -206,171 +218,166 @@ function AgentDraft({
   }
 
   return (
-    <form onSubmit={submit} className="space-y-3 rounded border border-foreground/15 p-4">
-      <div>
-        <label htmlFor={`${fieldId}-name`} className="block text-sm font-medium">
-          {t("field.name")}
-        </label>
-        <input
-          id={`${fieldId}-name`}
-          className="mt-1 w-full rounded border border-foreground/20 bg-transparent p-2"
-          value={name}
-          onChange={(event) => setName(event.target.value)}
-          required
-        />
-      </div>
-
-      <div>
-        <label htmlFor={`${fieldId}-objective`} className="block text-sm font-medium">
-          {t("field.objective")}
-        </label>
-        <p className="text-xs text-foreground/60">{t("agents.objectiveHint")}</p>
-        <textarea
-          id={`${fieldId}-objective`}
-          className="mt-1 w-full rounded border border-foreground/20 bg-transparent p-2"
-          value={objective}
-          onChange={(event) => setObjective(event.target.value)}
-          rows={4}
-          required
-        />
-      </div>
-
-      <div className="grid gap-3 sm:grid-cols-2">
-        <div>
-          <label htmlFor={`${fieldId}-provider`} className="block text-sm font-medium">
-            {t("agents.provider")}
-          </label>
-          <select
-            id={`${fieldId}-provider`}
-            className="mt-1 w-full rounded border border-foreground/20 bg-transparent p-2"
-            value={provider}
-            onChange={(event) => chooseProvider(event.target.value)}
-          >
-            {choice.configured.map((entry) => (
-              <option key={entry.name} value={entry.name}>
-                {entry.name}
-              </option>
-            ))}
-            {/* Disabled rather than absent: the API lists these on purpose, and an operator
-                who cannot find Anthropic in a shorter list has nowhere to read why. */}
-            {choice.unconfigured.map((entry) => (
-              <option key={entry.name} value={entry.name} disabled>
-                {unconfiguredLabel(entry)}
-              </option>
-            ))}
-          </select>
-          {choice.unconfigured.length > 0 && (
-            <p className="mt-1 text-xs text-foreground/60">{t("agents.unconfiguredHint")}</p>
-          )}
-        </div>
-
-        <div>
-          <label htmlFor={`${fieldId}-model`} className="block text-sm font-medium">
-            {t("agents.model")}
-          </label>
-          {/* A select, not a text box, and that is the whole point of the catalogue: a typed
-              model belonging to another provider used to be accepted with a 201 and found as
-              a 404 inside a worker minutes later. The API refuses that pairing now as well —
-              this is the half that stops the interface from offering it. */}
-          <select
-            id={`${fieldId}-model`}
-            className="mt-1 w-full rounded border border-foreground/20 bg-transparent p-2 font-mono text-sm"
-            value={model}
-            onChange={(event) => {
-              setModel(event.target.value);
-              setProbe(null);
-            }}
-            required
-          >
-            {modelsFor(catalogue, provider).map((name) => (
-              <option key={name} value={name}>
-                {name}
-              </option>
-            ))}
-          </select>
-          <div className="mt-1 flex flex-wrap items-center gap-2">
-            {/* On demand, never on load. A probe is a paid request, and probing every model
-                of every provider each time this form renders would be slow and would be a
-                bill — against a mistake that is rare and cheap to check once. */}
-            <button
-              type="button"
-              onClick={tryModel}
-              disabled={probing}
-              className="rounded border border-foreground/20 px-2 py-0.5 text-xs disabled:opacity-50"
-            >
-              {probing ? t("agents.modelTesting") : t("agents.modelTest")}
-            </button>
-            {probe && (
-              <span
-                className={
-                  probe.ok
-                    ? "text-xs text-foreground/60"
-                    : "text-xs text-red-600 dark:text-red-400"
-                }
-              >
-                {probe.detail}
-              </span>
-            )}
-          </div>
-          <p className="mt-1 text-xs text-foreground/60">{t("agents.modelHint")}</p>
-          <p className="mt-1 text-xs text-foreground/50">{t("agents.modelTestHint")}</p>
-        </div>
-      </div>
-
-      <div>
-        <label htmlFor={`${fieldId}-cap`} className="block text-sm font-medium">
-          {t("agents.monthlyCap")}
-        </label>
-        <p className="text-xs text-foreground/60">{t("agents.monthlyCapHint")}</p>
-        <input
-          id={`${fieldId}-cap`}
-          type="number"
-          min="0"
-          step="0.0001"
-          className="mt-1 w-full rounded border border-foreground/20 bg-transparent p-2 font-mono text-sm"
-          value={cap}
-          onChange={(event) => setCap(event.target.value)}
-        />
-      </div>
-
-      <fieldset className="space-y-1">
-        <legend className="text-sm font-medium">{t("nav.tools")}</legend>
-        {tools.length === 0 && (
-          <p className="text-xs text-foreground/60">{t("agents.noToolsHint")}</p>
-        )}
-        {tools.map((tool) => (
-          <label key={tool.id} className="flex items-center gap-2 text-sm">
-            <input
-              type="checkbox"
-              checked={selected.includes(tool.id)}
-              onChange={() => toggle(tool.id)}
+    <Card>
+      <CardContent>
+        <form onSubmit={submit} className="space-y-5">
+          <div className="space-y-2">
+            <Label htmlFor={`${fieldId}-name`}>{t("field.name")}</Label>
+            <Input
+              id={`${fieldId}-name`}
+              value={name}
+              onChange={(event) => setName(event.target.value)}
+              required
             />
-            <span className="font-mono">{tool.name}</span>
-          </label>
-        ))}
-      </fieldset>
+          </div>
 
-      <p className="text-xs text-foreground/60">{t("agents.defaultsNote")}</p>
+          <div className="space-y-2">
+            <Label htmlFor={`${fieldId}-objective`}>{t("field.objective")}</Label>
+            <p className="text-xs text-muted-foreground">{t("agents.objectiveHint")}</p>
+            <Textarea
+              id={`${fieldId}-objective`}
+              value={objective}
+              onChange={(event) => setObjective(event.target.value)}
+              rows={4}
+              required
+            />
+          </div>
 
-      {error && (
-        <p role="alert" className="text-sm text-red-600 dark:text-red-400">
-          {error}
-        </p>
-      )}
+          <div className="grid gap-5 sm:grid-cols-2">
+            <div className="space-y-2">
+              <Label htmlFor={`${fieldId}-provider`}>{t("agents.provider")}</Label>
+              <Select value={provider} onValueChange={chooseProvider}>
+                <SelectTrigger id={`${fieldId}-provider`} className="w-full">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {choice.configured.map((entry) => (
+                    <SelectItem key={entry.name} value={entry.name}>
+                      {entry.name}
+                    </SelectItem>
+                  ))}
+                  {/* Disabled rather than absent: the API lists these on purpose, and an
+                      operator who cannot find Anthropic in a shorter list has nowhere to read
+                      why. */}
+                  {choice.unconfigured.map((entry) => (
+                    <SelectItem key={entry.name} value={entry.name} disabled>
+                      {unconfiguredLabel(entry)}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+              {choice.unconfigured.length > 0 && (
+                <p className="text-xs text-muted-foreground">{t("agents.unconfiguredHint")}</p>
+              )}
+            </div>
 
-      <button
-        type="submit"
-        disabled={pending}
-        className="rounded bg-foreground px-4 py-2 text-background disabled:opacity-50"
-      >
-        {pending
-          ? editing
-            ? t("common.saving")
-            : t("common.creating")
-          : editing
-            ? t("common.save")
-            : t("agents.create")}
-      </button>
-    </form>
+            <div className="space-y-2">
+              <Label htmlFor={`${fieldId}-model`}>{t("agents.model")}</Label>
+              {/* A select, not a text box, and that is the whole point of the catalogue: a
+                  typed model belonging to another provider used to be accepted with a 201 and
+                  found as a 404 inside a worker minutes later. The API refuses that pairing
+                  now as well — this is the half that stops the interface from offering it. */}
+              <Select
+                value={model}
+                onValueChange={(value) => {
+                  setModel(value);
+                  setProbe(null);
+                }}
+              >
+                <SelectTrigger id={`${fieldId}-model`} className="w-full font-mono">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {modelsFor(catalogue, provider).map((name) => (
+                    <SelectItem key={name} value={name} className="font-mono">
+                      {name}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+              <div className="flex flex-wrap items-center gap-2">
+                {/* On demand, never on load. A probe is a paid request, and probing every
+                    model of every provider each time this form renders would be slow and
+                    would be a bill — against a mistake that is rare and cheap to check once.
+                    The API asks the same question on save; this is the half that lets an
+                    operator find out before they have written the rest of the form. */}
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={tryModel}
+                  disabled={probing}
+                >
+                  {probing ? t("agents.modelTesting") : t("agents.modelTest")}
+                </Button>
+                {probe && (
+                  <span
+                    className={`text-xs ${probe.ok ? "text-muted-foreground" : "text-destructive"}`}
+                  >
+                    {probe.detail}
+                  </span>
+                )}
+              </div>
+              <p className="text-xs text-muted-foreground">{t("agents.modelHint")}</p>
+              <p className="text-xs text-muted-foreground">{t("agents.modelTestHint")}</p>
+            </div>
+          </div>
+
+          <div className="space-y-2">
+            <Label htmlFor={`${fieldId}-cap`}>{t("agents.monthlyCap")}</Label>
+            <p className="text-xs text-muted-foreground">{t("agents.monthlyCapHint")}</p>
+            <Input
+              id={`${fieldId}-cap`}
+              type="number"
+              min="0"
+              step="0.0001"
+              className="font-mono tabular-nums"
+              value={cap}
+              onChange={(event) => setCap(event.target.value)}
+            />
+          </div>
+
+          <fieldset className="space-y-2">
+            <legend className="text-sm font-medium">{t("nav.tools")}</legend>
+            {tools.length === 0 && (
+              <p className="text-xs text-muted-foreground">{t("agents.noToolsHint")}</p>
+            )}
+            {tools.map((tool) => (
+              <div key={tool.id} className="flex items-center gap-2">
+                <Checkbox
+                  id={`${fieldId}-tool-${tool.id}`}
+                  checked={selected.includes(tool.id)}
+                  onCheckedChange={() => toggle(tool.id)}
+                />
+                <Label
+                  htmlFor={`${fieldId}-tool-${tool.id}`}
+                  className="font-mono font-normal"
+                >
+                  {tool.name}
+                </Label>
+              </div>
+            ))}
+          </fieldset>
+
+          <p className="text-xs text-muted-foreground">{t("agents.defaultsNote")}</p>
+
+          {error && (
+            <p role="alert" className="text-sm text-destructive">
+              {error}
+            </p>
+          )}
+
+          <Button type="submit" disabled={pending}>
+            {pending
+              ? editing
+                ? t("common.saving")
+                : t("common.creating")
+              : editing
+                ? t("common.save")
+                : t("agents.create")}
+          </Button>
+        </form>
+      </CardContent>
+    </Card>
   );
 }

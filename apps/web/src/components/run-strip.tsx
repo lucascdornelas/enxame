@@ -1,6 +1,6 @@
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { type Dictionary, type MessageKey, t } from "@/i18n/dictionaries";
-import { type RunOutcome, runBands } from "@/lib/runs";
+import { type OutcomeTone, type RunOutcome, outcomeTone, runBands } from "@/lib/runs";
 
 /**
  * A month of one agent's runs, as a bar segmented by how they ended.
@@ -19,21 +19,23 @@ import { type RunOutcome, runBands } from "@/lib/runs";
  */
 
 /**
- * One colour per outcome, and each is an argument.
+ * One fill per tone, and each is an argument.
  *
- * `succeeded` is the foreground rather than a green: it is the ordinary case, and a screen
- * where the ordinary case is coloured teaches an operator to ignore colour. `failed` is the
- * palette's own `destructive`, so it moves with the theme. `exhausted` is amber, which is the
- * word this interface has used for "worth a look, not broken" since Phase 4. The two live
- * states are muted on purpose — they are not outcomes yet, and a run still going is not news.
+ * `ok` is the foreground rather than a green: it is the ordinary case, and a screen where the
+ * ordinary case is coloured teaches an operator to ignore colour. `bad` is the palette's own
+ * `destructive`, so it moves with the theme. `warn` is amber, the word this interface has used
+ * for "worth a look, not broken" since Phase 4. `quiet` covers the states that are not
+ * outcomes yet — a run still going is not news — and they share one band because three shades
+ * of grey in a 6px bar is a distinction nobody can see. The tooltip still names each one.
+ *
+ * By tone rather than by status because `RunStatusBadge` reads the same tones: the day
+ * `exhausted` stops being amber it should stop in both places at once.
  */
-const BAND_COLOURS: Record<RunOutcome, string> = {
-  succeeded: "bg-foreground",
-  failed: "bg-destructive",
-  exhausted: "bg-amber-500",
-  cancelled: "bg-muted-foreground/50",
-  running: "bg-muted-foreground/30",
-  pending: "bg-muted-foreground/20",
+const BAND_FILL: Record<OutcomeTone, string> = {
+  ok: "bg-foreground",
+  bad: "bg-destructive",
+  warn: "bg-amber-500",
+  quiet: "bg-muted-foreground/40",
 };
 
 /**
@@ -81,7 +83,7 @@ export function RunStrip({
         <Tooltip key={band.outcome}>
           <TooltipTrigger asChild>
             <div
-              className={BAND_COLOURS[band.outcome]}
+              className={BAND_FILL[outcomeTone(band.outcome)]}
               // Percentages rather than flex-grow: the widths have to be the shares, and a
               // `flex-1` band would take the space its neighbours did not want.
               style={{ width: `${band.share * 100}%` }}

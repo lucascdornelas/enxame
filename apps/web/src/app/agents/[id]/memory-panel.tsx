@@ -3,6 +3,10 @@
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 
+import { ConfirmButton } from "@/components/confirm-button";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent } from "@/components/ui/card";
 import { useI18n } from "@/i18n/context";
 import { describeFailure } from "@/i18n/errors";
 import { api, type Agent } from "@/lib/api";
@@ -45,69 +49,72 @@ export function MemoryPanel({ agent }: { agent: Agent }) {
   }
 
   return (
-    <section className="mt-6 rounded border border-foreground/15 p-4">
-      <div className="flex flex-wrap items-center gap-3">
-        <h2 className="text-sm font-medium">{t("agents.memory")}</h2>
-        {agent.memory_enabled ? (
-          <span className="rounded bg-foreground/5 px-2 py-0.5 text-xs text-foreground/60">
-            {t("agents.memoryOn")}
-          </span>
-        ) : (
-          <span className="rounded bg-amber-500/20 px-2 py-0.5 text-xs text-amber-700 dark:text-amber-300">
-            {t("agents.memoryOff")}
-          </span>
-        )}
+    <Card className="mt-8">
+      <CardContent className="space-y-3">
+        <div className="flex flex-wrap items-center gap-3">
+          <h2 className="text-sm font-medium">{t("agents.memory")}</h2>
+          {agent.memory_enabled ? (
+            <Badge variant="outline" className="font-normal text-muted-foreground">
+              {t("agents.memoryOn")}
+            </Badge>
+          ) : (
+            // Loud when off, because a switched-off memory is a silent behaviour change: the
+            // stored summary stops reaching the model and nothing on a run says so.
+            <Badge className="border-amber-500/40 bg-amber-500/15 font-normal text-amber-700 dark:text-amber-300">
+              {t("agents.memoryOff")}
+            </Badge>
+          )}
 
-        <button
-          type="button"
-          onClick={() =>
-            void attempt(() =>
-              api.patchAgent(agent.id, { memory_enabled: !agent.memory_enabled }),
-            )
-          }
-          disabled={pending}
-          className="ml-auto rounded border border-foreground/20 px-3 py-1 text-xs disabled:opacity-50"
-        >
-          {agent.memory_enabled ? t("agents.memoryTurnOff") : t("agents.memoryTurnOn")}
-        </button>
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            className="ml-auto"
+            onClick={() =>
+              void attempt(() =>
+                api.patchAgent(agent.id, { memory_enabled: !agent.memory_enabled }),
+              )
+            }
+            disabled={pending}
+          >
+            {agent.memory_enabled ? t("agents.memoryTurnOff") : t("agents.memoryTurnOn")}
+          </Button>
 
-        <button
-          type="button"
-          onClick={() => {
-            if (!window.confirm(t("agents.confirmForget"))) return;
+          <ConfirmButton
+            question={t("agents.confirmForget")}
+            confirmLabel={t("agents.memoryForget")}
             // `null` is the reset the API documents: it clears the summary, the run count
             // and the timestamp together, so the agent does not report a summary of seven
             // runs where there is none.
-            void attempt(() => api.patchAgent(agent.id, { memory_summary: null }));
-          }}
-          disabled={pending || agent.memory_summary === null}
-          className="rounded border border-red-600/40 px-3 py-1 text-xs text-red-600 disabled:opacity-50 dark:text-red-400"
-        >
-          {t("agents.memoryForget")}
-        </button>
-      </div>
+            onConfirm={() => attempt(() => api.patchAgent(agent.id, { memory_summary: null }))}
+            disabled={pending || agent.memory_summary === null}
+          >
+            {t("agents.memoryForget")}
+          </ConfirmButton>
+        </div>
 
-      {agent.memory_summary === null ? (
-        <p className="mt-2 text-sm text-foreground/60">{t("agents.memoryEmpty")}</p>
-      ) : (
-        <>
-          <p className="mt-2 text-xs text-foreground/50">
-            {t("agents.memoryBuiltFrom", { runs: agent.memory_summary_runs })}
-            {agent.memory_updated_at && ` · ${utcStamp(agent.memory_updated_at)}`}
+        {agent.memory_summary === null ? (
+          <p className="text-sm text-muted-foreground">{t("agents.memoryEmpty")}</p>
+        ) : (
+          <>
+            <p className="font-mono text-xs tabular-nums text-muted-foreground">
+              {t("agents.memoryBuiltFrom", { runs: agent.memory_summary_runs })}
+              {agent.memory_updated_at && ` · ${utcStamp(agent.memory_updated_at)}`}
+            </p>
+            {/* Shown as it is stored, whitespace and all: it is text a model wrote and a model
+                reads, and reflowing it would show something other than what the next run gets. */}
+            <pre className="overflow-x-auto rounded-md bg-muted p-3 text-sm whitespace-pre-wrap">
+              {agent.memory_summary}
+            </pre>
+          </>
+        )}
+
+        {error && (
+          <p role="alert" className="text-sm text-destructive">
+            {error}
           </p>
-          {/* Shown as it is stored, whitespace and all: it is text a model wrote and a model
-              reads, and reflowing it would show something other than what the next run gets. */}
-          <pre className="mt-2 overflow-x-auto rounded bg-foreground/5 p-2 text-sm whitespace-pre-wrap">
-            {agent.memory_summary}
-          </pre>
-        </>
-      )}
-
-      {error && (
-        <p role="alert" className="mt-2 text-sm text-red-600 dark:text-red-400">
-          {error}
-        </p>
-      )}
-    </section>
+        )}
+      </CardContent>
+    </Card>
   );
 }

@@ -1,7 +1,12 @@
+import { ArrowLeftIcon, ArrowRightIcon } from "lucide-react";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 
 import { ApiFailure } from "@/components/api-failure";
+import { RunStatusBadge } from "@/components/run-status";
+import { Badge } from "@/components/ui/badge";
+import { Card, CardContent } from "@/components/ui/card";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { t } from "@/i18n/dictionaries";
 import { formatCostCents } from "@/i18n/format";
 import { messages } from "@/i18n/server";
@@ -50,38 +55,46 @@ export default async function AgentPage(props: PageProps<"/agents/[id]">) {
   }
 
   return (
-    <main className="mx-auto w-full max-w-4xl p-8">
-      <Link href="/agents" className="text-sm text-foreground/60 hover:text-foreground">
-        ← {say("nav.agents")}
+    <main className="mx-auto w-full max-w-5xl px-6 py-10">
+      <Link
+        href="/agents"
+        className="inline-flex items-center gap-1.5 text-sm text-muted-foreground transition-colors hover:text-foreground"
+      >
+        <ArrowLeftIcon className="size-3.5" />
+        {say("nav.agents")}
       </Link>
 
-      <div className="mt-2 flex flex-wrap items-center gap-2">
-        <h1 className="text-2xl font-semibold">{agent.name}</h1>
+      <div className="mt-3 flex flex-wrap items-center gap-2">
+        <h1 className="text-2xl font-semibold tracking-tight">{agent.name}</h1>
         {agent.status !== "active" && (
           // The same badge the list carries, for the same reason and one more: the trigger
           // below answers 409 for an agent in this state, and reading that only after
           // clicking sends the operator looking for a fault in the worker.
-          <span
-            className="rounded bg-amber-500/20 px-2 py-0.5 text-xs text-amber-700 dark:text-amber-300"
-            title={say("agents.onlyActiveRuns")}
-          >
-            {agent.status}
-          </span>
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <Badge variant="secondary" className="font-normal">
+                {agent.status}
+              </Badge>
+            </TooltipTrigger>
+            <TooltipContent className="max-w-xs">{say("agents.onlyActiveRuns")}</TooltipContent>
+          </Tooltip>
         )}
-        <span className="ml-auto font-mono text-xs text-foreground/60">{agent.model}</span>
+        <span className="ml-auto font-mono text-xs text-muted-foreground">
+          {agent.provider}/{agent.model}
+        </span>
       </div>
 
-      <p className="mt-2 text-sm whitespace-pre-wrap text-foreground/70">{agent.objective}</p>
+      <p className="mt-3 text-sm whitespace-pre-wrap text-foreground/80">{agent.objective}</p>
       {agent.guidance && (
-        <p className="mt-2 text-sm whitespace-pre-wrap text-foreground/60">{agent.guidance}</p>
+        <p className="mt-2 text-sm whitespace-pre-wrap text-muted-foreground">{agent.guidance}</p>
       )}
       {/* The month's spend against the ceiling, and the reason it is stopped if it is. Both
           here rather than on the list: this is the screen somebody opens after a run, and the
           spend is a SUM the list deliberately does not compute per row. */}
       {agent.month_to_date_cents !== null && (
-        <p className="mt-2 text-xs text-foreground/60">
+        <p className="mt-3 text-xs text-muted-foreground">
           {say("agents.spentThisMonth")}:{" "}
-          <span className="font-mono">
+          <span className="font-mono tabular-nums">
             {agent.monthly_cap_cents === null
               ? say("agents.noCap", {
                   spent: formatCostCents(agent.month_to_date_cents, locale),
@@ -95,22 +108,22 @@ export default async function AgentPage(props: PageProps<"/agents/[id]">) {
       )}
 
       {agent.status === "paused" && (
-        <div className="mt-3 rounded border border-amber-500/40 bg-amber-500/10 p-3 text-sm">
-          <p>
-            {agent.paused_reason === "monthly_cost_cap"
-              ? say("agents.pausedByCap")
-              : say("agents.pausedBecause", { reason: agent.paused_reason ?? "—" })}
-          </p>
-          {agent.paused_reason === "monthly_cost_cap" && (
-            <p className="mt-1 text-xs text-foreground/60">{say("agents.resumeCapHint")}</p>
-          )}
-          <div className="mt-2">
+        <Card className="mt-4 border-amber-500/40 bg-amber-500/10">
+          <CardContent className="space-y-2 text-sm">
+            <p>
+              {agent.paused_reason === "monthly_cost_cap"
+                ? say("agents.pausedByCap")
+                : say("agents.pausedBecause", { reason: agent.paused_reason ?? "—" })}
+            </p>
+            {agent.paused_reason === "monthly_cost_cap" && (
+              <p className="text-xs text-muted-foreground">{say("agents.resumeCapHint")}</p>
+            )}
             <ResumeButton agentId={agent.id} />
-          </div>
-        </div>
+          </CardContent>
+        </Card>
       )}
 
-      <p className="mt-2 text-xs text-foreground/50">
+      <p className="mt-3 text-xs text-muted-foreground">
         {say("agents.summaryLine", {
           provider: agent.provider,
           iterations: agent.max_iterations,
@@ -118,29 +131,36 @@ export default async function AgentPage(props: PageProps<"/agents/[id]">) {
         })}
       </p>
 
-      <div className="mt-6">
+      <div className="mt-8">
         <RunTrigger agentId={agent.id} />
       </div>
 
       <MemoryPanel agent={agent} />
 
-      <h2 className="mt-10 mb-3 text-lg font-medium">{say("agents.runs")}</h2>
+      <h2 className="mt-10 mb-3 text-lg font-medium tracking-tight">{say("agents.runs")}</h2>
       <ul className="space-y-2">
         {page.items.map((run) => (
-          <li key={run.id} className="rounded border border-foreground/15 p-3 text-sm">
-            <div className="flex flex-wrap items-center gap-3">
-              {/* `Link`, not `<a>`: an anchor reloads the document, which throws away the
-                  app's state and re-downloads the bundle on a click between two screens of
-                  the same app. */}
-              <Link href={`/runs/${run.id}`} className="font-mono underline underline-offset-4">
-                {run.id.slice(0, 8)}
-              </Link>
-              <span className="rounded bg-foreground/10 px-2 py-0.5 text-xs">{run.status}</span>
-              <span className="ml-auto text-xs text-foreground/50">
-                {utcStamp(run.created_at)}
-              </span>
-            </div>
-            <p className="mt-2 truncate text-foreground/70">{run.input}</p>
+          <li key={run.id}>
+            <Card className="py-3">
+              <CardContent className="px-4 text-sm">
+                <div className="flex flex-wrap items-center gap-3">
+                  {/* `Link`, not `<a>`: an anchor reloads the document, which throws away the
+                      app's state and re-downloads the bundle on a click between two screens of
+                      the same app. */}
+                  <Link
+                    href={`/runs/${run.id}`}
+                    className="font-mono underline underline-offset-4"
+                  >
+                    {run.id.slice(0, 8)}
+                  </Link>
+                  <RunStatusBadge status={run.status} />
+                  <span className="ml-auto font-mono text-xs tabular-nums text-muted-foreground">
+                    {utcStamp(run.created_at)}
+                  </span>
+                </div>
+                <p className="mt-2 truncate text-muted-foreground">{run.input}</p>
+              </CardContent>
+            </Card>
           </li>
         ))}
       </ul>
@@ -153,23 +173,30 @@ export default async function AgentPage(props: PageProps<"/agents/[id]">) {
           {page.next_cursor && (
             <Link
               href={`/agents/${agent.id}?cursor=${encodeURIComponent(page.next_cursor)}`}
-              className="underline underline-offset-4"
+              className="inline-flex items-center gap-1.5 underline-offset-4 hover:underline"
             >
-              {say("agents.olderRuns")} →
+              {say("agents.olderRuns")}
+              <ArrowRightIcon className="size-3.5" />
             </Link>
           )}
           {cursor && (
-            <Link href={`/agents/${agent.id}`} className="text-foreground/60 underline underline-offset-4">
-              ← {say("agents.newest")}
+            <Link
+              href={`/agents/${agent.id}`}
+              className="inline-flex items-center gap-1.5 text-muted-foreground underline-offset-4 hover:underline"
+            >
+              <ArrowLeftIcon className="size-3.5" />
+              {say("agents.newest")}
             </Link>
           )}
         </div>
       )}
 
       {page.items.length === 0 && (
-        <p className="text-sm text-foreground/60">
-          {cursor ? say("agents.noOlderRuns") : say("agents.neverRan")}
-        </p>
+        <Card>
+          <CardContent className="py-10 text-center text-sm text-muted-foreground">
+            {cursor ? say("agents.noOlderRuns") : say("agents.neverRan")}
+          </CardContent>
+        </Card>
       )}
     </main>
   );

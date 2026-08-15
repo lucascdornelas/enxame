@@ -12,7 +12,15 @@
 import { describe, expect, test } from "vitest";
 
 import type { RunStep } from "./api";
-import { mergeStep, parseStep, runBands, stepBody, stepLabel, utcStamp } from "./runs";
+import {
+  mergeStep,
+  outcomeTone,
+  parseStep,
+  runBands,
+  stepBody,
+  stepLabel,
+  utcStamp,
+} from "./runs";
 
 function step(ordinal: number, overrides: Partial<RunStep> = {}): RunStep {
   return {
@@ -215,5 +223,20 @@ describe("runBands", () => {
 
     expect(total).toBe(4);
     expect(bands).toEqual([{ outcome: "succeeded", count: 1, share: 0.25 }]);
+  });
+});
+
+describe("outcomeTone", () => {
+  test("each outcome has the tone the interface reads it in", () => {
+    expect(outcomeTone("succeeded")).toBe("ok");
+    expect(outcomeTone("failed")).toBe("bad");
+    expect(outcomeTone("exhausted")).toBe("warn");
+    expect(outcomeTone("cancelled")).toBe("quiet");
+  });
+
+  test("a status from a newer API renders as the quietest one", () => {
+    // A run carrying a word this build has never heard of is still a run. Raising here would
+    // take out the screen; claiming a colour would state something nobody checked.
+    expect(outcomeTone("teleported")).toBe("quiet");
   });
 });

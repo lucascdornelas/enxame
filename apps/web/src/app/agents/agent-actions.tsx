@@ -3,6 +3,9 @@
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 
+import { ConfirmButton } from "@/components/confirm-button";
+import { Button } from "@/components/ui/button";
+import { Separator } from "@/components/ui/separator";
 import { useI18n } from "@/i18n/context";
 import { describeFailure } from "@/i18n/errors";
 import { api, type Agent, type ProviderCatalogue } from "@/lib/api";
@@ -27,6 +30,10 @@ import { AgentForm } from "./agent-form";
  * history to protect and archiving it would only move the clutter. The API decides which of
  * the two applies: `DELETE` answers 409 `agent_has_runs` when there is anything to lose, and
  * that refusal is shown rather than swallowed.
+ *
+ * Archiving and deleting are both behind a question; pausing is not. The difference is what a
+ * mistaken click costs: a pause is undone by the button next to it, and the other two are not
+ * undone at all from here.
  */
 export function AgentActions({
   agent,
@@ -63,20 +70,24 @@ export function AgentActions({
   const archived = agent.status === "archived";
 
   return (
-    <div className="mt-3 border-t border-foreground/10 pt-3">
+    <>
+      <Separator className="my-4" />
       <div className="flex flex-wrap gap-2">
-        <button
+        <Button
           type="button"
+          size="sm"
+          variant="outline"
           onClick={() => setEditing((open) => !open)}
-          className="rounded border border-foreground/20 px-3 py-1 text-sm"
           aria-expanded={editing}
         >
           {editing ? t("common.cancel") : t("common.edit")}
-        </button>
+        </Button>
 
         {!archived && (
-          <button
+          <Button
             type="button"
+            size="sm"
+            variant="outline"
             onClick={() =>
               void attempt(() =>
                 api.patchAgent(agent.id, {
@@ -89,67 +100,62 @@ export function AgentActions({
               )
             }
             disabled={pending}
-            className="rounded border border-foreground/20 px-3 py-1 text-sm disabled:opacity-50"
           >
             {paused ? t("agents.resume") : t("agents.pause")}
-          </button>
+          </Button>
         )}
 
         {!archived && (
-          <button
-            type="button"
-            onClick={() => {
-              if (!window.confirm(t("agents.confirmArchive", { name: agent.name }))) return;
-              void attempt(() => api.patchAgent(agent.id, { status: "archived" }));
-            }}
+          <ConfirmButton
+            question={t("agents.confirmArchive", { name: agent.name })}
+            confirmLabel={t("agents.archive")}
+            onConfirm={() => attempt(() => api.patchAgent(agent.id, { status: "archived" }))}
             disabled={pending}
-            className="rounded border border-foreground/20 px-3 py-1 text-sm disabled:opacity-50"
+            variant="outline"
           >
             {t("agents.archive")}
-          </button>
+          </ConfirmButton>
         )}
 
         {archived && (
-          <button
+          <Button
             type="button"
+            size="sm"
+            variant="outline"
             onClick={() => void attempt(() => api.patchAgent(agent.id, { status: "active" }))}
             disabled={pending}
-            className="rounded border border-foreground/20 px-3 py-1 text-sm disabled:opacity-50"
           >
             {t("agents.unarchive")}
-          </button>
+          </Button>
         )}
 
-        <button
-          type="button"
-          onClick={() => {
-            if (!window.confirm(t("agents.confirmDelete", { name: agent.name }))) return;
-            void attempt(() => api.deleteAgent(agent.id));
-          }}
+        <ConfirmButton
+          question={t("agents.confirmDelete", { name: agent.name })}
+          confirmLabel={t("common.delete")}
+          onConfirm={() => attempt(() => api.deleteAgent(agent.id))}
           disabled={pending}
-          className="rounded border border-red-600/40 px-3 py-1 text-sm text-red-600 disabled:opacity-50 dark:text-red-400"
         >
           {t("common.delete")}
-        </button>
+        </ConfirmButton>
       </div>
 
       {editing && (
-        <div className="mt-3">
+        <div className="mt-4">
           <AgentForm
             tools={tools}
             providers={providers}
             initial={agent}
             onDone={() => setEditing(false)}
           />
-          <p className="mt-2 text-xs text-foreground/50">{t("agents.editNoVersioning")}</p>
+          <p className="mt-2 text-xs text-muted-foreground">{t("agents.editNoVersioning")}</p>
         </div>
       )}
 
       {error && (
-        <p role="alert" className="mt-3 text-sm text-red-600 dark:text-red-400">
+        <p role="alert" className="mt-3 text-sm text-destructive">
           {error}
         </p>
       )}
-    </div>
+    </>
   );
 }

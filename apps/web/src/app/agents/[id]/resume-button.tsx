@@ -3,6 +3,7 @@
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 
+import { Button } from "@/components/ui/button";
 import { useI18n } from "@/i18n/context";
 import { describeFailure } from "@/i18n/errors";
 import { api } from "@/lib/api";
@@ -42,16 +43,11 @@ export function ResumeButton({ agentId }: { agentId: string }) {
 
   return (
     <>
-      <button
-        type="button"
-        onClick={resume}
-        disabled={pending}
-        className="rounded border border-foreground/20 px-3 py-1 text-sm disabled:opacity-50"
-      >
+      <Button type="button" size="sm" variant="outline" onClick={resume} disabled={pending}>
         {pending ? t("common.saving") : t("agents.resume")}
-      </button>
+      </Button>
       {error && (
-        <p role="alert" className="mt-2 text-sm text-red-600 dark:text-red-400">
+        <p role="alert" className="mt-2 text-sm text-destructive">
           {error}
         </p>
       )}

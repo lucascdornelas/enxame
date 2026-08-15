@@ -188,3 +188,34 @@ export function runBands(runs: Record<string, number>): { bands: RunBand[]; tota
 
   return { bands, total };
 }
+
+/**
+ * How an outcome should read, in one place because three components ask.
+ *
+ * `ok` is the ordinary case and deliberately not a colour: a screen where success is green
+ * teaches an operator to stop seeing green, and then the one red thing has to compete with it.
+ * `bad` is the palette's `destructive`, `warn` is the amber this interface has used for "worth
+ * a look, not broken" since Phase 4, and `quiet` is for the states that are not outcomes yet.
+ *
+ * A status this build has never heard of answers `quiet` rather than raising: a run carrying a
+ * word from a newer API should render as a run, in the colour that claims least.
+ */
+export type OutcomeTone = "ok" | "bad" | "warn" | "quiet";
+
+const TONES: Record<RunOutcome, OutcomeTone> = {
+  succeeded: "ok",
+  failed: "bad",
+  exhausted: "warn",
+  cancelled: "quiet",
+  running: "quiet",
+  pending: "quiet",
+};
+
+export function outcomeTone(status: string): OutcomeTone {
+  return TONES[status as RunOutcome] ?? "quiet";
+}
+
+/** The dictionary key naming an outcome, plural, as a legend reads it. */
+export function outcomeLabelKey(outcome: RunOutcome): string {
+  return `outcome.${outcome}`;
+}

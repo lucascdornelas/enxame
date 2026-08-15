@@ -3,6 +3,10 @@
 import { useRouter } from "next/navigation";
 import { useId, useState, type FormEvent } from "react";
 
+import { Button } from "@/components/ui/button";
+import { Card, CardContent } from "@/components/ui/card";
+import { Label } from "@/components/ui/label";
+import { Textarea } from "@/components/ui/textarea";
 import { useI18n } from "@/i18n/context";
 import { describeFailure } from "@/i18n/errors";
 import { api } from "@/lib/api";
@@ -50,33 +54,30 @@ export function RunTrigger({ agentId }: { agentId: string }) {
   }
 
   return (
-    <form onSubmit={submit} className="space-y-2 rounded border border-foreground/15 p-4">
-      <label htmlFor={`${fieldId}-input`} className="block text-sm font-medium">
-        {t("agents.runNow")}
-      </label>
-      <p className="text-xs text-foreground/60">{t("agents.runInputHint")}</p>
-      <textarea
-        id={`${fieldId}-input`}
-        className="mt-1 w-full rounded border border-foreground/20 bg-transparent p-2"
-        value={input}
-        onChange={(event) => setInput(event.target.value)}
-        rows={3}
-        required
-      />
+    <Card>
+      <CardContent>
+        <form onSubmit={submit} className="space-y-2">
+          <Label htmlFor={`${fieldId}-input`}>{t("agents.runNow")}</Label>
+          <p className="text-xs text-muted-foreground">{t("agents.runInputHint")}</p>
+          <Textarea
+            id={`${fieldId}-input`}
+            value={input}
+            onChange={(event) => setInput(event.target.value)}
+            rows={3}
+            required
+          />
 
-      {error && (
-        <p role="alert" className="text-sm text-red-600 dark:text-red-400">
-          {error}
-        </p>
-      )}
+          {error && (
+            <p role="alert" className="text-sm text-destructive">
+              {error}
+            </p>
+          )}
 
-      <button
-        type="submit"
-        disabled={pending}
-        className="rounded bg-foreground px-4 py-2 text-background disabled:opacity-50"
-      >
-        {pending ? t("agents.starting") : t("agents.runNow")}
-      </button>
-    </form>
+          <Button type="submit" disabled={pending}>
+            {pending ? t("agents.starting") : t("agents.runNow")}
+          </Button>
+        </form>
+      </CardContent>
+    </Card>
   );
 }
