@@ -12,7 +12,7 @@
 
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 
-import { DELETE, GET, POST } from "./route";
+import { DELETE, GET, PATCH, POST } from "./route";
 
 const API_URL = process.env.API_URL;
 
@@ -68,6 +68,28 @@ describe("what reaches the API", () => {
     // which from a header the client chose.
     expect(text(init(spy).body as ArrayBuffer)).toBe('{"name":"get_order"}');
     expect(headerOf(spy, "content-type")).toBe("application/json");
+  });
+
+  test("a partial edit, under its own verb", async () => {
+    // Every edit the interface makes to something that already exists is a PATCH: archiving
+    // an agent, disabling a trigger, renaming a tool, repointing a base. A verb this file
+    // does not export is answered by Next's own 405 before `forward` runs, so the request
+    // never reaches the API — and the client reports a refusal the API never made, with no
+    // `detail` to explain it because Next's 405 has no body.
+    const spy = respondWith();
+
+    await PATCH(
+      new Request("http://localhost:3000/api/agents/abc", {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ status: "archived" }),
+      }),
+      context("agents", "abc"),
+    );
+
+    expect(spy.mock.calls[0][0]).toBe("http://api:8000/api/v1/agents/abc");
+    expect(init(spy).method).toBe("PATCH");
+    expect(text(init(spy).body as ArrayBuffer)).toBe('{"status":"archived"}');
   });
 
   test("a bodyless method carries no body", async () => {

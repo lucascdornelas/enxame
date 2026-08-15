@@ -77,6 +77,10 @@ export async function POST(request: Request, ctx: RouteContext<"/api/[...proxy]"
   return forward(request, (await ctx.params).proxy);
 }
 
+export async function PATCH(request: Request, ctx: RouteContext<"/api/[...proxy]">) {
+  return forward(request, (await ctx.params).proxy);
+}
+
 export async function DELETE(request: Request, ctx: RouteContext<"/api/[...proxy]">) {
   return forward(request, (await ctx.params).proxy);
 }
