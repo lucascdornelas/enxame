@@ -2,7 +2,26 @@
 @import "tw-animate-css";
 @import "shadcn/tailwind.css";
 
-@custom-variant dark (&:is(.dark *));
+/* Two arms, because there are three theme states and only two of them carry a class.
+ *
+ * The init wrote the first arm alone, which is right for a project whose only dark styling
+ * comes from the tokens. This one is not there yet: the screens written before shadcn use
+ * `dark:` utilities directly — `text-amber-700 dark:text-amber-300` and its like — and with
+ * one arm those stay at their light value on a machine set to dark, over a background the
+ * tokens have already turned dark. Light text rules on a dark surface.
+ *
+ * The second arm goes away when Bloco B has moved the last screen onto tokens. Until then it
+ * is what keeps the interface legible in the state most people never change. */
+@custom-variant dark {
+  &:is(.dark *) {
+    @slot;
+  }
+  @media (prefers-color-scheme: dark) {
+    &:is(:root:not(.light) *) {
+      @slot;
+    }
+  }
+}
 
 @theme inline {
   --color-background: var(--background);
@@ -119,6 +138,59 @@
   --sidebar-accent-foreground: oklch(0.985 0 0);
   --sidebar-border: oklch(1 0 0 / 10%);
   --sidebar-ring: oklch(0.556 0 0);
+}
+
+/* The third state, and the one the interface has been in since Phase 1: no choice recorded,
+   so the operating system decides.
+ *
+ * `.dark` above covers an explicit dark choice, `:root` covers an explicit light one, and
+ * without this block a machine set to dark would render the interface light until somebody
+ * found the switcher — a regression from what the app did before shadcn was installed, whose
+ * `globals.css` had nothing *but* a `prefers-color-scheme` block.
+ *
+ * `:not(.light)` is what makes an explicit light choice win over a dark operating system.
+ * That is why `theme.ts` stamps a class for *both* choices and leaves `system` bare: with
+ * only a `.dark` class to go on, "light" and "system" would be the same markup and this
+ * media query could not tell them apart.
+ *
+ * **This is a copy of `.dark`, and the two have to move together.** Plain CSS cannot share a
+ * declaration block across a media boundary, and the alternative — rewriting the palette into
+ * `light-dark()` pairs — would leave the file in a shape `shadcn add` does not expect, which
+ * is a trade of one maintenance hazard for a worse one. */
+@media (prefers-color-scheme: dark) {
+  :root:not(.light) {
+    --background: oklch(0.145 0 0);
+    --foreground: oklch(0.985 0 0);
+    --card: oklch(0.205 0 0);
+    --card-foreground: oklch(0.985 0 0);
+    --popover: oklch(0.205 0 0);
+    --popover-foreground: oklch(0.985 0 0);
+    --primary: oklch(0.922 0 0);
+    --primary-foreground: oklch(0.205 0 0);
+    --secondary: oklch(0.269 0 0);
+    --secondary-foreground: oklch(0.985 0 0);
+    --muted: oklch(0.269 0 0);
+    --muted-foreground: oklch(0.708 0 0);
+    --accent: oklch(0.269 0 0);
+    --accent-foreground: oklch(0.985 0 0);
+    --destructive: oklch(0.704 0.191 22.216);
+    --border: oklch(1 0 0 / 10%);
+    --input: oklch(1 0 0 / 15%);
+    --ring: oklch(0.556 0 0);
+    --chart-1: oklch(0.87 0 0);
+    --chart-2: oklch(0.556 0 0);
+    --chart-3: oklch(0.439 0 0);
+    --chart-4: oklch(0.371 0 0);
+    --chart-5: oklch(0.269 0 0);
+    --sidebar: oklch(0.205 0 0);
+    --sidebar-foreground: oklch(0.985 0 0);
+    --sidebar-primary: oklch(0.488 0.243 264.376);
+    --sidebar-primary-foreground: oklch(0.985 0 0);
+    --sidebar-accent: oklch(0.269 0 0);
+    --sidebar-accent-foreground: oklch(0.985 0 0);
+    --sidebar-border: oklch(1 0 0 / 10%);
+    --sidebar-ring: oklch(0.556 0 0);
+  }
 }
 
 @layer base {
