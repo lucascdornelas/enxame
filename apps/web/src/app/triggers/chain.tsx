@@ -1,3 +1,5 @@
+import { Badge } from "@/components/ui/badge";
+import { Card, CardContent } from "@/components/ui/card";
 import { t } from "@/i18n/dictionaries";
 import { messages } from "@/i18n/server";
 import type { Agent, Trigger } from "@/lib/api";
@@ -33,40 +35,42 @@ export async function ChainView({
   const cycles = findChainCycles(edges);
 
   return (
-    <section className="mt-8 rounded border border-foreground/15 p-4">
-      <h2 className="text-sm font-medium">{say("triggers.chain")}</h2>
-      <p className="mt-1 text-xs text-foreground/60">
-        {say("triggers.chainIntro", { depth: maxChainDepth })}
-      </p>
-
-      <ul className="mt-3 space-y-1 text-sm">
-        {edges.map((edge) => (
-          <li key={edge.triggerId} className="flex flex-wrap items-center gap-2">
-            <span>{edge.from}</span>
-            <span aria-hidden className="text-foreground/40">
-              →
-            </span>
-            <span>{edge.to}</span>
-            <span className="font-mono text-xs text-foreground/60">
-              {say("triggers.onStatuses", { statuses: edge.onStatus.join(", ") })}
-            </span>
-            {!edge.enabled && (
-              <span className="rounded bg-foreground/10 px-2 py-0.5 text-xs text-foreground/60">
-                {say("triggers.disabledBadge")}
-              </span>
-            )}
-          </li>
-        ))}
-      </ul>
-
-      {cycles.map((cycle) => (
-        <p
-          key={cycle}
-          className="mt-3 rounded border border-amber-500/40 bg-amber-500/10 p-2 text-sm"
-        >
-          {say("triggers.loopWarning", { cycle })}
+    <Card className="mt-8">
+      <CardContent>
+        <h2 className="text-sm font-medium">{say("triggers.chain")}</h2>
+        <p className="mt-1 text-xs text-muted-foreground">
+          {say("triggers.chainIntro", { depth: maxChainDepth })}
         </p>
-      ))}
-    </section>
+
+        <ul className="mt-4 space-y-1.5 text-sm">
+          {edges.map((edge) => (
+            <li key={edge.triggerId} className="flex flex-wrap items-center gap-2">
+              <span>{edge.from}</span>
+              <span aria-hidden className="text-muted-foreground">
+                →
+              </span>
+              <span>{edge.to}</span>
+              <span className="font-mono text-xs text-muted-foreground">
+                {say("triggers.onStatuses", { statuses: edge.onStatus.join(", ") })}
+              </span>
+              {!edge.enabled && (
+                <Badge variant="outline" className="font-normal text-muted-foreground">
+                  {say("triggers.disabledBadge")}
+                </Badge>
+              )}
+            </li>
+          ))}
+        </ul>
+
+        {cycles.map((cycle) => (
+          <p
+            key={cycle}
+            className="mt-4 rounded-md border border-amber-500/40 bg-amber-500/10 p-3 text-sm"
+          >
+            {say("triggers.loopWarning", { cycle })}
+          </p>
+        ))}
+      </CardContent>
+    </Card>
   );
 }

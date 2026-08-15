@@ -3,6 +3,17 @@
 import { useRouter } from "next/navigation";
 import { useId, useState, type FormEvent } from "react";
 
+import { Button } from "@/components/ui/button";
+import { Card, CardContent } from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { useI18n } from "@/i18n/context";
 import { describeFailure } from "@/i18n/errors";
 import { api, type EmbeddingCatalogue, type KnowledgeBase } from "@/lib/api";
@@ -86,94 +97,91 @@ export function BaseForm({
   }
 
   return (
-    <form onSubmit={submit} className="rounded border border-foreground/15 p-4">
-      <h2 className="font-medium">
-        {editing ? t("knowledge.editBase") : t("knowledge.newBase")}
-      </h2>
-      {editing && (
-        <p className="mt-1 text-xs text-foreground/50">{t("knowledge.embeddingFixed")}</p>
-      )}
-
-      <div className="mt-3 grid gap-3 sm:grid-cols-[1fr_2fr]">
-        <div>
-          <label htmlFor={`${fieldId}-name`} className="block text-sm">
-            {t("field.name")}
-          </label>
-          <input
-            id={`${fieldId}-name`}
-            value={name}
-            onChange={(event) => setName(event.target.value)}
-            required
-            className="mt-1 w-full rounded border border-foreground/20 bg-transparent px-2 py-1 text-sm"
-            placeholder={t("knowledge.namePlaceholder")}
-          />
-        </div>
-
-        <div>
-          <label htmlFor={`${fieldId}-description`} className="block text-sm">
-            {t("field.description")}
-          </label>
-          <input
-            id={`${fieldId}-description`}
-            value={description}
-            onChange={(event) => setDescription(event.target.value)}
-            required
-            className="mt-1 w-full rounded border border-foreground/20 bg-transparent px-2 py-1 text-sm"
-            placeholder={t("knowledge.descriptionPlaceholder")}
-          />
-          <p className="mt-1 text-xs text-foreground/60">{t("knowledge.descriptionHint")}</p>
-        </div>
-      </div>
-
-      {embedding && !editing && (
-        <div className="mt-3">
-          <label htmlFor={`${fieldId}-model`} className="block text-sm">
-            {t("knowledge.embeddingModel")}
-          </label>
-          <select
-            id={`${fieldId}-model`}
-            value={model}
-            onChange={(event) => setModel(event.target.value)}
-            className="mt-1 w-full rounded border border-foreground/20 bg-transparent px-2 py-1 font-mono text-xs"
-          >
-            {embedding.items.map((provider) =>
-              provider.models.map((entry) => (
-                <option
-                  key={`${provider.name}/${entry.name}`}
-                  value={`${provider.name}/${entry.name}`}
-                  // Disabled rather than absent, like the chat providers: an operator who
-                  // cannot find OpenAI in a shorter list has nowhere to read why.
-                  disabled={!provider.configured}
-                >
-                  {provider.name}/{entry.name} · {entry.dimensions}d
-                  {provider.configured ? "" : ` — ${provider.key_env_var}`}
-                </option>
-              )),
+    <Card>
+      <CardContent>
+        <form onSubmit={submit} className="space-y-4">
+          <div>
+            <h2 className="font-medium">
+              {editing ? t("knowledge.editBase") : t("knowledge.newBase")}
+            </h2>
+            {editing && (
+              <p className="mt-1 text-xs text-muted-foreground">
+                {t("knowledge.embeddingFixed")}
+              </p>
             )}
-          </select>
-          {/* The warning belongs here, where the decision is made, rather than only on the
-              list where it can be read afterwards. */}
-          <p className="mt-1 text-xs text-amber-700 dark:text-amber-300">
-            {t("knowledge.embeddingPermanent")}
-          </p>
-        </div>
-      )}
+          </div>
 
-      {error && <p className="mt-3 text-sm text-red-600 dark:text-red-400">{error}</p>}
+          <div className="grid gap-4 sm:grid-cols-[1fr_2fr]">
+            <div className="space-y-1.5">
+              <Label htmlFor={`${fieldId}-name`}>{t("field.name")}</Label>
+              <Input
+                id={`${fieldId}-name`}
+                value={name}
+                onChange={(event) => setName(event.target.value)}
+                required
+                placeholder={t("knowledge.namePlaceholder")}
+              />
+            </div>
 
-      <button
-        type="submit"
-        disabled={pending}
-        className="mt-4 rounded bg-foreground px-3 py-1.5 text-sm text-background disabled:opacity-50"
-      >
-        {pending
-          ? editing
-            ? t("common.saving")
-            : t("common.creating")
-          : editing
-            ? t("common.save")
-            : t("knowledge.createBase")}
-      </button>
-    </form>
+            <div className="space-y-1.5">
+              <Label htmlFor={`${fieldId}-description`}>{t("field.description")}</Label>
+              <Input
+                id={`${fieldId}-description`}
+                value={description}
+                onChange={(event) => setDescription(event.target.value)}
+                required
+                placeholder={t("knowledge.descriptionPlaceholder")}
+              />
+              <p className="text-xs text-muted-foreground">{t("knowledge.descriptionHint")}</p>
+            </div>
+          </div>
+
+          {embedding && !editing && (
+            <div className="space-y-1.5">
+              <Label htmlFor={`${fieldId}-model`}>{t("knowledge.embeddingModel")}</Label>
+              <Select value={model} onValueChange={setModel}>
+                <SelectTrigger id={`${fieldId}-model`} className="w-full font-mono text-xs">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {embedding.items.map((provider) =>
+                    provider.models.map((entry) => (
+                      <SelectItem
+                        key={`${provider.name}/${entry.name}`}
+                        value={`${provider.name}/${entry.name}`}
+                        className="font-mono text-xs"
+                        // Disabled rather than absent, like the chat providers: an operator
+                        // who cannot find OpenAI in a shorter list has nowhere to read why.
+                        disabled={!provider.configured}
+                      >
+                        {provider.name}/{entry.name} · {entry.dimensions}d
+                        {provider.configured ? "" : ` — ${provider.key_env_var}`}
+                      </SelectItem>
+                    )),
+                  )}
+                </SelectContent>
+              </Select>
+              {/* The warning belongs here, where the decision is made, rather than only on
+                  the list where it can be read afterwards. */}
+              <p className="text-xs text-amber-700 dark:text-amber-300">
+                {t("knowledge.embeddingPermanent")}
+              </p>
+            </div>
+          )}
+
+          {error && <p className="text-sm text-destructive">{error}</p>}
+
+          <Button type="submit" disabled={pending}>
+            {pending
+              ? editing
+                ? t("common.saving")
+                : t("common.creating")
+              : editing
+                ? t("common.save")
+                : t("knowledge.createBase")}
+          </Button>
+        </form>
+      </CardContent>
+    </Card>
   );
 }

@@ -3,6 +3,11 @@
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useId, useRef, useState, type FormEvent } from "react";
 
+import { ConfirmButton } from "@/components/confirm-button";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
 import { useI18n } from "@/i18n/context";
 import { describeFailure, describeIngestion, describeRefusal } from "@/i18n/errors";
 import { formatBytes, formatScore } from "@/i18n/format";
@@ -20,10 +25,18 @@ import { BaseForm } from "./base-form";
 /** How often to look again while a document is still being worked on. */
 const POLL_MS = 2000;
 
+/**
+ * How an ingestion state reads, in the vocabulary the rest of the interface uses.
+ *
+ * `good` is uncoloured for the reason `RunStatusBadge` gives: a screen that paints the
+ * ordinary case teaches the eye to skip colour, and then the one failure competes with a page
+ * of it. `waiting` borrows the amber this app has meant "worth a look, not broken" by since
+ * Phase 4 — a document still being embedded is not a problem, it is a reason to come back.
+ */
 const TONE_CLASS = {
-  good: "bg-foreground/5 text-foreground/60",
-  bad: "bg-red-500/20 text-red-700 dark:text-red-300",
-  waiting: "bg-amber-500/20 text-amber-700 dark:text-amber-300",
+  good: "text-muted-foreground",
+  bad: "border-destructive/40 bg-destructive/10 text-destructive",
+  waiting: "border-amber-500/40 bg-amber-500/15 text-amber-700 dark:text-amber-300",
 } as const;
 
 /**
@@ -150,11 +163,9 @@ export function BaseActions({ base }: { base: KnowledgeBase }) {
 
   async function removeBase() {
     if (pending) return;
-    // Destructive and irreversible — the documents and their vectors go with it — so it asks
-    // first. It is also the only way to correct a base registered on the wrong embedding
-    // model, which is why the button exists at all.
-    if (!window.confirm(t("knowledge.confirmDeleteBase", { name }))) return;
-
+    // Destructive and irreversible — the documents and their vectors go with it. It is also
+    // the only way to correct a base registered on the wrong embedding model, which is why
+    // the button exists at all. The question in front of it belongs to ConfirmButton.
     setPending(true);
     setError(null);
     try {
@@ -184,137 +195,136 @@ export function BaseActions({ base }: { base: KnowledgeBase }) {
   }
 
   return (
-    <div className="mt-3">
-      <div className="flex flex-wrap items-center gap-3 text-sm">
-        <button
-          type="button"
-          onClick={toggle}
-          className="text-foreground/70 hover:text-foreground"
-        >
+    <div>
+      <div className="flex flex-wrap items-center gap-2">
+        <Button type="button" size="sm" variant="outline" onClick={toggle} aria-expanded={open}>
           {open ? t("knowledge.hideDocuments") : t("knowledge.documents")}
-        </button>
+        </Button>
 
-        <label className="cursor-pointer text-foreground/70 hover:text-foreground">
-          {uploading ? t("knowledge.uploading", { filename: uploading }) : t("knowledge.upload")}
-          <input
-            ref={fileInput}
-            type="file"
-            accept={SUPPORTED_EXTENSIONS.join(",")}
-            disabled={uploading !== null}
-            onChange={(event) => {
-              const file = event.target.files?.[0];
-              if (file) void send(file);
-            }}
-            className="hidden"
-          />
-        </label>
+        {/* A label wrapping a hidden input, rather than a button that clicks one: the file
+            picker only opens from a real user gesture on the input itself. */}
+        <Button type="button" size="sm" variant="outline" asChild>
+          <label className="cursor-pointer">
+            {uploading
+              ? t("knowledge.uploading", { filename: uploading })
+              : t("knowledge.upload")}
+            <input
+              ref={fileInput}
+              type="file"
+              accept={SUPPORTED_EXTENSIONS.join(",")}
+              disabled={uploading !== null}
+              onChange={(event) => {
+                const file = event.target.files?.[0];
+                if (file) void send(file);
+              }}
+              className="hidden"
+            />
+          </label>
+        </Button>
 
-        <button
+        <Button
           type="button"
+          size="sm"
+          variant="outline"
           onClick={() => setEditing((current) => !current)}
-          className="text-foreground/70 hover:text-foreground"
           aria-expanded={editing}
         >
           {editing ? t("common.cancel") : t("common.edit")}
-        </button>
+        </Button>
 
-        <button
-          type="button"
-          onClick={() => void removeBase()}
+        <ConfirmButton
+          question={t("knowledge.confirmDeleteBase", { name })}
+          confirmLabel={t("knowledge.deleteBase")}
+          onConfirm={removeBase}
           disabled={pending}
-          className="text-red-600 hover:underline disabled:opacity-50 dark:text-red-400"
         >
           {t("knowledge.deleteBase")}
-        </button>
+        </ConfirmButton>
       </div>
 
       {editing && (
-        <div className="mt-3">
+        <div className="mt-4">
           <BaseForm initial={base} onDone={() => setEditing(false)} />
         </div>
       )}
 
-      {error && <p className="mt-2 text-sm text-red-600 dark:text-red-400">{error}</p>}
+      {error && <p className="mt-2 text-sm text-destructive">{error}</p>}
 
       {open && (
         <>
-          <ul className="mt-3 space-y-2">
+          <ul className="mt-4 space-y-2">
             {(documents ?? []).map((document) => {
               const described = ingestionOf(document);
               return (
                 <li
                   key={document.id}
-                  className="flex flex-wrap items-center gap-2 rounded border border-foreground/10 px-3 py-2 text-sm"
+                  className="flex flex-wrap items-center gap-2 rounded-md border px-3 py-2 text-sm"
                 >
                   <span className="font-mono">{document.filename}</span>
-                  <span className={`rounded px-2 py-0.5 text-xs ${TONE_CLASS[described.tone]}`}>
+                  <Badge variant="outline" className={`font-normal ${TONE_CLASS[described.tone]}`}>
                     {described.label}
-                  </span>
-                  <span className="text-xs text-foreground/60">
+                  </Badge>
+                  <span className="text-xs text-muted-foreground">
                     {describeIngestion(described.detail, t)}
                   </span>
-                  <span className="text-xs text-foreground/40">
+                  <span className="font-mono text-xs tabular-nums text-muted-foreground">
                     {formatBytes(document.size_bytes, locale)}
                   </span>
                   {/* Offered on anything a worker is not already holding: the repair for a
                       failure, and the way to re-read a document whose base changed. */}
                   {described.tone !== "waiting" && (
-                    <button
+                    <Button
                       type="button"
+                      size="sm"
+                      variant="ghost"
+                      className="ml-auto"
                       onClick={() => void reingest(document.id)}
                       disabled={pending}
-                      className="ml-auto text-xs text-foreground/50 hover:text-foreground disabled:opacity-50"
                     >
                       {t("knowledge.reingest")}
-                    </button>
+                    </Button>
                   )}
-                  <button
+                  <Button
                     type="button"
+                    size="sm"
+                    variant="ghost"
                     onClick={() => void removeDocument(document.id)}
                     disabled={pending}
-                    className="text-xs text-foreground/50 hover:text-red-600 disabled:opacity-50"
                   >
                     {t("knowledge.removeDocument")}
-                  </button>
+                  </Button>
                 </li>
               );
             })}
           </ul>
 
           {documents !== null && documents.length === 0 && (
-            <p className="mt-3 text-sm text-foreground/60">
+            <p className="mt-4 text-sm text-muted-foreground">
               {t("knowledge.noDocuments", { supported: SUPPORTED_EXTENSIONS.join(", ") })}
             </p>
           )}
 
           <form onSubmit={search} className="mt-4 flex flex-wrap items-end gap-2">
-            <div className="min-w-60 flex-1">
-              <label htmlFor={`${fieldId}-query`} className="block text-xs text-foreground/60">
+            <div className="min-w-60 flex-1 space-y-1.5">
+              <Label htmlFor={`${fieldId}-query`} className="text-xs text-muted-foreground">
                 {t("knowledge.searchLabel")}
-              </label>
-              <input
+              </Label>
+              <Input
                 id={`${fieldId}-query`}
                 value={query}
                 onChange={(event) => setQuery(event.target.value)}
-                className="mt-1 w-full rounded border border-foreground/20 bg-transparent px-2 py-1 text-sm"
                 placeholder={t("knowledge.searchPlaceholder")}
               />
             </div>
-            <button
-              type="submit"
-              disabled={searching}
-              className="rounded border border-foreground/20 px-3 py-1.5 text-sm disabled:opacity-50"
-            >
+            <Button type="submit" variant="outline" disabled={searching}>
               {searching ? t("knowledge.searching") : t("knowledge.search")}
-            </button>
+            </Button>
           </form>
 
-          {searchError && (
-            <p className="mt-2 text-sm text-red-600 dark:text-red-400">{searchError}</p>
-          )}
+          {searchError && <p className="mt-2 text-sm text-destructive">{searchError}</p>}
 
           {result && result.hits.length === 0 && (
-            <p className="mt-2 text-sm text-foreground/60">
+            <p className="mt-2 text-sm text-muted-foreground">
               {t("knowledge.noHits", { query: result.query })}
             </p>
           )}
@@ -322,13 +332,12 @@ export function BaseActions({ base }: { base: KnowledgeBase }) {
           {result && result.hits.length > 0 && (
             <ul className="mt-2 space-y-2">
               {result.hits.map((hit, index) => (
-                <li
-                  key={`${hit.document}-${index}`}
-                  className="rounded border border-foreground/10 px-3 py-2 text-sm"
-                >
-                  <div className="flex items-center gap-2 text-xs text-foreground/60">
+                <li key={`${hit.document}-${index}`} className="rounded-md border px-3 py-2 text-sm">
+                  <div className="flex items-center gap-2 text-xs text-muted-foreground">
                     <span className="font-mono">{hit.document}</span>
-                    <span>{formatScore(hit.score, locale)}</span>
+                    <span className="font-mono tabular-nums">
+                      {formatScore(hit.score, locale)}
+                    </span>
                   </div>
                   <p className="mt-1 whitespace-pre-wrap text-foreground/80">{hit.excerpt}</p>
                 </li>

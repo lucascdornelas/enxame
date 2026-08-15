@@ -1,4 +1,7 @@
 import { ApiFailure } from "@/components/api-failure";
+import { Badge } from "@/components/ui/badge";
+import { Card, CardContent, CardHeader } from "@/components/ui/card";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { t } from "@/i18n/dictionaries";
 import { messages } from "@/i18n/server";
 import { api, type EmbeddingCatalogue, type KnowledgeBase } from "@/lib/api";
@@ -33,41 +36,54 @@ export default async function KnowledgeBasesPage() {
   }
 
   return (
-    <main className="mx-auto w-full max-w-4xl p-8">
-      <h1 className="text-2xl font-semibold">{say("knowledge.title")}</h1>
-      <p className="mt-2 mb-6 text-sm text-foreground/60">{say("knowledge.intro")}</p>
+    <main className="mx-auto w-full max-w-5xl px-6 py-10">
+      <h1 className="text-2xl font-semibold tracking-tight">{say("knowledge.title")}</h1>
+      <p className="mt-1 mb-8 text-sm text-muted-foreground">{say("knowledge.intro")}</p>
 
       <BaseForm embedding={embedding} />
 
-      <ul className="mt-8 space-y-3">
+      <ul className="mt-8 space-y-4">
         {bases.map((base) => (
-          <li key={base.id} className="rounded border border-foreground/15 p-4">
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="font-medium">{base.name}</span>
-              <span className="text-xs text-foreground/60">
-                {say("knowledge.documentCount", { count: base.document_count })}
-              </span>
-              {/* Shown, not hidden behind a details toggle: it is the one decision about a
-                  base that cannot be changed. Every vector was computed by this model, and
-                  scores from two models are not comparable — so correcting it means deleting
-                  the base and uploading everything again. */}
-              <span
-                className="rounded bg-foreground/10 px-2 py-0.5 font-mono text-xs"
-                title={say("knowledge.embeddingModelHint")}
-              >
-                {base.embedding_provider}/{base.embedding_model}
-              </span>
-            </div>
+          <li key={base.id}>
+            <Card>
+              <CardHeader className="gap-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="font-medium">{base.name}</span>
+                  <span className="font-mono text-xs tabular-nums text-muted-foreground">
+                    {say("knowledge.documentCount", { count: base.document_count })}
+                  </span>
+                  {/* Shown, not hidden behind a toggle: it is the one decision about a base
+                      that cannot be changed. Every vector was computed by this model, and
+                      scores from two models are not comparable — so correcting it means
+                      deleting the base and uploading everything again. */}
+                  <Tooltip>
+                    <TooltipTrigger asChild>
+                      <Badge variant="outline" className="ml-auto font-mono font-normal">
+                        {base.embedding_provider}/{base.embedding_model}
+                      </Badge>
+                    </TooltipTrigger>
+                    <TooltipContent className="max-w-xs">
+                      {say("knowledge.embeddingModelHint")}
+                    </TooltipContent>
+                  </Tooltip>
+                </div>
+                <p className="text-sm text-muted-foreground">{base.description}</p>
+              </CardHeader>
 
-            <p className="mt-2 text-sm text-foreground/70">{base.description}</p>
-
-            <BaseActions base={base} />
+              <CardContent>
+                <BaseActions base={base} />
+              </CardContent>
+            </Card>
           </li>
         ))}
       </ul>
 
       {bases.length === 0 && (
-        <p className="mt-8 text-sm text-foreground/60">{say("knowledge.empty")}</p>
+        <Card className="mt-8">
+          <CardContent className="py-10 text-center text-sm text-muted-foreground">
+            {say("knowledge.empty")}
+          </CardContent>
+        </Card>
       )}
     </main>
   );

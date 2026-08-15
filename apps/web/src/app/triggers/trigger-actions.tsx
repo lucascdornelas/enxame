@@ -3,6 +3,11 @@
 import { useRouter } from "next/navigation";
 import { useId, useState, type FormEvent } from "react";
 
+import { ConfirmButton } from "@/components/confirm-button";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent } from "@/components/ui/card";
+import { Label } from "@/components/ui/label";
+import { Textarea } from "@/components/ui/textarea";
 import { useI18n } from "@/i18n/context";
 import { describeFailure } from "@/i18n/errors";
 import { api, type Agent, type Trigger } from "@/lib/api";
@@ -79,11 +84,6 @@ export function TriggerActions({ trigger, agents }: { trigger: Trigger; agents: 
 
   async function regenerate() {
     if (pending) return;
-    if (
-      !window.confirm(t("triggers.confirmRegenerate", { name }))
-    ) {
-      return;
-    }
     setPending(true);
     setError(null);
     try {
@@ -98,11 +98,6 @@ export function TriggerActions({ trigger, agents }: { trigger: Trigger; agents: 
 
   async function remove() {
     if (pending) return;
-    if (
-      !window.confirm(t("triggers.confirmDelete", { name }))
-    ) {
-      return;
-    }
     setPending(true);
     setError(null);
     try {
@@ -116,100 +111,103 @@ export function TriggerActions({ trigger, agents }: { trigger: Trigger; agents: 
   }
 
   return (
-    <div className="mt-3 space-y-2">
-      <div className="flex flex-wrap gap-2">
-        <button
+    <>
+      <div className="mt-4 flex flex-wrap gap-2">
+        <Button
           type="button"
+          size="sm"
+          variant="outline"
           onClick={() => setFiring((open) => !open)}
-          className="rounded border border-foreground/20 px-3 py-1 text-sm"
+          aria-expanded={firing}
         >
           {firing ? t("common.cancel") : t("triggers.fireNow")}
-        </button>
-        <button
+        </Button>
+        <Button
           type="button"
+          size="sm"
+          variant="outline"
           onClick={() => setEditing((open) => !open)}
-          className="rounded border border-foreground/20 px-3 py-1 text-sm"
           aria-expanded={editing}
         >
           {editing ? t("common.cancel") : t("common.edit")}
-        </button>
-        <button
-          type="button"
-          onClick={toggle}
-          disabled={pending}
-          className="rounded border border-foreground/20 px-3 py-1 text-sm disabled:opacity-50"
-        >
+        </Button>
+        <Button type="button" size="sm" variant="outline" onClick={toggle} disabled={pending}>
           {enabled ? t("triggers.disable") : t("triggers.enable")}
-        </button>
+        </Button>
         {type === "webhook" && (
-          <button
-            type="button"
-            onClick={regenerate}
+          // Behind a question because it is irreversible in the way that matters: the old URL
+          // stops working the moment the new one exists, and whatever was calling it fails
+          // silently until somebody notices.
+          <ConfirmButton
+            question={t("triggers.confirmRegenerate", { name })}
+            confirmLabel={t("triggers.regenerateToken")}
+            onConfirm={regenerate}
             disabled={pending}
-            className="rounded border border-foreground/20 px-3 py-1 text-sm disabled:opacity-50"
+            variant="outline"
           >
             {t("triggers.regenerateToken")}
-          </button>
+          </ConfirmButton>
         )}
-        <button
-          type="button"
-          onClick={remove}
+        <ConfirmButton
+          question={t("triggers.confirmDelete", { name })}
+          confirmLabel={t("common.delete")}
+          onConfirm={remove}
           disabled={pending}
-          className="rounded border border-red-500/40 px-3 py-1 text-sm text-red-600 disabled:opacity-50 dark:text-red-400"
         >
           {t("common.delete")}
-        </button>
+        </ConfirmButton>
       </div>
 
       {editing && (
-        <TriggerForm agents={agents} initial={trigger} onDone={() => setEditing(false)} />
+        <div className="mt-4">
+          <TriggerForm agents={agents} initial={trigger} onDone={() => setEditing(false)} />
+        </div>
       )}
 
       {firing && (
-        <form onSubmit={fire} className="space-y-2">
-          <label htmlFor={`${fieldId}-payload`} className="block text-xs text-foreground/60">
+        <form onSubmit={fire} className="mt-4 space-y-2">
+          <Label htmlFor={`${fieldId}-payload`} className="text-xs text-muted-foreground">
             {t("triggers.payloadLabel")}
-          </label>
-          <textarea
+          </Label>
+          <Textarea
             id={`${fieldId}-payload`}
-            className="w-full rounded border border-foreground/20 bg-transparent p-2 font-mono text-xs"
+            className="font-mono text-xs"
             value={payload}
             onChange={(event) => setPayload(event.target.value)}
             rows={4}
             spellCheck={false}
           />
-          <button
-            type="submit"
-            disabled={pending}
-            className="rounded bg-foreground px-3 py-1 text-sm text-background disabled:opacity-50"
-          >
+          <Button type="submit" size="sm" disabled={pending}>
             {pending ? t("triggers.firing") : t("triggers.fire")}
-          </button>
+          </Button>
         </form>
       )}
 
       {rotatedUrl && (
-        <div className="rounded border border-amber-500/40 bg-amber-500/10 p-3 text-sm">
-          <p className="font-medium">{t("triggers.newUrlOnce")}</p>
-          <code className="mt-1 block overflow-x-auto rounded bg-foreground/5 p-2 font-mono text-xs">
-            {rotatedUrl}
-          </code>
-          <button
-            type="button"
-            onClick={() => setRotatedUrl(null)}
-            className="mt-2 rounded border border-foreground/20 px-3 py-1 text-xs"
-          >
-            {t("common.dismiss")}
-          </button>
-        </div>
+        <Card className="mt-4 border-amber-500/40 bg-amber-500/10">
+          <CardContent className="space-y-2 text-sm">
+            <p className="font-medium">{t("triggers.newUrlOnce")}</p>
+            <code className="block overflow-x-auto rounded-md bg-background/60 p-2 font-mono text-xs">
+              {rotatedUrl}
+            </code>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              onClick={() => setRotatedUrl(null)}
+            >
+              {t("common.dismiss")}
+            </Button>
+          </CardContent>
+        </Card>
       )}
 
-      {note && <p className="text-sm text-foreground/70">{note}</p>}
+      {note && <p className="mt-3 text-sm text-muted-foreground">{note}</p>}
       {error && (
-        <p role="alert" className="text-sm text-red-600 dark:text-red-400">
+        <p role="alert" className="mt-3 text-sm text-destructive">
           {error}
         </p>
       )}
-    </div>
+    </>
   );
 }

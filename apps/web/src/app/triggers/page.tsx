@@ -1,6 +1,9 @@
 import Link from "next/link";
 
 import { ApiFailure } from "@/components/api-failure";
+import { Badge } from "@/components/ui/badge";
+import { Card, CardContent, CardHeader } from "@/components/ui/card";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { t, type MessageKey } from "@/i18n/dictionaries";
 import { messages } from "@/i18n/server";
 import { api, type Agent, type Trigger } from "@/lib/api";
@@ -9,6 +12,7 @@ import { nextRunLabel } from "@/lib/forms";
 import { ChainView } from "./chain";
 import { TriggerActions } from "./trigger-actions";
 import { TriggerForm } from "./trigger-form";
+import { TriggerTemplate } from "./trigger-template";
 
 // The list changes whenever this page's own form is used, and the schedule column changes
 // once a minute without anybody touching it. A prerendered copy would be wrong before it
@@ -62,119 +66,131 @@ export default async function TriggersPage() {
   }
 
   return (
-    <main className="mx-auto w-full max-w-4xl p-8">
-      <h1 className="text-2xl font-semibold">{say("nav.triggers")}</h1>
-      <p className="mt-2 mb-6 text-sm text-foreground/60">{say("triggers.intro")}</p>
+    <main className="mx-auto w-full max-w-5xl px-6 py-10">
+      <h1 className="text-2xl font-semibold tracking-tight">{say("nav.triggers")}</h1>
+      <p className="mt-1 mb-8 text-sm text-muted-foreground">{say("triggers.intro")}</p>
 
       <TriggerForm agents={agents} />
 
       <ChainView triggers={triggers} agents={agents} />
 
-      <ul className="mt-8 space-y-3">
+      <ul className="mt-8 space-y-4">
         {triggers.map((trigger) => (
-          <li key={trigger.id} className="rounded border border-foreground/15 p-4">
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="rounded bg-foreground/10 px-2 py-0.5 text-xs">{trigger.type}</span>
-              <span className="font-medium">{trigger.name}</span>
-              {trigger.enabled ? (
-                <span className="rounded bg-foreground/5 px-2 py-0.5 text-xs text-foreground/60">
-                  {say("triggers.enabledBadge")}
-                </span>
-              ) : (
-                <span className="rounded bg-amber-500/20 px-2 py-0.5 text-xs text-amber-700 dark:text-amber-300">
-                  {say("triggers.disabledBadge")}
-                </span>
-              )}
-              {pausedTarget(agents, trigger) && (
-                // Loud, and never absent: the trigger is otherwise indistinguishable from a
-                // working one right up to the moment somebody asks why it produced nothing.
-                <span
-                  className="rounded bg-amber-500/20 px-2 py-0.5 text-xs text-amber-700 dark:text-amber-300"
-                  title={say("triggers.pausedTargetHint")}
-                >
-                  {say("triggers.pausedTarget")}
-                </span>
-              )}
-            </div>
+          <li key={trigger.id}>
+            <Card>
+              <CardHeader className="gap-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="font-medium">{trigger.name}</span>
+                  <Badge variant="outline" className="font-mono font-normal">
+                    {trigger.type}
+                  </Badge>
+                  {/* Only the off state gets a badge. A trigger that is on is what every
+                      other row already is, and a badge on every row is a badge nobody
+                      reads — leaving the one that means "this fires nothing" to compete. */}
+                  {!trigger.enabled && (
+                    <Badge className="border-amber-500/40 bg-amber-500/15 font-normal text-amber-700 dark:text-amber-300">
+                      {say("triggers.disabledBadge")}
+                    </Badge>
+                  )}
+                  {pausedTarget(agents, trigger) && (
+                    // Loud, and never absent: the trigger is otherwise indistinguishable from
+                    // a working one right up to the moment somebody asks why it produced
+                    // nothing.
+                    <Tooltip>
+                      <TooltipTrigger asChild>
+                        <Badge className="border-amber-500/40 bg-amber-500/15 font-normal text-amber-700 dark:text-amber-300">
+                          {say("triggers.pausedTarget")}
+                        </Badge>
+                      </TooltipTrigger>
+                      <TooltipContent className="max-w-xs">
+                        {say("triggers.pausedTargetHint")}
+                      </TooltipContent>
+                    </Tooltip>
+                  )}
+                </div>
+                <p className="text-sm text-muted-foreground">{say(TYPE_BLURB[trigger.type])}</p>
+              </CardHeader>
 
-            <p className="mt-2 text-sm text-foreground/70">{say(TYPE_BLURB[trigger.type])}</p>
-
-            <dl className="mt-3 grid gap-x-6 gap-y-1 text-xs sm:grid-cols-2">
-              <div className="flex gap-2">
-                <dt className="text-foreground/60">{say("field.agent")}</dt>
-                <dd>
-                  <Link
-                    href={`/agents/${trigger.agent_id}`}
-                    className="underline underline-offset-2"
-                  >
-                    {agentName(agents, trigger.agent_id)}
-                  </Link>
-                </dd>
-              </div>
-              {trigger.type === "cron" && (
-                <>
+              <CardContent>
+                <dl className="grid gap-x-6 gap-y-1.5 text-xs sm:grid-cols-2">
                   <div className="flex gap-2">
-                    <dt className="text-foreground/60">{say("triggers.schedule")}</dt>
-                    <dd className="font-mono">
-                      {trigger.cron_expression} · {trigger.timezone}
+                    <dt className="text-muted-foreground">{say("field.agent")}</dt>
+                    <dd>
+                      <Link
+                        href={`/agents/${trigger.agent_id}`}
+                        className="underline underline-offset-2"
+                      >
+                        {agentName(agents, trigger.agent_id)}
+                      </Link>
+                    </dd>
+                  </div>
+                  {trigger.type === "cron" && (
+                    <>
+                      <div className="flex gap-2">
+                        <dt className="text-muted-foreground">{say("triggers.schedule")}</dt>
+                        <dd className="font-mono">
+                          {trigger.cron_expression} · {trigger.timezone}
+                        </dd>
+                      </div>
+                      <div className="flex gap-2">
+                        <dt className="text-muted-foreground">{say("triggers.nextRun")}</dt>
+                        <dd className="font-mono tabular-nums">
+                          {(() => {
+                            const next = nextRunLabel(trigger);
+                            return next.kind === "at" ? next.when : say(NEXT_RUN[next.kind]);
+                          })()}
+                        </dd>
+                      </div>
+                    </>
+                  )}
+                  {trigger.type === "agent_completion" && (
+                    <>
+                      <div className="flex gap-2">
+                        <dt className="text-muted-foreground">{say("triggers.follows")}</dt>
+                        <dd>{agentName(agents, trigger.source_agent_id)}</dd>
+                      </div>
+                      <div className="flex gap-2">
+                        <dt className="text-muted-foreground">{say("field.onStatus")}</dt>
+                        <dd className="font-mono">{(trigger.on_status ?? []).join(", ")}</dd>
+                      </div>
+                    </>
+                  )}
+                  <div className="flex gap-2">
+                    <dt className="text-muted-foreground">{say("triggers.lastRun")}</dt>
+                    <dd className="font-mono tabular-nums">
+                      {trigger.last_run_at ?? say("triggers.never")}
                     </dd>
                   </div>
                   <div className="flex gap-2">
-                    <dt className="text-foreground/60">{say("triggers.nextRun")}</dt>
-                    <dd className="font-mono">
-                      {(() => {
-                        const next = nextRunLabel(trigger);
-                        return next.kind === "at" ? next.when : say(NEXT_RUN[next.kind]);
-                      })()}
+                    <dt className="text-muted-foreground">{say("triggers.runsProduced")}</dt>
+                    <dd>
+                      <Link
+                        href={`/agents/${trigger.agent_id}`}
+                        className="underline underline-offset-2"
+                      >
+                        {say("triggers.seeHistory")}
+                      </Link>
                     </dd>
                   </div>
-                </>
-              )}
-              {trigger.type === "agent_completion" && (
-                <>
-                  <div className="flex gap-2">
-                    <dt className="text-foreground/60">{say("triggers.follows")}</dt>
-                    <dd>{agentName(agents, trigger.source_agent_id)}</dd>
-                  </div>
-                  <div className="flex gap-2">
-                    <dt className="text-foreground/60">{say("field.onStatus")}</dt>
-                    <dd className="font-mono">{(trigger.on_status ?? []).join(", ")}</dd>
-                  </div>
-                </>
-              )}
-              <div className="flex gap-2">
-                <dt className="text-foreground/60">{say("triggers.lastRun")}</dt>
-                <dd className="font-mono">{trigger.last_run_at ?? say("triggers.never")}</dd>
-              </div>
-              <div className="flex gap-2">
-                <dt className="text-foreground/60">{say("triggers.runsProduced")}</dt>
-                <dd>
-                  <Link
-                    href={`/agents/${trigger.agent_id}`}
-                    className="underline underline-offset-2"
-                  >
-                    {say("triggers.seeHistory")}
-                  </Link>
-                </dd>
-              </div>
-            </dl>
+                </dl>
 
-            <details className="mt-3">
-              <summary className="cursor-pointer text-xs text-foreground/60">
-                {say("triggers.inputTemplate")}
-              </summary>
-              <pre className="mt-2 overflow-x-auto rounded bg-foreground/5 p-2 font-mono text-xs">
-                {trigger.input_template}
-              </pre>
-            </details>
-
-            <TriggerActions trigger={trigger} agents={agents} />
+                <TriggerTemplate
+                  template={trigger.input_template}
+                  label={say("triggers.inputTemplate")}
+                />
+                <TriggerActions trigger={trigger} agents={agents} />
+              </CardContent>
+            </Card>
           </li>
         ))}
       </ul>
 
       {triggers.length === 0 && (
-        <p className="mt-8 text-sm text-foreground/60">{say("triggers.empty")}</p>
+        <Card className="mt-8">
+          <CardContent className="py-10 text-center text-sm text-muted-foreground">
+            {say("triggers.empty")}
+          </CardContent>
+        </Card>
       )}
     </main>
   );

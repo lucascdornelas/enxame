@@ -3,6 +3,19 @@
 import { useRouter } from "next/navigation";
 import { useId, useState, type FormEvent } from "react";
 
+import { Button } from "@/components/ui/button";
+import { Card, CardContent } from "@/components/ui/card";
+import { Checkbox } from "@/components/ui/checkbox";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import { Textarea } from "@/components/ui/textarea";
 import { useI18n } from "@/i18n/context";
 import type { MessageKey } from "@/i18n/dictionaries";
 import { describeFailure } from "@/i18n/errors";
@@ -167,229 +180,228 @@ export function TriggerForm({
 
   if (agents.length === 0) {
     return (
-      <p className="rounded border border-foreground/15 p-4 text-sm text-foreground/60">
-        {t("triggers.needAnAgent")}
-      </p>
+      <Card>
+        <CardContent className="py-8 text-center text-sm text-muted-foreground">
+          {t("triggers.needAnAgent")}
+        </CardContent>
+      </Card>
     );
   }
 
   return (
-    <form onSubmit={submit} className="space-y-3 rounded border border-foreground/15 p-4">
-      {editing && <p className="text-xs text-foreground/50">{t("triggers.editFixed")}</p>}
+    <Card>
+      <CardContent>
+        <form onSubmit={submit} className="space-y-5">
+          {editing && (
+            <p className="text-xs text-muted-foreground">{t("triggers.editFixed")}</p>
+          )}
 
-      <div>
-        <label htmlFor={`${fieldId}-type`} className="block text-sm font-medium">
-          {t("triggers.type")}
-        </label>
-        <select
-          id={`${fieldId}-type`}
-          className="mt-1 w-full rounded border border-foreground/20 bg-transparent p-2"
-          value={type}
-          onChange={(event) => setType(event.target.value as TriggerType)}
-          disabled={editing}
-        >
-          {TYPES.map((option) => (
-            <option key={option.value} value={option.value}>
-              {t(option.label)}
-            </option>
-          ))}
-        </select>
-        <p className="mt-1 text-xs text-foreground/60">
-          {t(TYPES.find((option) => option.value === type)!.hint)}
-        </p>
-      </div>
+          <div className="space-y-2">
+            <Label htmlFor={`${fieldId}-type`}>{t("triggers.type")}</Label>
+            <Select
+              value={type}
+              onValueChange={(value) => setType(value as TriggerType)}
+              disabled={editing}
+            >
+              <SelectTrigger id={`${fieldId}-type`} className="w-full">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {TYPES.map((option) => (
+                  <SelectItem key={option.value} value={option.value}>
+                    {t(option.label)}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+            <p className="text-xs text-muted-foreground">
+              {t(TYPES.find((option) => option.value === type)!.hint)}
+            </p>
+          </div>
 
-      <div>
-        <label htmlFor={`${fieldId}-name`} className="block text-sm font-medium">
-          {t("field.name")}
-        </label>
-        <input
-          id={`${fieldId}-name`}
-          className="mt-1 w-full rounded border border-foreground/20 bg-transparent p-2"
-          value={name}
-          onChange={(event) => setName(event.target.value)}
-          required
-        />
-      </div>
-
-      <div>
-        <label htmlFor={`${fieldId}-agent`} className="block text-sm font-medium">
-          {t("triggers.agentToRun")}
-        </label>
-        <select
-          id={`${fieldId}-agent`}
-          className="mt-1 w-full rounded border border-foreground/20 bg-transparent p-2"
-          value={agentId}
-          onChange={(event) => setAgentId(event.target.value)}
-          disabled={editing}
-        >
-          {agents.map((agent) => (
-            <option key={agent.id} value={agent.id}>
-              {/* Said in the option itself rather than only after the fact: every run this
-                  trigger starts is refused while the agent is paused. */}
-              {agent.status === "paused"
-                ? t("triggers.agentPausedOption", { name: agent.name })
-                : agent.name}
-            </option>
-          ))}
-        </select>
-      </div>
-
-      {type === "cron" && (
-        <div className="space-y-2 rounded border border-foreground/10 p-3">
-          <div>
-            <label htmlFor={`${fieldId}-cron`} className="block text-sm font-medium">
-              {t("field.cronExpression")}
-            </label>
-            <input
-              id={`${fieldId}-cron`}
-              className="mt-1 w-full rounded border border-foreground/20 bg-transparent p-2 font-mono"
-              value={cronExpression}
-              onChange={(event) => setCronExpression(event.target.value)}
-              spellCheck={false}
+          <div className="space-y-2">
+            <Label htmlFor={`${fieldId}-name`}>{t("field.name")}</Label>
+            <Input
+              id={`${fieldId}-name`}
+              value={name}
+              onChange={(event) => setName(event.target.value)}
+              required
             />
           </div>
-          <div>
-            <label htmlFor={`${fieldId}-tz`} className="block text-sm font-medium">
-              {t("field.timezone")}
-            </label>
-            <p className="text-xs text-foreground/60">{t("triggers.timezoneHint")}</p>
-            <input
-              id={`${fieldId}-tz`}
-              className="mt-1 w-full rounded border border-foreground/20 bg-transparent p-2 font-mono"
-              value={timezone}
-              onChange={(event) => setTimezone(event.target.value)}
-              spellCheck={false}
-            />
+
+          <div className="space-y-2">
+            <Label htmlFor={`${fieldId}-agent`}>{t("triggers.agentToRun")}</Label>
+            <Select value={agentId} onValueChange={setAgentId} disabled={editing}>
+              <SelectTrigger id={`${fieldId}-agent`} className="w-full">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {agents.map((agent) => (
+                  <SelectItem key={agent.id} value={agent.id}>
+                    {/* Said in the option itself rather than only after the fact: every run
+                        this trigger starts is refused while the agent is paused. */}
+                    {agent.status === "paused"
+                      ? t("triggers.agentPausedOption", { name: agent.name })
+                      : agent.name}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
           </div>
-          <button
-            type="button"
-            onClick={showPreview}
-            className="rounded border border-foreground/20 px-3 py-1 text-sm"
-          >
-            {t("triggers.preview")}
-          </button>
-          {previewError && (
-            <p role="alert" className="text-sm text-red-600 dark:text-red-400">
-              {previewError}
+
+          {type === "cron" && (
+            <div className="space-y-4 rounded-md border p-4">
+              <div className="space-y-2">
+                <Label htmlFor={`${fieldId}-cron`}>{t("field.cronExpression")}</Label>
+                <Input
+                  id={`${fieldId}-cron`}
+                  className="font-mono"
+                  value={cronExpression}
+                  onChange={(event) => setCronExpression(event.target.value)}
+                  spellCheck={false}
+                />
+              </div>
+              <div className="space-y-2">
+                <Label htmlFor={`${fieldId}-tz`}>{t("field.timezone")}</Label>
+                <p className="text-xs text-muted-foreground">{t("triggers.timezoneHint")}</p>
+                <Input
+                  id={`${fieldId}-tz`}
+                  className="font-mono"
+                  value={timezone}
+                  onChange={(event) => setTimezone(event.target.value)}
+                  spellCheck={false}
+                />
+              </div>
+              <Button type="button" size="sm" variant="outline" onClick={showPreview}>
+                {t("triggers.preview")}
+              </Button>
+              {previewError && (
+                <p role="alert" className="text-sm text-destructive">
+                  {previewError}
+                </p>
+              )}
+              {preview && (
+                <ol className="font-mono text-xs tabular-nums text-muted-foreground">
+                  {preview.map((when) => (
+                    <li key={when}>{when}</li>
+                  ))}
+                </ol>
+              )}
+            </div>
+          )}
+
+          {type === "agent_completion" && (
+            <div className="space-y-4 rounded-md border p-4">
+              <div className="space-y-2">
+                <Label htmlFor={`${fieldId}-source`}>{t("field.sourceAgent")}</Label>
+                <Select value={sourceAgentId} onValueChange={setSourceAgentId}>
+                  <SelectTrigger id={`${fieldId}-source`} className="w-full">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {agents.map((agent) => (
+                      <SelectItem key={agent.id} value={agent.id}>
+                        {agent.name}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+              <fieldset className="space-y-2">
+                <legend className="text-sm font-medium">{t("triggers.fireWhenEndsAs")}</legend>
+                <p className="text-xs text-muted-foreground">
+                  {t("triggers.chainFromFailureHint")}
+                </p>
+                <div className="flex flex-wrap gap-4">
+                  {CHAINABLE_STATUSES.map((status) => (
+                    <div key={status} className="flex items-center gap-2">
+                      <Checkbox
+                        id={`${fieldId}-status-${status}`}
+                        checked={onStatus.includes(status)}
+                        onCheckedChange={(value) => toggleStatus(status, value === true)}
+                      />
+                      <Label
+                        htmlFor={`${fieldId}-status-${status}`}
+                        className="font-mono font-normal"
+                      >
+                        {status}
+                      </Label>
+                    </div>
+                  ))}
+                </div>
+              </fieldset>
+            </div>
+          )}
+
+          <div className="space-y-2">
+            <Label htmlFor={`${fieldId}-template`}>{t("triggers.inputTemplate")}</Label>
+            <p className="text-xs text-muted-foreground">{t(TEMPLATE_HINT[type])}</p>
+            <Textarea
+              id={`${fieldId}-template`}
+              className="font-mono text-xs"
+              value={inputTemplate}
+              onChange={(event) => setInputTemplate(event.target.value)}
+              rows={4}
+              required
+            />
+            <p className="text-xs text-muted-foreground">{t("triggers.placeholderHint")}</p>
+          </div>
+
+          <div className="flex items-center gap-2">
+            <Checkbox
+              id={`${fieldId}-enabled`}
+              checked={enabled}
+              onCheckedChange={(value) => setEnabled(value === true)}
+            />
+            <Label htmlFor={`${fieldId}-enabled`} className="font-normal">
+              {t("triggers.enabled")}
+            </Label>
+          </div>
+
+          {error && (
+            <p role="alert" className="text-sm text-destructive">
+              {error}
             </p>
           )}
-          {preview && (
-            <ol className="font-mono text-xs text-foreground/70">
-              {preview.map((when) => (
-                <li key={when}>{when}</li>
-              ))}
-            </ol>
+
+          {created && (
+            <Card className="border-amber-500/40 bg-amber-500/10">
+              <CardContent className="space-y-2 text-sm">
+                {created.url && (
+                  <div>
+                    <p className="font-medium">{t("triggers.urlShownOnce")}</p>
+                    <code className="mt-1 block overflow-x-auto rounded-md bg-background/60 p-2 font-mono text-xs">
+                      {created.url}
+                    </code>
+                  </div>
+                )}
+                {/* Still English: `describe_cycle` composes this from agent names and sends
+                    no code, so there is nothing here to look up. Closing it means the API
+                    sending the cycle as data. */}
+                {created.warning && <p>{created.warning}</p>}
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={() => setCreated(null)}
+                >
+                  {t("common.dismiss")}
+                </Button>
+              </CardContent>
+            </Card>
           )}
-        </div>
-      )}
 
-      {type === "agent_completion" && (
-        <div className="space-y-2 rounded border border-foreground/10 p-3">
-          <div>
-            <label htmlFor={`${fieldId}-source`} className="block text-sm font-medium">
-              {t("field.sourceAgent")}
-            </label>
-            <select
-              id={`${fieldId}-source`}
-              className="mt-1 w-full rounded border border-foreground/20 bg-transparent p-2"
-              value={sourceAgentId}
-              onChange={(event) => setSourceAgentId(event.target.value)}
-            >
-              {agents.map((agent) => (
-                <option key={agent.id} value={agent.id}>
-                  {agent.name}
-                </option>
-              ))}
-            </select>
-          </div>
-          <fieldset>
-            <legend className="text-sm font-medium">{t("triggers.fireWhenEndsAs")}</legend>
-            <p className="text-xs text-foreground/60">{t("triggers.chainFromFailureHint")}</p>
-            <div className="mt-1 flex flex-wrap gap-3">
-              {CHAINABLE_STATUSES.map((status) => (
-                <label key={status} className="flex items-center gap-1 text-sm">
-                  <input
-                    type="checkbox"
-                    checked={onStatus.includes(status)}
-                    onChange={(event) => toggleStatus(status, event.target.checked)}
-                  />
-                  {status}
-                </label>
-              ))}
-            </div>
-          </fieldset>
-        </div>
-      )}
-
-      <div>
-        <label htmlFor={`${fieldId}-template`} className="block text-sm font-medium">
-          {t("triggers.inputTemplate")}
-        </label>
-        <p className="text-xs text-foreground/60">{t(TEMPLATE_HINT[type])}</p>
-        <textarea
-          id={`${fieldId}-template`}
-          className="mt-1 w-full rounded border border-foreground/20 bg-transparent p-2 font-mono text-xs"
-          value={inputTemplate}
-          onChange={(event) => setInputTemplate(event.target.value)}
-          rows={4}
-          required
-        />
-        <p className="mt-1 text-xs text-foreground/60">{t("triggers.placeholderHint")}</p>
-      </div>
-
-      <label className="flex items-center gap-2 text-sm">
-        <input
-          type="checkbox"
-          checked={enabled}
-          onChange={(event) => setEnabled(event.target.checked)}
-        />
-        {t("triggers.enabled")}
-      </label>
-
-      {error && (
-        <p role="alert" className="text-sm text-red-600 dark:text-red-400">
-          {error}
-        </p>
-      )}
-
-      {created && (
-        <div className="space-y-2 rounded border border-amber-500/40 bg-amber-500/10 p-3 text-sm">
-          {created.url && (
-            <div>
-              <p className="font-medium">{t("triggers.urlShownOnce")}</p>
-              <code className="mt-1 block overflow-x-auto rounded bg-foreground/5 p-2 font-mono text-xs">
-                {created.url}
-              </code>
-            </div>
-          )}
-          {/* Still English: `describe_cycle` composes this from agent names and sends no
-              code, so there is nothing here to look up. Closing it means the API sending
-              the cycle as data. */}
-          {created.warning && <p>{created.warning}</p>}
-          <button
-            type="button"
-            onClick={() => setCreated(null)}
-            className="rounded border border-foreground/20 px-3 py-1 text-xs"
-          >
-            {t("common.dismiss")}
-          </button>
-        </div>
-      )}
-
-      <button
-        type="submit"
-        disabled={pending}
-        className="rounded bg-foreground px-4 py-2 text-background disabled:opacity-50"
-      >
-        {pending
-          ? editing
-            ? t("common.saving")
-            : t("common.creating")
-          : editing
-            ? t("common.save")
-            : t("triggers.create")}
-      </button>
-    </form>
+          <Button type="submit" disabled={pending}>
+            {pending
+              ? editing
+                ? t("common.saving")
+                : t("common.creating")
+              : editing
+                ? t("common.save")
+                : t("triggers.create")}
+          </Button>
+        </form>
+      </CardContent>
+    </Card>
   );
 }
