@@ -12,7 +12,9 @@ import { describe, expect, it, test } from "vitest";
 
 import { ApiError, type Provider, type ProviderCatalogue, type Trigger } from "./api";
 import {
+  aliasFromName,
   blankInputFor,
+  delegatableAgents,
   defaultModelFor,
   failureFrom,
   modelForProvider,
@@ -27,6 +29,7 @@ import {
   type Failure,
   type Parsed,
   type ProviderChoice,
+  type Delegatable,
   type ToolDraft,
   type TriggerDraft,
 } from "./forms";
@@ -605,5 +608,80 @@ describe("nextRunLabel", () => {
 
   it("says what a webhook waits for instead of a time", () => {
     expect(nextRunLabel({ ...trigger, type: "webhook" })).toEqual({ kind: "onDelivery" });
+  });
+});
+
+describe("delegatableAgents", () => {
+  const agent = (id: string, overrides: Partial<Delegatable> = {}): Delegatable => ({
+    id,
+    name: id,
+    status: "active",
+    subagents: [],
+    ...overrides,
+  });
+
+  test("an ordinary active agent is offered", () => {
+    expect(
+      delegatableAgents([agent("a")], { id: "coord", isSubagentOfSomebody: false }),
+    ).toHaveLength(1);
+  });
+
+  test("an agent cannot be offered itself", () => {
+    expect(delegatableAgents([agent("coord")], { id: "coord", isSubagentOfSomebody: false })).toEqual(
+      [],
+    );
+  });
+
+  test("an agent that is not active is left out", () => {
+    // It refuses every run, so a coordinator holding one has a tool that always fails.
+    const agents = [agent("paused", { status: "paused" }), agent("archived", { status: "archived" })];
+
+    expect(delegatableAgents(agents, { id: "coord", isSubagentOfSomebody: false })).toEqual([]);
+  });
+
+  test("an agent that already delegates is left out", () => {
+    const agents = [agent("middle", { subagents: [{ subagent_id: "leaf" }] })];
+
+    expect(delegatableAgents(agents, { id: "coord", isSubagentOfSomebody: false })).toEqual([]);
+  });
+
+  test("an agent that is already somebody's subagent may pick nobody at all", () => {
+    // The depth cap looking up rather than down. Not a filter — the whole list is empty, and
+    // the form says why instead of showing a box with nothing in it.
+    expect(
+      delegatableAgents([agent("a"), agent("b")], { id: "leaf", isSubagentOfSomebody: true }),
+    ).toEqual([]);
+  });
+
+  test("a registration has no id yet and excludes nothing on that account", () => {
+    expect(delegatableAgents([agent("a")], { isSubagentOfSomebody: false })).toHaveLength(1);
+  });
+});
+
+describe("aliasFromName", () => {
+  test("a plain name becomes a tool name", () => {
+    expect(aliasFromName("pesquisa")).toBe("pesquisa");
+  });
+
+  test("spaces and punctuation become underscores", () => {
+    expect(aliasFromName("Analista de Clima")).toBe("analista_de_clima");
+    expect(aliasFromName("weather — briefing")).toBe("weather_briefing");
+  });
+
+  test("accents are folded rather than dropped", () => {
+    // `NFD` splits the accent off and the mark is removed, so `pesquisá` keeps its last
+    // letter. Stripping the whole character would answer `pesquis`.
+    expect(aliasFromName("pesquisá")).toBe("pesquisa");
+    expect(aliasFromName("Ação")).toBe("acao");
+  });
+
+  test("it is trimmed to what a tool name may be", () => {
+    expect(aliasFromName("x".repeat(40))).toHaveLength(32);
+    expect(aliasFromName("__leading and trailing__")).toBe("leading_and_trailing");
+  });
+
+  test("a name with nothing usable in it answers empty, and the caller asks", () => {
+    // A generated `agent_1` would be a name nobody chose, appearing in a prompt nobody reads.
+    expect(aliasFromName("!!!")).toBe("");
   });
 });

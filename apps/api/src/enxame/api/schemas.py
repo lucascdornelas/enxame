@@ -38,7 +38,9 @@ from enxame.adapters.chat_models import (
 from enxame.config import get_settings
 from enxame.domain.models import (
     CONFIG_BY_KIND,
+    DELEGATE_TOOL_PREFIX,
     MAX_SUBAGENTS,
+    RESERVED_TOOL_NAMES,
     TRANSFORM_INPUT_SCHEMA,
     Hit,
     RunStatus,
@@ -66,6 +68,29 @@ def _config_error_summary(exc: ValidationError) -> str:
     )
 
 
+def reject_reserved_tool_name(value: str) -> str:
+    """Refuse the names the platform builds for itself (§4.2).
+
+    ``domain.models.Tool`` has carried this rule since Phase 1, and the routes never construct
+    one: ``ToolWrite`` is its own model, so the guard was unreachable over HTTP for four
+    phases and ``search_knowledge_base`` could be registered through the API — bound to a chat
+    model beside the synthetic tool of the same name, with the call resolving to whichever the
+    library reached first.
+
+    Shared by the create and the edit rather than written twice: renaming a tool onto a
+    reserved name is the same hazard arriving later, and it is the half that was easiest to
+    forget.
+    """
+    if value in RESERVED_TOOL_NAMES:
+        raise ValueError(f"the name {value} is reserved by the platform")
+    if value.startswith(DELEGATE_TOOL_PREFIX):
+        raise ValueError(
+            f"names beginning with {DELEGATE_TOOL_PREFIX} are reserved by the platform: "
+            "they are how a coordinator's subagents are offered to a model"
+        )
+    return value
+
+
 class ToolWrite(BaseModel):
     """A tool as a client may write one, and every rule about it.
 
@@ -91,6 +116,11 @@ class ToolWrite(BaseModel):
     input_schema: dict[str, Any] | None = None
     config: dict[str, Any]
     enabled: bool = True
+
+    @field_validator("name")
+    @classmethod
+    def name_must_not_be_reserved(cls, value: str) -> str:
+        return reject_reserved_tool_name(value)
 
     @field_validator("input_schema")
     @classmethod
@@ -685,6 +715,17 @@ class ToolPatch(BaseModel):
     input_schema: dict[str, Any] | None = None
     config: dict[str, Any] | None = None
     enabled: bool | None = None
+
+    @field_validator("name")
+    @classmethod
+    def name_must_not_be_reserved(cls, value: str | None) -> str | None:
+        """Renaming onto a reserved name is the same collision arriving later.
+
+        Repeated here rather than inherited because ``ToolPatch`` does not extend
+        ``ToolWrite`` — every field on it is optional — and the shared function is what keeps
+        the two from drifting.
+        """
+        return None if value is None else reject_reserved_tool_name(value)
 
 
 class TriggerCreate(BaseModel):

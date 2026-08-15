@@ -22,7 +22,7 @@ from enxame.adapters.chat_models import (
     SUPPORTED_PROVIDERS,
     allowed_params_for,
 )
-from enxame.api.schemas import AgentCreate, RunCreate, ToolCreate
+from enxame.api.schemas import AgentCreate, RunCreate, ToolCreate, ToolPatch
 from enxame.config import Settings, get_settings
 
 AGENT_BODY: dict[str, Any] = {"name": "support", "objective": "Answer questions about orders."}
@@ -580,3 +580,39 @@ def test_a_default_provider_with_no_key_is_refused_like_any_other(
 
     with pytest.raises(ValidationError, match="GOOGLE_API_KEY"):
         AgentCreate(name="support", objective="Answer questions.")
+
+
+class TestReservedToolNames:
+    """The names the platform builds for itself, refused where a client can reach them.
+
+    ``domain.models.Tool`` has carried this rule since Phase 1 and argues it at length: a
+    stored tool under one of these names is bound to the model beside the synthetic one, and
+    the call resolves to whichever the library reached first. But the routes never construct a
+    domain ``Tool`` — ``ToolWrite`` is its own model — so the guard was unreachable over HTTP
+    for four phases, and ``search_knowledge_base`` could be registered through the API.
+    """
+
+    def body(self, name: str) -> dict[str, Any]:
+        return {
+            "kind": "http",
+            "name": name,
+            "description": "x",
+            "input_schema": {"type": "object", "properties": {}},
+            "config": {"method": "GET", "url_template": "https://example.com"},
+        }
+
+    def test_the_search_tool_name_is_refused(self) -> None:
+        with pytest.raises(ValidationError, match="reserved"):
+            ToolCreate(**self.body("search_knowledge_base"))
+
+    def test_a_delegation_name_is_refused(self) -> None:
+        with pytest.raises(ValidationError, match="reserved"):
+            ToolCreate(**self.body("delegate_to_pesquisa"))
+
+    def test_an_edit_cannot_rename_a_tool_onto_a_reserved_name(self) -> None:
+        # The same hazard arriving later. An edit is the half that was easiest to forget.
+        with pytest.raises(ValidationError, match="reserved"):
+            ToolPatch(name="search_knowledge_base")
+
+    def test_an_ordinary_name_is_untouched(self) -> None:
+        assert ToolCreate(**self.body("get_order")).name == "get_order"

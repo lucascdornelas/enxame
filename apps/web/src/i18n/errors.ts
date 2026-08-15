@@ -61,6 +61,13 @@ const CODE_MESSAGES: Record<string, MessageKey> = {
   webhook_body_too_large: "error.code.webhookBodyTooLarge",
   webhook_body_not_json: "error.code.webhookBodyNotJson",
   model_unreachable: "error.code.modelUnreachable",
+  unknown_subagents: "error.code.unknownSubagents",
+  subagent_is_self: "error.code.subagentIsSelf",
+  subagent_depth_exceeded: "error.code.subagentDepthExceeded",
+  too_many_subagents: "error.code.tooManySubagents",
+  subagent_alias_taken: "error.code.subagentAliasTaken",
+  subagent_not_active: "error.code.subagentNotActive",
+  subagent_in_use: "error.code.subagentInUse",
 };
 
 const FIELD_LABELS: Record<string, MessageKey> = {

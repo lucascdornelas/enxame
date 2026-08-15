@@ -51,6 +51,7 @@ export default async function AgentsPage() {
 
       <AgentForm
         tools={tools.map((tool) => ({ id: tool.id, name: tool.name }))}
+        agents={agents}
         providers={providers}
       />
 
@@ -132,6 +133,7 @@ export default async function AgentsPage() {
                 <AgentActions
                   agent={agent}
                   tools={tools.map((tool) => ({ id: tool.id, name: tool.name }))}
+                  agents={agents}
                   providers={providers}
                 />
               </CardContent>

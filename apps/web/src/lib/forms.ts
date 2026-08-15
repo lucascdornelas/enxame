@@ -543,3 +543,62 @@ export function nextRunLabel(trigger: Trigger): NextRun {
   if (trigger.next_run_at === null) return { kind: "notScheduled" };
   return { kind: "at", when: trigger.next_run_at };
 }
+
+/** The ceiling §7 fixes, repeated here so the form can stop before the API refuses. */
+export const MAX_SUBAGENTS = 5;
+
+/** One agent, reduced to what the delegation picker needs to decide about it. */
+export type Delegatable = {
+  id: string;
+  name: string;
+  status: string;
+  subagents: { subagent_id: string }[];
+};
+
+/**
+ * Which agents this one may be given as subagents, and why the others are out.
+ *
+ * The API refuses each of these by name, and this is the half that keeps an operator from
+ * having to earn the refusal: a picker offering a choice that is always rejected is a picker
+ * that teaches people to distrust it.
+ *
+ * Four exclusions, each mirroring a rule in `routes/agents._check_subagents`:
+ *
+ * - **itself**, which the database has a `CHECK` for;
+ * - **anything not active**, because it refuses every run, so a coordinator holding one has a
+ *   tool that always fails;
+ * - **anything that already delegates**, which is the depth cap looking downwards;
+ * - and **everything**, when this agent is already somebody's subagent — the same cap looking
+ *   up. That one is not a filter on the list, it is the list being empty, and the form says so
+ *   in words rather than showing an empty box.
+ */
+export function delegatableAgents(
+  agents: Delegatable[],
+  self: { id?: string; isSubagentOfSomebody: boolean },
+): Delegatable[] {
+  if (self.isSubagentOfSomebody) return [];
+  return agents.filter(
+    (agent) =>
+      agent.id !== self.id && agent.status === "active" && agent.subagents.length === 0,
+  );
+}
+
+/**
+ * An alias suggested from an agent's name, so the common case needs no typing.
+ *
+ * The alias becomes a tool name — `delegate_to_<alias>` reaches a provider — so it is reduced
+ * to what one may contain rather than to what reads nicely. A name that survives to nothing
+ * answers the empty string, and the caller leaves the field for the operator: a generated
+ * `agent_1` would be a name nobody chose appearing in a prompt nobody reads.
+ */
+export function aliasFromName(name: string): string {
+  return name
+    .normalize("NFD")
+    // Combining marks, which is what `NFD` split the accents into: `pesquisa` from
+    // `pesquisá`, rather than `pesquis`.
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "_")
+    .replace(/^_+|_+$/g, "")
+    .slice(0, 32);
+}

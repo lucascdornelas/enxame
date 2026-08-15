@@ -38,10 +38,13 @@ import { AgentForm } from "./agent-form";
 export function AgentActions({
   agent,
   tools,
+  agents,
   providers,
 }: {
   agent: Agent;
   tools: { id: string; name: string }[];
+  /** The whole catalogue, which the edit form needs to offer delegation. */
+  agents: Agent[];
   providers: ProviderCatalogue;
 }) {
   const router = useRouter();
@@ -143,6 +146,7 @@ export function AgentActions({
         <div className="mt-4">
           <AgentForm
             tools={tools}
+            agents={agents}
             providers={providers}
             initial={agent}
             onDone={() => setEditing(false)}

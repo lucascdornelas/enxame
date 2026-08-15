@@ -18,9 +18,12 @@ import {
 import { Textarea } from "@/components/ui/textarea";
 import { useI18n } from "@/i18n/context";
 import { describeFailure } from "@/i18n/errors";
-import { api, type Agent, type ProviderCatalogue } from "@/lib/api";
+import { api, type Agent, type ProviderCatalogue, type SubagentEntry } from "@/lib/api";
 import {
+  MAX_SUBAGENTS,
+  aliasFromName,
   defaultModelFor,
+  delegatableAgents,
   failureFrom,
   modelForProvider,
   modelsFor,
@@ -30,6 +33,9 @@ import {
 } from "@/lib/forms";
 
 type Tools = { id: string; name: string }[];
+
+/** The catalogue the delegation picker chooses from, and everything it needs to decide. */
+type Candidates = { id: string; name: string; status: string; subagents: SubagentEntry[] }[];
 
 /** The arm of `ProviderChoice` that has something to render a form from. */
 type UsableChoice = Extract<ProviderChoice, { usable: true }>;
@@ -44,11 +50,14 @@ type UsableChoice = Extract<ProviderChoice, { usable: true }>;
  */
 export function AgentForm({
   tools,
+  agents,
   providers,
   initial,
   onDone,
 }: {
   tools: Tools;
+  /** Every agent this deployment has, for the delegation picker to filter. */
+  agents: Candidates;
   providers: ProviderCatalogue;
   /** The agent being edited, or absent when this is a registration. */
   initial?: Agent;
@@ -77,6 +86,7 @@ export function AgentForm({
   return (
     <AgentDraft
       tools={tools}
+      agents={agents}
       catalogue={providers}
       choice={choice}
       initial={initial}
@@ -95,12 +105,14 @@ export function AgentForm({
  */
 function AgentDraft({
   tools,
+  agents,
   catalogue,
   choice,
   initial,
   onDone,
 }: {
   tools: Tools;
+  agents: Candidates;
   catalogue: ProviderCatalogue;
   choice: UsableChoice;
   initial?: Agent;
@@ -124,12 +136,49 @@ function AgentDraft({
   // which is distinct from a ceiling of zero — the API takes `null` for the first and `0`
   // for the second, and turning an empty box into `0` would stop the agent on its first run.
   const [cap, setCap] = useState(initial?.monthly_cap_cents ?? "");
+  const [subagents, setSubagents] = useState<SubagentEntry[]>(initial?.subagents ?? []);
   // What the vendor said the last time somebody asked about the model in the box. Cleared
   // whenever the pair changes, because an answer about a different model is worse than none.
   const [probe, setProbe] = useState<{ ok: boolean; detail: string } | null>(null);
   const [probing, setProbing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
+
+  // Whether this agent is already somebody's subagent, read off the catalogue rather than
+  // asked for: depth is 1, so an agent on the far side of anybody's delegation may not be
+  // given delegations of its own. The API refuses it either way; this is what stops an
+  // operator filling in a form to earn that refusal.
+  const isSubagentOfSomebody =
+    initial !== undefined &&
+    agents.some((agent) =>
+      agent.subagents.some((entry) => entry.subagent_id === initial.id),
+    );
+  const eligible = delegatableAgents(agents, {
+    id: initial?.id,
+    isSubagentOfSomebody,
+  }).filter((agent) => !subagents.some((entry) => entry.subagent_id === agent.id));
+
+  function addSubagent(agentId: string) {
+    const chosen = agents.find((agent) => agent.id === agentId);
+    if (!chosen) return;
+    // The alias is suggested and not imposed: a name that reduces to nothing leaves the field
+    // empty for the operator, because a generated `agent_1` is a word nobody chose appearing
+    // in a prompt nobody reads.
+    setSubagents((current) => [
+      ...current,
+      { subagent_id: agentId, alias: aliasFromName(chosen.name), task_hint: "" },
+    ]);
+  }
+
+  function editSubagent(index: number, patch: Partial<SubagentEntry>) {
+    setSubagents((current) =>
+      current.map((entry, at) => (at === index ? { ...entry, ...patch } : entry)),
+    );
+  }
+
+  function removeSubagent(index: number) {
+    setSubagents((current) => current.filter((_, at) => at !== index));
+  }
 
   function toggle(id: string) {
     setSelected((current) =>
@@ -190,6 +239,7 @@ function AgentDraft({
         // answer to what they meant.
         model: model.trim() || defaultModelFor(catalogue, provider),
         tool_ids: selected,
+        subagents,
         monthly_cap_cents: cap.trim() === "" ? null : cap.trim(),
       };
 
@@ -207,6 +257,7 @@ function AgentDraft({
         setProvider(choice.provider);
         setModel(choice.model);
         setSelected([]);
+        setSubagents([]);
         setCap("");
       }
       router.refresh();
@@ -357,6 +408,87 @@ function AgentDraft({
                 </Label>
               </div>
             ))}
+          </fieldset>
+
+          <fieldset className="space-y-3">
+            <legend className="text-sm font-medium">{t("agents.subagents")}</legend>
+            <p className="text-xs text-muted-foreground">{t("agents.subagentsHint")}</p>
+
+            {subagents.map((entry, index) => {
+              const named = agents.find((agent) => agent.id === entry.subagent_id);
+              return (
+                <div key={entry.subagent_id} className="space-y-2 rounded-md border p-3">
+                  <div className="flex items-center gap-2">
+                    <span className="text-sm font-medium">{named?.name ?? entry.subagent_id}</span>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="ghost"
+                      className="ml-auto"
+                      onClick={() => removeSubagent(index)}
+                    >
+                      {t("agents.subagentsRemove")}
+                    </Button>
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <Label htmlFor={`${fieldId}-alias-${index}`}>
+                      {t("agents.subagentAlias")}
+                    </Label>
+                    <Input
+                      id={`${fieldId}-alias-${index}`}
+                      className="font-mono"
+                      value={entry.alias}
+                      onChange={(event) => editSubagent(index, { alias: event.target.value })}
+                      // The API pattern, so the browser refuses before the request does.
+                      pattern="[a-z0-9_]{1,32}"
+                      maxLength={32}
+                      required
+                    />
+                    <p className="text-xs text-muted-foreground">
+                      {t("agents.subagentAliasHint")}
+                    </p>
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <Label htmlFor={`${fieldId}-hint-${index}`}>
+                      {t("agents.subagentTaskHint")}
+                    </Label>
+                    <Textarea
+                      id={`${fieldId}-hint-${index}`}
+                      value={entry.task_hint}
+                      onChange={(event) => editSubagent(index, { task_hint: event.target.value })}
+                      rows={2}
+                      required
+                    />
+                    <p className="text-xs text-muted-foreground">
+                      {t("agents.subagentTaskHintHint")}
+                    </p>
+                  </div>
+                </div>
+              );
+            })}
+
+            {isSubagentOfSomebody ? (
+              <p className="text-xs text-muted-foreground">{t("agents.subagentsIsSubagent")}</p>
+            ) : subagents.length >= MAX_SUBAGENTS ? (
+              <p className="text-xs text-muted-foreground">{t("agents.subagentsFull")}</p>
+            ) : eligible.length === 0 ? (
+              <p className="text-xs text-muted-foreground">{t("agents.subagentsEmpty")}</p>
+            ) : (
+              <Select value="" onValueChange={addSubagent}>
+                <SelectTrigger className="w-full">
+                  <SelectValue placeholder={t("agents.subagentsAdd")} />
+                </SelectTrigger>
+                <SelectContent>
+                  {eligible.map((agent) => (
+                    <SelectItem key={agent.id} value={agent.id}>
+                      {agent.name}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            )}
           </fieldset>
 
           <p className="text-xs text-muted-foreground">{t("agents.defaultsNote")}</p>

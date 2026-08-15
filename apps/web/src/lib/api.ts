@@ -258,6 +258,20 @@ export type ProviderCatalogue = {
   items: Provider[];
 };
 
+/**
+ * One delegation, as the API publishes and accepts it.
+ *
+ * Ids rather than the agent behind them: the screen that renders these already holds the
+ * catalogue, and a client rebuilding a body from names would be guessing.
+ */
+export type SubagentEntry = {
+  subagent_id: string;
+  /** Becomes `delegate_to_<alias>`, which is why it is constrained like a tool name. */
+  alias: string;
+  /** The only text the coordinator reads when deciding whether to hand this work over. */
+  task_hint: string;
+};
+
 export type Agent = {
   id: string;
   name: string;
@@ -297,6 +311,8 @@ export type Agent = {
   memory_summary: string | null;
   memory_summary_runs: number;
   memory_updated_at: string | null;
+  /** The agents this one may delegate to (§4.3). Empty is the ordinary case. */
+  subagents: SubagentEntry[];
   created_at: string;
 };
 
@@ -311,6 +327,7 @@ export type AgentCreate = {
   provider_params?: Record<string, unknown>;
   max_iterations?: number;
   tool_ids?: string[];
+  subagents?: SubagentEntry[];
 };
 
 export type TriggerType = "cron" | "webhook" | "manual" | "agent_completion";

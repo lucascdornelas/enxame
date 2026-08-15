@@ -21,6 +21,7 @@ function agent(id: string, name: string): Agent {
     memory_summary: null,
     memory_summary_runs: 0,
     memory_updated_at: null,
+    subagents: [],
     created_at: "2026-08-13T00:00:00Z",
   };
 }
