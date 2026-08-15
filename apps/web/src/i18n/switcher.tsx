@@ -27,7 +27,7 @@ export function LocaleSwitcher({
   dictionary: Dictionary;
 }) {
   return (
-    <form action={chooseLocale} className="ml-auto flex items-center gap-2">
+    <form action={chooseLocale} className="flex items-center gap-2">
       <span className="text-xs text-foreground/40">{t(dictionary, "nav.language")}</span>
       {LOCALES.map((option) => (
         <button

@@ -6,6 +6,9 @@ import { I18nProvider } from "@/i18n/context";
 import { t } from "@/i18n/dictionaries";
 import { messages } from "@/i18n/server";
 import { LocaleSwitcher } from "@/i18n/switcher";
+import { currentTheme } from "@/theme/server";
+import { ThemeSwitcher } from "@/theme/switcher";
+import { themeClass } from "@/theme/theme";
 
 import "./globals.css";
 
@@ -29,12 +32,15 @@ export default async function RootLayout({ children }: LayoutProps<"/">) {
   // the provider every client component below reads. Doing it per page would let two screens
   // disagree about the language in the same session — and `<html lang>` is not decoration,
   // it is what a screen reader picks a voice from.
-  const { locale, dictionary } = await messages();
+  const [{ locale, dictionary }, theme] = await Promise.all([messages(), currentTheme()]);
 
   return (
     <html
       lang={locale}
-      className={`${geistSans.variable} ${geistMono.variable} h-full antialiased`}
+      // The palette class is written here, by the server, which is what makes the choice
+      // arrive with the first paint instead of after it. `system` contributes nothing and the
+      // media query in `globals.css` answers instead — see `theme.ts`.
+      className={`${geistSans.variable} ${geistMono.variable} ${themeClass(theme)} h-full antialiased`}
     >
       <body className="min-h-full flex flex-col">
         <I18nProvider value={{ locale, dictionary }}>
@@ -59,7 +65,14 @@ export default async function RootLayout({ children }: LayoutProps<"/">) {
               <Link href="/knowledge-bases" className="text-foreground/70 hover:text-foreground">
                 {t(dictionary, "nav.knowledge")}
               </Link>
-              <LocaleSwitcher locale={locale} dictionary={dictionary} />
+              {/* Both preferences in one group, pushed right together. The `ml-auto` moved
+                  here from the locale switcher when the theme joined it: two controls each
+                  claiming the free space would have put one of them in the middle of the
+                  navigation. */}
+              <div className="ml-auto flex items-center gap-4">
+                <ThemeSwitcher theme={theme} dictionary={dictionary} />
+                <LocaleSwitcher locale={locale} dictionary={dictionary} />
+              </div>
             </nav>
           </header>
           {children}
