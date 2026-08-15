@@ -116,11 +116,20 @@ A §5.2 diz que o custo da delegação é *"somado à execução do coordenador"
 
 - [x] **Task 0 — Commitar a pendência e abrir a fase.** A correção do `PATCH` no proxy saiu em `7ffae23`, na `feat/fase-4`. Branch `feat/fase-5` aberta e este plano versionado.
 
-- [ ] **Task 1 — `archived` no domínio (defeito, TDD).**
+- [x] **Task 1 — `archived` no domínio (defeito, TDD).** Feito em `38acbf3`.
   `domain/models.py:329` declara `status: Literal["active", "paused"]`. `to_agent` passa `status=row.status` (`db/repositories.py:109`), e `DbRunStore.load` chama `to_agent` (`db_run_store.py:72`). **Uma execução já enfileirada para um agente que foi arquivado depois levanta `ValidationError` do Pydantic** em vez da recusa limpa — e o ramo de `run_executor.py:150` que `refusal_for` existe para servir é inalcançável pelo worker: `to_agent` nunca consegue produzir um agente `archived`.
   Teste que falha primeiro: `to_agent` de uma linha arquivada devolve um `Agent`, e o executor a recusa com `agent_archived`. Correção: o `Literal` ganha `"archived"`. `trigger_firing.py` não é afetado — ele trabalha sobre a linha, não sobre o domínio.
 
-- [ ] **Task 2 — Rodar o roteiro da Fase 4.** Os 13 itens de `docs/2026-08-14-fase-4-construcao.md:134`, na ordem em que estão escritos, **desligando todo gatilho herdado antes**. Registrar o resultado em `docs/2026-08-15-fase-4-verificacao.md`, incluindo o que falhar. Os itens que mais importam para esta fase: `0005` sobe/desce/sobe, `make check-all` com a pilha de pé (os 114 testes de integração), e o arquivamento preservando a timeline.
+- [x] **Task 2 — Rodar o roteiro da Fase 4.** Onze dos treze itens, registrados em
+  `docs/2026-08-15-fase-4-verificacao.md`. Achou três defeitos ao vivo, todos corrigidos com
+  teste antes: o cancelamento sobrescrito por um worker morrendo (`3d918e7`), o tracing inerte
+  por desacordo de versão entre SDK e servidor (`4aefbce`), e o catálogo oferecendo um modelo que
+  a chave não alcança (`d3922d9`).
+
+- [ ] **Task 2b — Os dois itens que sobraram.** Item 4 (as seis telas nos dois idiomas) e item 13
+  (reconexão do `EventSource`). Precisam de um browser e de alguém olhando; a extensão não estava
+  conectada na sessão que rodou o resto. **Vale fazê-los depois do Bloco B**, não antes: as telas
+  vão ser reescritas, e conferir as de hoje é conferir o que está prestes a sair.
 
 *Demonstrável ao fim do bloco:* a Fase 4 tem documento de verificação, e a Fase 5 começa sobre chão observado.
 
