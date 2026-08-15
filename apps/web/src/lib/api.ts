@@ -285,6 +285,18 @@ export type Agent = {
    */
   month_to_date_cents: string | null;
   tool_ids: string[];
+  /**
+   * §5.3's memory: whether the agent learns, and what it has learned.
+   *
+   * `memory_summary` is prompt content the operator never wrote — it is prepended to the
+   * system prompt of every run — so an agent that learned something wrong is inexplicable
+   * until somebody can read it. `memory_summary_runs` is how many runs the stored summary
+   * was built from, and doubles as the summariser's optimistic lock.
+   */
+  memory_enabled: boolean;
+  memory_summary: string | null;
+  memory_summary_runs: number;
+  memory_updated_at: string | null;
   created_at: string;
 };
 
@@ -440,6 +452,23 @@ export type AgentPatch = {
   memory_enabled?: boolean;
 };
 
+export type EmbeddingModel = { name: string; dimensions: number };
+
+export type EmbeddingProvider = {
+  name: string;
+  configured: boolean;
+  /** `null` for the local provider, which has nothing to configure. */
+  key_env_var: string | null;
+  default_model: string;
+  models: EmbeddingModel[];
+};
+
+export type EmbeddingCatalogue = {
+  default_provider: string;
+  default_model: string;
+  items: EmbeddingProvider[];
+};
+
 export type KnowledgeBasePatch = {
   name?: string;
   description?: string;
@@ -459,6 +488,15 @@ export type KnowledgeBase = {
 export type KnowledgeBaseCreate = {
   name: string;
   description: string;
+  /**
+   * The pair to embed with. Omitted takes the deployment's default, which is what every base
+   * created before Phase 4 was on: the API offered the choice and no screen could see it.
+   *
+   * Fixed for the life of the base — `PATCH` refuses both by name — because every vector in
+   * it is computed by this model and scores from two models are not comparable.
+   */
+  embedding_provider?: string;
+  embedding_model?: string;
 };
 
 /**
@@ -618,6 +656,15 @@ export const api = {
     request<{ items: KnowledgeBase[] }>("/knowledge-bases").then((r) => r.items),
   createKnowledgeBase: (body: KnowledgeBaseCreate) =>
     request<KnowledgeBase>("/knowledge-bases", { method: "POST", body: JSON.stringify(body) }),
+  /**
+   * What this deployment can build a base on, and what a fresh form should start on.
+   *
+   * The envelope is kept rather than unwrapped to `items`, like `listProviders`: the
+   * defaults are half the answer, and a form that dropped them would have to hard-code a
+   * guess at what `DEFAULT_EMBEDDING_MODEL` is set to.
+   */
+  listEmbeddingProviders: () => request<EmbeddingCatalogue>("/embedding-providers"),
+
   /** Refused with a 409 while an agent still holds the base. */
   patchKnowledgeBase: (id: string, body: KnowledgeBasePatch) =>
     request<KnowledgeBase>(`/knowledge-bases/${id}`, {

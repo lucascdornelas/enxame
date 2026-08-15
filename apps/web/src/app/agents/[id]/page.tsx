@@ -8,6 +8,7 @@ import { messages } from "@/i18n/server";
 import { ApiError, api, type Agent, type RunPage } from "@/lib/api";
 import { utcStamp } from "@/lib/runs";
 
+import { MemoryPanel } from "./memory-panel";
 import { ResumeButton } from "./resume-button";
 import { RunTrigger } from "./run-trigger";
 
@@ -120,6 +121,8 @@ export default async function AgentPage(props: PageProps<"/agents/[id]">) {
       <div className="mt-6">
         <RunTrigger agentId={agent.id} />
       </div>
+
+      <MemoryPanel agent={agent} />
 
       <h2 className="mt-10 mb-3 text-lg font-medium">{say("agents.runs")}</h2>
       <ul className="space-y-2">

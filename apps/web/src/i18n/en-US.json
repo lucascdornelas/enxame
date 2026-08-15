@@ -281,5 +281,16 @@
   "agents.resumeCapHint": "Resuming does not lower this month's spend, so it also records that you decided to continue — otherwise the next run would pause the agent again.",
   "runs.cancel": "Cancel run",
   "runs.cancelling": "Cancelling…",
-  "runs.confirmCancel": "Cancel this run? A run that has already started is asked to stop, which kills the worker process handling it."
+  "runs.confirmCancel": "Cancel this run? A run that has already started is asked to stop, which kills the worker process handling it.",
+  "agents.memory": "Memory",
+  "agents.memoryOn": "learning",
+  "agents.memoryOff": "off",
+  "agents.memoryTurnOn": "Turn on",
+  "agents.memoryTurnOff": "Turn off",
+  "agents.memoryForget": "Forget",
+  "agents.memoryEmpty": "Nothing learned yet. After a successful run, a summary of what happened is folded in and prepended to the system prompt of every run after it.",
+  "agents.memoryBuiltFrom": "Built from {runs} runs",
+  "agents.confirmForget": "Clear what this agent has learned? The summary, the run count and the timestamp are cleared together, and it starts learning again from the next run.",
+  "knowledge.embeddingModel": "Embedding model",
+  "knowledge.embeddingPermanent": "Fixed once the base exists. Every vector is computed by this model and scores from two models are not comparable, so changing it later means deleting the base and uploading everything again. Bases attached to one agent must share it."
 }

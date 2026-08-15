@@ -5,7 +5,7 @@ import { useId, useState, type FormEvent } from "react";
 
 import { useI18n } from "@/i18n/context";
 import { describeFailure } from "@/i18n/errors";
-import { api, type KnowledgeBase } from "@/lib/api";
+import { api, type EmbeddingCatalogue, type KnowledgeBase } from "@/lib/api";
 import { failureFrom } from "@/lib/forms";
 
 /**
@@ -21,9 +21,15 @@ import { failureFrom } from "@/lib/forms";
  * embedding model, and with one default they always do.
  */
 export function BaseForm({
+  embedding,
   initial,
   onDone,
-}: { initial?: KnowledgeBase; onDone?: () => void } = {}) {
+}: {
+  /** What this deployment can embed with. Absent on the edit form, which cannot change it. */
+  embedding?: EmbeddingCatalogue;
+  initial?: KnowledgeBase;
+  onDone?: () => void;
+}) {
   const router = useRouter();
   const fieldId = useId();
   const { t } = useI18n();
@@ -31,6 +37,12 @@ export function BaseForm({
   const editing = initial !== undefined;
   const [name, setName] = useState(initial?.name ?? "");
   const [description, setDescription] = useState(initial?.description ?? "");
+  // One box for the pair, because they are one choice: a model belongs to exactly one
+  // provider, and two selects would let an operator hold a combination that does not exist
+  // and find out on submit.
+  const [model, setModel] = useState(
+    embedding ? `${embedding.default_provider}/${embedding.default_model}` : "",
+  );
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
 
@@ -43,7 +55,17 @@ export function BaseForm({
     setPending(true);
     setError(null);
     try {
-      const body = { name: name.trim(), description: description.trim() };
+      const [chosenProvider, ...rest] = model.split("/");
+      const body = {
+        name: name.trim(),
+        description: description.trim(),
+        // Sent only on a create: the model is fixed for the life of a base, and the API
+        // refuses it by name on an edit. Omitted entirely when the form had no catalogue to
+        // offer, which leaves the deployment's default in charge.
+        ...(embedding && !editing
+          ? { embedding_provider: chosenProvider, embedding_model: rest.join("/") }
+          : {}),
+      };
       if (initial) {
         // Name and description only. The embedding model is fixed for the life of the base —
         // every vector in it was computed by that model, and scores from two models are not
@@ -102,6 +124,40 @@ export function BaseForm({
           <p className="mt-1 text-xs text-foreground/60">{t("knowledge.descriptionHint")}</p>
         </div>
       </div>
+
+      {embedding && !editing && (
+        <div className="mt-3">
+          <label htmlFor={`${fieldId}-model`} className="block text-sm">
+            {t("knowledge.embeddingModel")}
+          </label>
+          <select
+            id={`${fieldId}-model`}
+            value={model}
+            onChange={(event) => setModel(event.target.value)}
+            className="mt-1 w-full rounded border border-foreground/20 bg-transparent px-2 py-1 font-mono text-xs"
+          >
+            {embedding.items.map((provider) =>
+              provider.models.map((entry) => (
+                <option
+                  key={`${provider.name}/${entry.name}`}
+                  value={`${provider.name}/${entry.name}`}
+                  // Disabled rather than absent, like the chat providers: an operator who
+                  // cannot find OpenAI in a shorter list has nowhere to read why.
+                  disabled={!provider.configured}
+                >
+                  {provider.name}/{entry.name} · {entry.dimensions}d
+                  {provider.configured ? "" : ` — ${provider.key_env_var}`}
+                </option>
+              )),
+            )}
+          </select>
+          {/* The warning belongs here, where the decision is made, rather than only on the
+              list where it can be read afterwards. */}
+          <p className="mt-1 text-xs text-amber-700 dark:text-amber-300">
+            {t("knowledge.embeddingPermanent")}
+          </p>
+        </div>
+      )}
 
       {error && <p className="mt-3 text-sm text-red-600 dark:text-red-400">{error}</p>}
 

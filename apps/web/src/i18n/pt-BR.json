@@ -281,5 +281,16 @@
   "agents.resumeCapHint": "Retomar não diminui o gasto do mês, então também registra que você decidiu continuar — caso contrário a próxima execução pausaria o agente de novo.",
   "runs.cancel": "Cancelar execução",
   "runs.cancelling": "Cancelando…",
-  "runs.confirmCancel": "Cancelar esta execução? Uma execução já iniciada é solicitada a parar, o que mata o processo do worker que a atende."
+  "runs.confirmCancel": "Cancelar esta execução? Uma execução já iniciada é solicitada a parar, o que mata o processo do worker que a atende.",
+  "agents.memory": "Memória",
+  "agents.memoryOn": "aprendendo",
+  "agents.memoryOff": "desligada",
+  "agents.memoryTurnOn": "Ligar",
+  "agents.memoryTurnOff": "Desligar",
+  "agents.memoryForget": "Esquecer",
+  "agents.memoryEmpty": "Nada aprendido ainda. Depois de uma execução bem-sucedida, um resumo do que aconteceu é incorporado e passa a preceder o system prompt de toda execução seguinte.",
+  "agents.memoryBuiltFrom": "Construída a partir de {runs} execuções",
+  "agents.confirmForget": "Apagar o que este agente aprendeu? O resumo, a contagem de execuções e o horário são apagados juntos, e ele volta a aprender a partir da próxima execução.",
+  "knowledge.embeddingModel": "Modelo de embedding",
+  "knowledge.embeddingPermanent": "Fixo depois que a base existe. Todo vetor é calculado por este modelo e scores de dois modelos não são comparáveis, então trocar depois significa apagar a base e subir tudo de novo. Bases ligadas a um mesmo agente precisam compartilhá-lo."
 }

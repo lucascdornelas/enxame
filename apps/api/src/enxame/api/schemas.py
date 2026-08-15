@@ -423,6 +423,45 @@ class ProviderList(BaseModel):
     items: list[ProviderOut]
 
 
+class EmbeddingModelOut(BaseModel):
+    """One model, and the width it produces.
+
+    The width is published because it is not decoration: it selects the chunk table, and it
+    is the reason two bases on different models cannot be attached to one agent (§4.5). An
+    operator choosing a model is choosing that consequence, and the form shows it.
+    """
+
+    name: str
+    dimensions: int
+
+
+class EmbeddingProviderOut(BaseModel):
+    """One embedding provider, with the same discipline ``ProviderOut`` has.
+
+    ``key_env_var`` is ``None`` for the local provider rather than an empty string, because
+    "there is nothing to set" and "set this" are different answers and the interface renders
+    them differently.
+    """
+
+    name: str
+    configured: bool
+    key_env_var: str | None
+    default_model: str
+    models: list[EmbeddingModelOut]
+
+
+class EmbeddingProviderList(BaseModel):
+    """The catalogue, plus what a fresh base form should start on.
+
+    Unconfigured providers are listed rather than filtered, for the reason ``ProviderList``
+    gives: a shorter select answers "why can I not pick OpenAI?" nowhere.
+    """
+
+    default_provider: str
+    default_model: str
+    items: list[EmbeddingProviderOut]
+
+
 #: The fields of ``AgentWrite`` an edit may carry, named once so the handler can split a
 #: patch into "what this agent is" and "what is happening to it" without listing them again.
 AGENT_WRITE_FIELDS = frozenset(AgentWrite.model_fields)

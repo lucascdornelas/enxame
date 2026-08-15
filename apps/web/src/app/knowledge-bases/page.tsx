@@ -1,7 +1,7 @@
 import { ApiFailure } from "@/components/api-failure";
 import { t } from "@/i18n/dictionaries";
 import { messages } from "@/i18n/server";
-import { api, type KnowledgeBase } from "@/lib/api";
+import { api, type EmbeddingCatalogue, type KnowledgeBase } from "@/lib/api";
 
 import { BaseActions } from "./base-actions";
 import { BaseForm } from "./base-form";
@@ -16,8 +16,16 @@ export default async function KnowledgeBasesPage() {
     t(dictionary, key, values);
 
   let bases: KnowledgeBase[];
+  let embedding: EmbeddingCatalogue;
   try {
-    bases = await api.listKnowledgeBases();
+    // In parallel: the list is the screen and the catalogue is what the form offers. Fetched
+    // here rather than in the client component because it is a plain read a server component
+    // can make before the page is sent — an effect would render a select with nothing in it
+    // first, which an operator can reach and change before it knows the choices.
+    [bases, embedding] = await Promise.all([
+      api.listKnowledgeBases(),
+      api.listEmbeddingProviders(),
+    ]);
   } catch (thrown) {
     // The form is left off deliberately, as on every other screen: a page that cannot list
     // cannot show what a create did, and offering one is offering to lose what was typed.
@@ -29,7 +37,7 @@ export default async function KnowledgeBasesPage() {
       <h1 className="text-2xl font-semibold">{say("knowledge.title")}</h1>
       <p className="mt-2 mb-6 text-sm text-foreground/60">{say("knowledge.intro")}</p>
 
-      <BaseForm />
+      <BaseForm embedding={embedding} />
 
       <ul className="mt-8 space-y-3">
         {bases.map((base) => (

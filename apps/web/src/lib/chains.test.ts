@@ -17,6 +17,10 @@ function agent(id: string, name: string): Agent {
     monthly_cap_cents: null,
     month_to_date_cents: null,
     tool_ids: [],
+    memory_enabled: true,
+    memory_summary: null,
+    memory_summary_runs: 0,
+    memory_updated_at: null,
     created_at: "2026-08-13T00:00:00Z",
   };
 }
