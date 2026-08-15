@@ -2,7 +2,6 @@ import type { Metadata } from "next";
 import { Geist, Geist_Mono } from "next/font/google";
 import Link from "next/link";
 
-import { Toaster } from "@/components/ui/sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { I18nProvider } from "@/i18n/context";
 import { type MessageKey, t } from "@/i18n/dictionaries";
@@ -93,10 +92,6 @@ export default async function RootLayout({ children }: LayoutProps<"/">) {
               </nav>
             </header>
             {children}
-            {/* The palette as a prop rather than from a client-side theme store: the server
-                already knows it, and a second source for the same fact is how the two come to
-                disagree for one paint. See `components/ui/sonner.tsx`. */}
-            <Toaster theme={theme} position="bottom-right" />
           </TooltipProvider>
         </I18nProvider>
       </body>

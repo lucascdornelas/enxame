@@ -3,6 +3,9 @@
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 
+import { ConfirmButton } from "@/components/confirm-button";
+import { RunStatusBadge } from "@/components/run-status";
+import { Card, CardContent } from "@/components/ui/card";
 import { useI18n } from "@/i18n/context";
 import type { MessageKey } from "@/i18n/dictionaries";
 import { describeFailure } from "@/i18n/errors";
@@ -85,7 +88,7 @@ export function Timeline({
   const waiting = !isRunFinished(status);
 
   async function cancel() {
-    if (cancelling || !window.confirm(t("runs.confirmCancel"))) return;
+    if (cancelling) return;
     setCancelling(true);
     setError(null);
     try {
@@ -102,61 +105,76 @@ export function Timeline({
   }
 
   return (
-    <section className="mt-6">
+    <section className="mt-8">
       <div className="flex flex-wrap items-center gap-3">
-        <span className="rounded bg-foreground/10 px-2 py-0.5 text-xs">{status}</span>
+        <RunStatusBadge status={status} />
         {waiting && connection === "reconnecting" && (
           <span className="text-xs text-amber-700 dark:text-amber-300">
             {t("runs.reconnecting")}
           </span>
         )}
         {waiting && connection === "closed" && (
-          <span className="text-xs text-red-600 dark:text-red-400">{t("runs.notFollowing")}</span>
+          <span className="text-xs text-destructive">{t("runs.notFollowing")}</span>
         )}
         {waiting && (
-          <button
-            type="button"
-            onClick={cancel}
-            disabled={cancelling}
-            className="ml-auto rounded border border-red-600/40 px-3 py-1 text-xs text-red-600 disabled:opacity-50 dark:text-red-400"
-          >
-            {cancelling ? t("runs.cancelling") : t("runs.cancel")}
-          </button>
+          <div className="ml-auto">
+            <ConfirmButton
+              question={t("runs.confirmCancel")}
+              confirmLabel={t("runs.cancel")}
+              onConfirm={cancel}
+              disabled={cancelling}
+            >
+              {cancelling ? t("runs.cancelling") : t("runs.cancel")}
+            </ConfirmButton>
+          </div>
         )}
       </div>
 
       {error && (
-        <p role="alert" className="mt-2 text-sm text-red-600 dark:text-red-400">
+        <p role="alert" className="mt-2 text-sm text-destructive">
           {error}
         </p>
       )}
 
-      <ol className="mt-4 space-y-3">
+      <ol className="mt-4 space-y-2">
         {steps.map((step) => (
-          <li key={step.ordinal} className="rounded border border-foreground/15 p-3">
-            <div className="flex flex-wrap items-center gap-2 text-xs text-foreground/50">
-              <span className="font-mono">#{step.ordinal}</span>
-              <span>{t("runs.iteration", { number: step.iteration })}</span>
-              <span className="font-medium text-foreground/80">
-                {/* The raw type when the dictionary has no word for it: a step written by a
-                    newer API is still legible as `delegation_result`, and a blank is not. */}
-                {stepLabel(step.type) === null
-                  ? step.type
-                  : t(stepLabel(step.type) as MessageKey)}
-              </span>
-              {step.duration_ms !== null && (
-                <span className="ml-auto">{t("runs.duration", { ms: step.duration_ms })}</span>
-              )}
-            </div>
-            <pre className="mt-2 overflow-x-auto text-sm whitespace-pre-wrap">{stepBody(step)}</pre>
+          <li key={step.ordinal}>
+            <Card className="py-3">
+              <CardContent className="px-4">
+                <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+                  <span className="font-mono tabular-nums">#{step.ordinal}</span>
+                  <span className="tabular-nums">
+                    {t("runs.iteration", { number: step.iteration })}
+                  </span>
+                  <span className="font-medium text-foreground">
+                    {/* The raw type when the dictionary has no word for it: a step written by
+                        a newer API is still legible as `delegation_result`, and a blank is
+                        not. */}
+                    {stepLabel(step.type) === null
+                      ? step.type
+                      : t(stepLabel(step.type) as MessageKey)}
+                  </span>
+                  {step.duration_ms !== null && (
+                    <span className="ml-auto font-mono tabular-nums">
+                      {t("runs.duration", { ms: step.duration_ms })}
+                    </span>
+                  )}
+                </div>
+                <pre className="mt-2 overflow-x-auto font-mono text-sm whitespace-pre-wrap">
+                  {stepBody(step)}
+                </pre>
+              </CardContent>
+            </Card>
           </li>
         ))}
       </ol>
 
       {steps.length === 0 && (
-        <p className="mt-4 text-sm text-foreground/60">
-          {waiting ? t("runs.nothingYet") : t("runs.noSteps")}
-        </p>
+        <Card className="mt-4">
+          <CardContent className="py-10 text-center text-sm text-muted-foreground">
+            {waiting ? t("runs.nothingYet") : t("runs.noSteps")}
+          </CardContent>
+        </Card>
       )}
     </section>
   );
