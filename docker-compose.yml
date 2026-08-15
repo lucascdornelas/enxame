@@ -114,17 +114,33 @@ services:
       api: {condition: service_healthy}
 
   # Tracing (F4.5, D12), behind a profile so it is opt-in: `docker compose --profile tracing
-  # up -d`. Off by default because it is two more containers and a second database for a
-  # question most deployments never ask — and because the platform works without it, which
-  # `adapters.tracing` enforces by building no handler unless the keys are set.
+  # up -d`. Off by default because the platform works without it — which `adapters.tracing`
+  # enforces by building no handler unless the keys are set — and because what follows is six
+  # containers for a question most deployments never ask.
   #
   # Self-hosted, which is the whole point of the choice (D12): LangSmith is SaaS and would
   # send every prompt this platform runs to a third party, which CA1 refuses.
   #
+  # **Why six and not two.** This was `langfuse/langfuse:2`, one web container and a Postgres,
+  # until the Phase 4 verification put a real trace through it and none arrived. The Python
+  # SDK this project depends on is 4.x, which exports over OTLP to
+  # `/api/public/otel/v1/traces` — an endpoint the v2 server answers with a 404. Nothing
+  # reported it: the handler builds, authenticates and resolves the host, and the export fails
+  # afterwards on a background thread. Pinning the SDK back to 2.x is not open to us either;
+  # it imports `langchain.callbacks.base` and `langchain.schema.*`, which langchain 1.x
+  # removed. So the version agreement is settled on this side, and the price is ClickHouse,
+  # a Redis of Langfuse's own and MinIO. **The two halves travel together: whichever moves,
+  # both move.**
+  #
   # Its own Postgres rather than the application's. Langfuse owns its schema and migrates it
   # on start; pointing it at `postgres` would put a second migration story inside the
   # database this system's own migrations manage, and a `docker compose down -v` would then
-  # be ambiguous about what it destroys.
+  # be ambiguous about what it destroys. The same argument is why its Redis is not the one
+  # the worker's broker uses.
+  #
+  # Nothing here publishes a host port except the interface on 3001. These services exist for
+  # each other, and an unauthenticated ClickHouse on a laptop that joins an untrusted network
+  # is the hazard the `127.0.0.1` binds above were written against.
   langfuse-db:
     image: postgres:16-alpine
     profiles: [tracing]
@@ -140,23 +156,121 @@ services:
       retries: 10
     restart: unless-stopped
 
+  # Where the traces themselves live from v3 onwards. Postgres keeps only the accounts,
+  # projects and keys.
+  langfuse-clickhouse:
+    image: clickhouse/clickhouse-server:24.3
+    profiles: [tracing]
+    user: "101:101"
+    environment:
+      CLICKHOUSE_DB: default
+      CLICKHOUSE_USER: clickhouse
+      CLICKHOUSE_PASSWORD: ${LANGFUSE_CLICKHOUSE_PASSWORD:-clickhouse}
+    volumes:
+      - langfuse_clickhouse_data:/var/lib/clickhouse
+      - langfuse_clickhouse_logs:/var/log/clickhouse-server
+    healthcheck:
+      test: ["CMD-SHELL", "wget --no-verbose --tries=1 --spider http://localhost:8123/ping || exit 1"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 10s
+    restart: unless-stopped
+
+  # `noeviction` is Langfuse's requirement, not a preference: the ingestion queue lives here,
+  # and a Redis allowed to evict would drop traces under memory pressure without saying so.
+  langfuse-redis:
+    image: redis:7
+    profiles: [tracing]
+    command: ["--requirepass", "${LANGFUSE_REDIS_PASSWORD:-langfuse}", "--maxmemory-policy", "noeviction"]
+    volumes: [langfuse_redis_data:/data]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
+  # The event bodies are written here before they reach ClickHouse. Local MinIO rather than a
+  # cloud bucket for the reason the whole profile is self-hosted.
+  langfuse-minio:
+    image: minio/minio
+    profiles: [tracing]
+    entrypoint: sh
+    command: -c 'mkdir -p /data/langfuse && minio server --address ":9000" --console-address ":9001" /data'
+    environment:
+      MINIO_ROOT_USER: ${LANGFUSE_MINIO_USER:-minio}
+      MINIO_ROOT_PASSWORD: ${LANGFUSE_MINIO_PASSWORD:-miniosecret}
+    volumes: [langfuse_minio_data:/data]
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://localhost:9000/minio/health/live || exit 1"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+      start_period: 10s
+    restart: unless-stopped
+
+  # The environment both Langfuse containers share, written once. They are two processes over
+  # one configuration, and a copy would be two configurations that agree until somebody edits
+  # one of them.
+  #
+  # ENCRYPTION_KEY is required from v3 and must be 64 hex characters — `openssl rand -hex 32`.
+  # The default here is the upstream placeholder, which is fine for a laptop and is exactly
+  # what `.env.example` tells an operator to replace before anything real is traced.
+  langfuse-worker:
+    image: langfuse/langfuse-worker:3
+    profiles: [tracing]
+    environment: &langfuse-env
+      DATABASE_URL: postgresql://langfuse:${LANGFUSE_DB_PASSWORD:-langfuse}@langfuse-db:5432/langfuse
+      SALT: ${LANGFUSE_SALT:-change-me}
+      ENCRYPTION_KEY: ${LANGFUSE_ENCRYPTION_KEY:-0000000000000000000000000000000000000000000000000000000000000000}
+      TELEMETRY_ENABLED: "false"
+      CLICKHOUSE_MIGRATION_URL: clickhouse://langfuse-clickhouse:9000
+      CLICKHOUSE_URL: http://langfuse-clickhouse:8123
+      CLICKHOUSE_USER: clickhouse
+      CLICKHOUSE_PASSWORD: ${LANGFUSE_CLICKHOUSE_PASSWORD:-clickhouse}
+      CLICKHOUSE_CLUSTER_ENABLED: "false"
+      REDIS_HOST: langfuse-redis
+      REDIS_PORT: "6379"
+      REDIS_AUTH: ${LANGFUSE_REDIS_PASSWORD:-langfuse}
+      LANGFUSE_S3_EVENT_UPLOAD_BUCKET: langfuse
+      LANGFUSE_S3_EVENT_UPLOAD_REGION: auto
+      LANGFUSE_S3_EVENT_UPLOAD_ENDPOINT: http://langfuse-minio:9000
+      LANGFUSE_S3_EVENT_UPLOAD_ACCESS_KEY_ID: ${LANGFUSE_MINIO_USER:-minio}
+      LANGFUSE_S3_EVENT_UPLOAD_SECRET_ACCESS_KEY: ${LANGFUSE_MINIO_PASSWORD:-miniosecret}
+      LANGFUSE_S3_EVENT_UPLOAD_FORCE_PATH_STYLE: "true"
+      LANGFUSE_S3_EVENT_UPLOAD_PREFIX: events/
+    depends_on:
+      langfuse-db: {condition: service_healthy}
+      langfuse-clickhouse: {condition: service_healthy}
+      langfuse-redis: {condition: service_healthy}
+      langfuse-minio: {condition: service_healthy}
+    restart: unless-stopped
+
+  # Still called `langfuse`, and deliberately: it is the host every SDK in this deployment
+  # points at, so `LANGFUSE_HOST=http://langfuse:3000` in `.env` survives this change.
   langfuse:
-    image: langfuse/langfuse:2
+    image: langfuse/langfuse:3
     profiles: [tracing]
     environment:
-      DATABASE_URL: postgresql://langfuse:${LANGFUSE_DB_PASSWORD:-langfuse}@langfuse-db:5432/langfuse
+      <<: *langfuse-env
       NEXTAUTH_URL: http://localhost:3001
       NEXTAUTH_SECRET: ${NEXTAUTH_SECRET:-change-me}
-      SALT: ${LANGFUSE_SALT:-change-me}
-      TELEMETRY_ENABLED: "false"
     # 3001 on the host because 3000 is the interface's. Inside the network it is 3000, which
     # is what `LANGFUSE_HOST=http://langfuse:3000` in `.env` means.
     ports: ["3001:3000"]
     depends_on:
       langfuse-db: {condition: service_healthy}
+      langfuse-clickhouse: {condition: service_healthy}
+      langfuse-redis: {condition: service_healthy}
+      langfuse-minio: {condition: service_healthy}
     restart: unless-stopped
 
 volumes:
   pgdata:
   kb_files:
   langfuse_pgdata:
+  langfuse_clickhouse_data:
+  langfuse_clickhouse_logs:
+  langfuse_redis_data:
+  langfuse_minio_data:
