@@ -112,6 +112,21 @@ def test_to_agent_maps_every_column() -> None:
     assert agent.paused_reason is None
 
 
+def test_to_agent_translates_an_archived_row() -> None:
+    """``archived`` is a status the domain has to be able to hold, not only a column value.
+
+    Every path that *runs* an agent comes through here: ``DbRunStore.load`` translates the row
+    before the executor ever sees it. So a run already queued when somebody archives the agent
+    arrives at this function — and a domain model that will not hold the word turns that into
+    a Pydantic ``ValidationError`` recorded on the run, in place of the ``agent_archived`` the
+    gate in ``RunExecutor`` was written to record. That gate is unreachable from the worker
+    until this passes: ``to_agent`` cannot produce an archived agent for it to refuse.
+    """
+    agent = to_agent(make_agent_row(status="archived"))
+
+    assert agent.status == "archived"
+
+
 def test_to_agent_drops_disabled_tools() -> None:
     """A tool an operator switched off must not reach the agent that would call it.
 

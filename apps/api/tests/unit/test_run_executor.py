@@ -395,9 +395,7 @@ async def test_an_archived_agent_is_refused_and_the_run_says_which_refusal() -> 
     on an archived agent sends them looking for a pause nobody applied, and the two have
     different repairs — one is resumed, the other was put away on purpose.
     """
-    agent = make_agent()
-    agent.status = "archived"
-    store, bus = make_pair(agent)
+    store, bus = make_pair(make_agent(status="archived"))
     executor = RunExecutor(store=store, bus=bus, runtime=FakeAgentRuntime(sample_events()))
 
     await executor.execute("run-1")

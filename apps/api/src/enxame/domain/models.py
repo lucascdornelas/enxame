@@ -326,7 +326,17 @@ class Agent(BaseModel):
     model: str = "gemini-3.5-flash"
     provider_params: dict[str, Any] = Field(default_factory=dict)
     max_iterations: int = 15
-    status: Literal["active", "paused"] = "active"
+    # ``archived`` belongs here for the same reason the two before it do: this is what the
+    # executor reads to decide whether a run happens. Phase 4 added the status to the column,
+    # to the API schema and to every refusal gate, but not to this line — and ``to_agent``
+    # passes the column straight in, so an archived row could not be translated at all. A run
+    # already queued when somebody archived the agent then failed with a Pydantic error
+    # instead of ``agent_archived``, and ``refusal_for`` — written precisely to tell the two
+    # refusals apart — was unreachable from the worker.
+    #
+    # Spelt out rather than referring to ``AGENT_ACTIVE`` and its siblings: those are defined
+    # below this class, and a ``Literal`` is evaluated where it is written.
+    status: Literal["active", "paused", "archived"] = "active"
     paused_reason: str | None = None
     tools: list[Tool] = Field(default_factory=list)
     # The bases this agent may search. Empty is the ordinary case, and it is what decides
