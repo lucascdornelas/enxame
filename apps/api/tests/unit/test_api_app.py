@@ -144,6 +144,7 @@ def test_the_routes_are_published_under_the_versioned_prefix(api: ModuleType) ->
         "/api/v1/runs/{run_id}/events",
         "/api/v1/runs/{run_id}/cancel",
         "/api/v1/providers",
+        "/api/v1/providers/{provider}/probe",
         "/api/v1/triggers",
         "/api/v1/triggers/preview",
         "/api/v1/triggers/{trigger_id}",
@@ -172,6 +173,7 @@ def test_the_routes_are_published_under_the_versioned_prefix(api: ModuleType) ->
     assert set(paths["/api/v1/runs/{run_id}/events"]) == {"get"}
     assert set(paths["/api/v1/runs/{run_id}/cancel"]) == {"post"}
     assert set(paths["/api/v1/providers"]) == {"get"}
+    assert set(paths["/api/v1/providers/{provider}/probe"]) == {"post"}
     assert set(paths["/api/v1/triggers"]) == {"get", "post"}
     assert set(paths["/api/v1/triggers/{trigger_id}"]) == {"get", "patch", "delete"}
     assert set(paths["/api/v1/triggers/{trigger_id}/fire"]) == {"post"}

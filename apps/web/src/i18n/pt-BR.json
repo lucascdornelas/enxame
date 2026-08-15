@@ -293,5 +293,9 @@
   "agents.confirmForget": "Apagar o que este agente aprendeu? O resumo, a contagem de execuções e o horário são apagados juntos, e ele volta a aprender a partir da próxima execução.",
   "knowledge.embeddingModel": "Modelo de embedding",
   "knowledge.embeddingPermanent": "Fixo depois que a base existe. Todo vetor é calculado por este modelo e scores de dois modelos não são comparáveis, então trocar depois significa apagar a base e subir tudo de novo. Bases ligadas a um mesmo agente precisam compartilhá-lo.",
-  "knowledge.reingest": "Ler de novo"
+  "knowledge.reingest": "Ler de novo",
+  "agents.modelTest": "Testar este modelo",
+  "agents.modelTesting": "Testando…",
+  "agents.modelReachable": "Esta chave alcança o modelo.",
+  "agents.modelTestHint": "O catálogo diz o que esta versão sabe pedir; só o fornecedor sabe a que a sua chave tem direito. Testar envia uma requisição mínima."
 }

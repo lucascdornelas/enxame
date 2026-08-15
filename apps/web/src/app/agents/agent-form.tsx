@@ -112,6 +112,10 @@ function AgentDraft({
   // which is distinct from a ceiling of zero — the API takes `null` for the first and `0`
   // for the second, and turning an empty box into `0` would stop the agent on its first run.
   const [cap, setCap] = useState(initial?.monthly_cap_cents ?? "");
+  // What the vendor said the last time somebody asked about the model in the box. Cleared
+  // whenever the pair changes, because an answer about a different model is worse than none.
+  const [probe, setProbe] = useState<{ ok: boolean; detail: string } | null>(null);
+  const [probing, setProbing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
 
@@ -121,8 +125,28 @@ function AgentDraft({
     );
   }
 
+  async function tryModel() {
+    if (probing) return;
+    setProbing(true);
+    setProbe(null);
+    try {
+      const answer = await api.probeModel(provider, model);
+      setProbe({
+        ok: answer.reachable,
+        detail: answer.reachable ? t("agents.modelReachable") : (answer.detail ?? ""),
+      });
+    } catch (thrown) {
+      // A 422 lands here: this deployment refusing before it spends anything. Shown in the
+      // same place as the vendor's refusal, because to an operator both answer one question.
+      setProbe({ ok: false, detail: describeFailure(failureFrom(thrown), t) });
+    } finally {
+      setProbing(false);
+    }
+  }
+
   function chooseProvider(next: string) {
     setProvider(next);
+    setProbe(null);
     // The model box follows the provider, on the rule in `modelForProvider` rather than on
     // one written here: leaving the previous provider's identifier in the box is a 201
     // followed by a run that fails on a model the new provider has never heard of.
@@ -252,7 +276,10 @@ function AgentDraft({
             id={`${fieldId}-model`}
             className="mt-1 w-full rounded border border-foreground/20 bg-transparent p-2 font-mono text-sm"
             value={model}
-            onChange={(event) => setModel(event.target.value)}
+            onChange={(event) => {
+              setModel(event.target.value);
+              setProbe(null);
+            }}
             required
           >
             {modelsFor(catalogue, provider).map((name) => (
@@ -261,7 +288,32 @@ function AgentDraft({
               </option>
             ))}
           </select>
+          <div className="mt-1 flex flex-wrap items-center gap-2">
+            {/* On demand, never on load. A probe is a paid request, and probing every model
+                of every provider each time this form renders would be slow and would be a
+                bill — against a mistake that is rare and cheap to check once. */}
+            <button
+              type="button"
+              onClick={tryModel}
+              disabled={probing}
+              className="rounded border border-foreground/20 px-2 py-0.5 text-xs disabled:opacity-50"
+            >
+              {probing ? t("agents.modelTesting") : t("agents.modelTest")}
+            </button>
+            {probe && (
+              <span
+                className={
+                  probe.ok
+                    ? "text-xs text-foreground/60"
+                    : "text-xs text-red-600 dark:text-red-400"
+                }
+              >
+                {probe.detail}
+              </span>
+            )}
+          </div>
           <p className="mt-1 text-xs text-foreground/60">{t("agents.modelHint")}</p>
+          <p className="mt-1 text-xs text-foreground/50">{t("agents.modelTestHint")}</p>
         </div>
       </div>
 

@@ -423,6 +423,28 @@ class ProviderList(BaseModel):
     items: list[ProviderOut]
 
 
+class ProbeRequest(BaseModel):
+    """Which model to try.
+
+    In the body rather than in the path because a model name is a vendor's string, and this
+    way nothing on either side has to decide how one is escaped.
+    """
+
+    model: str = Field(min_length=1)
+
+
+class ProbeOut(BaseModel):
+    """Whether the vendor answered, and what it said when it did not.
+
+    ``detail`` carries the client's own message unedited. It is the difference between "that
+    model name is wrong" and "your key is not entitled to this one", and nothing on this side
+    can tell those apart.
+    """
+
+    reachable: bool
+    detail: str | None = None
+
+
 class EmbeddingModelOut(BaseModel):
     """One model, and the width it produces.
 

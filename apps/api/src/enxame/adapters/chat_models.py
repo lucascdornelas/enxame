@@ -312,3 +312,34 @@ def build_chat_model(agent: Agent) -> BaseChatModel:
 
     params: dict[str, Any] = {**spec.defaults, **agent.provider_params}
     return spec.build(agent.model, key, params)
+
+
+async def probe_model(provider: str, model: str) -> None:
+    """Ask the vendor whether this key reaches this model. Returns on yes, raises on no.
+
+    **Why this exists at all.** The catalogue above is hand-kept and static, which the comment
+    on it defends — but there is a question it structurally cannot answer: what a *particular
+    key* is entitled to. A model listed here, offered by the form and chosen by an operator can
+    still be refused by the vendor, and it surfaces as a 404 inside a worker, minutes later, in
+    the vendor's words. That fault has cost a live run in three phases running
+    (`docs/2026-08-14-fase-3-verificacao.md`), and no amount of editing the list prevents it.
+
+    **On demand, never in a listing.** This spends tokens. Probing twelve models on every load
+    of the agent form would be slow and would be a bill; probing one, when somebody asks, is a
+    few tokens against a mistake that costs a whole run.
+
+    **The smallest request the client will make**, with the provider's own defaults so the
+    parameters are the ones a real run would use. Nothing is read from the answer: what is
+    being tested is whether an answer arrives.
+
+    Raises whatever the vendor's client raises. The caller reports it rather than translating
+    it — the vendor's own words are the difference between "wrong name" and "your key is not
+    entitled to this one", and neither this module nor the route can tell those apart.
+    """
+    spec = provider_spec(provider)
+    key = _configured_key(spec, get_settings())
+    if key is None:
+        raise ProviderNotConfiguredError(
+            f"provider '{provider}' has no key in this deployment: set {spec.key_env_var}"
+        )
+    await spec.build(model, key, dict(spec.defaults)).ainvoke("ping")

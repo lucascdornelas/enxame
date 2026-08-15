@@ -63,6 +63,13 @@ class ErrorCode(StrEnum):
     UNKNOWN_KNOWLEDGE_BASES = "unknown_knowledge_bases"
     MIXED_EMBEDDING_MODELS = "mixed_embedding_models"
 
+    # --- providers ----------------------------------------------------------------
+    PROVIDER_NOT_SUPPORTED = "provider_not_supported"
+    PROVIDER_NOT_CONFIGURED = "provider_not_configured"
+    # Probing spends tokens, so a model the catalogue never offered is refused rather than
+    # tried.
+    MODEL_NOT_IN_CATALOGUE = "model_not_in_catalogue"
+
     # --- runs ---------------------------------------------------------------------
     RUN_NOT_FOUND = "run_not_found"
     RUN_NOT_QUEUED = "run_not_queued"

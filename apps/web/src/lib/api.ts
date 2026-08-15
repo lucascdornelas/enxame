@@ -561,6 +561,20 @@ export const api = {
    * and to attach a trigger to, and an archived agent refuses both. Their runs still link to
    * them, which is what `includeArchived` is for.
    */
+  /**
+   * Ask the vendor whether this deployment's key reaches this model.
+   *
+   * A refusal comes back as `{reachable: false}` with a 200, not as a thrown error: the
+   * question was what happens when this model is called, and "the vendor answers 404" is the
+   * answer. The 422s are this deployment refusing before spending anything — an unknown
+   * provider, a model outside the catalogue, a key that is not set.
+   */
+  probeModel: (provider: string, model: string) =>
+    request<{ reachable: boolean; detail: string | null }>(`/providers/${provider}/probe`, {
+      method: "POST",
+      body: JSON.stringify({ model }),
+    }),
+
   listAgents: (options: { includeArchived?: boolean } = {}) =>
     request<{ items: Agent[] }>(
       options.includeArchived ? "/agents?include_archived=true" : "/agents",
