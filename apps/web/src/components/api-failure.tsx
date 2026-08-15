@@ -1,5 +1,6 @@
-import { describeFailure } from "@/i18n/errors";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { t } from "@/i18n/dictionaries";
+import { describeFailure } from "@/i18n/errors";
 import { messages } from "@/i18n/server";
 import { failureFrom } from "@/lib/forms";
 
@@ -26,21 +27,28 @@ export async function ApiFailure({ title, error }: { title: string; error: unkno
   const failure = failureFrom(error);
 
   return (
-    <main className="mx-auto w-full max-w-4xl p-8">
-      <h1 className="text-2xl font-semibold">{title}</h1>
-      <div className="mt-6 rounded border border-red-600/40 p-4">
-        <p className="text-sm font-medium text-red-600 dark:text-red-400">
-          {t(dictionary, "error.screenCouldNotRead")}
-        </p>
-        <p className="mt-2 text-sm text-foreground/70">
-          {describeFailure(failure, (key, values) => t(dictionary, key, values))}
-        </p>
-        {failure.source === "transport" && (
-          <p className="mt-2 text-xs text-foreground/60">
-            {t(dictionary, "error.nothingAnswered")}
+    <main className="mx-auto w-full max-w-5xl px-6 py-10">
+      <h1 className="text-2xl font-semibold tracking-tight">{title}</h1>
+      {/* The card is bordered in `destructive` rather than filled with it: this is a screen
+          that failed to load, not a warning to dismiss, and a page-wide red panel reads as the
+          product being broken when the usual cause is a container still starting. */}
+      <Card className="mt-6 border-destructive/40">
+        <CardHeader className="pb-2">
+          <CardTitle className="text-base text-destructive">
+            {t(dictionary, "error.screenCouldNotRead")}
+          </CardTitle>
+        </CardHeader>
+        <CardContent className="space-y-2">
+          <p className="text-sm text-foreground/80">
+            {describeFailure(failure, (key, values) => t(dictionary, key, values))}
           </p>
-        )}
-      </div>
+          {failure.source === "transport" && (
+            <p className="text-xs text-muted-foreground">
+              {t(dictionary, "error.nothingAnswered")}
+            </p>
+          )}
+        </CardContent>
+      </Card>
     </main>
   );
 }

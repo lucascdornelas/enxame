@@ -309,9 +309,16 @@
   "home.totalCost": "Custo",
   "home.totalTokens": "Tokens",
   "home.runs": "execuções",
-  "home.failed": "falhas",
   "home.tokens": "tokens",
   "home.cost": "custo / teto",
   "home.empty": "Nenhum agente ainda. Cadastre uma ferramenta e depois um agente que a chame.",
-  "home.costNote": "Calculado a partir dos tokens que cada execução reportou, pelas tarifas publicadas do modelo dela. Um modelo sem entrada na tabela de preços reporta zero, e não uma estimativa."
+  "home.costNote": "Calculado a partir dos tokens que cada execução reportou, pelas tarifas publicadas do modelo dela. Um modelo sem entrada na tabela de preços reporta zero, e não uma estimativa.",
+  "outcome.succeeded": "concluídas",
+  "outcome.failed": "falharam",
+  "outcome.exhausted": "no teto de iterações",
+  "outcome.cancelled": "canceladas",
+  "outcome.running": "executando",
+  "outcome.pending": "na fila",
+  "home.outcomes": "Desfechos",
+  "home.noRuns": "nenhuma execução neste mês"
 }

@@ -1,6 +1,17 @@
 import Link from "next/link";
 
 import { ApiFailure } from "@/components/api-failure";
+import { RunStrip } from "@/components/run-strip";
+import { Badge } from "@/components/ui/badge";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table";
 import { t } from "@/i18n/dictionaries";
 import { formatCostCents } from "@/i18n/format";
 import { messages } from "@/i18n/server";
@@ -11,16 +22,20 @@ import { api, type Overview } from "@/lib/api";
 export const dynamic = "force-dynamic";
 
 /**
- * The home page, which is now the dashboard (F4.4).
+ * The home page, which is the dashboard (F4.4).
  *
  * It was two cards pointing at two screens, which was the right thing while there was
  * nothing to report. There is now: `runs.cost_cents` has had a writer since Phase 3 and a
- * monthly ceiling since this one, and the question an operator opens the app with — what has
+ * monthly ceiling since Phase 4, and the question an operator opens the app with — what has
  * this cost me — had no screen that answered it.
  *
  * A month, and one table. The ceiling is monthly (§5.5), so a spend shown beside a cap over
  * any other window is two different numbers in one row; and a table an operator can read at a
  * glance is worth more here than a chart, on a deployment with a handful of agents.
+ *
+ * **Every figure on this screen is monospaced with tabular figures**, which is the one
+ * typographic rule the redesign runs on: these columns are read down, not across, and
+ * proportional digits make 1,024 and 9,984 different lengths. Prose keeps the sans face.
  */
 export default async function Home(props: PageProps<"/">) {
   const month = (await props.searchParams).month;
@@ -39,100 +54,112 @@ export default async function Home(props: PageProps<"/">) {
   const cap = (agent: Overview["agents"][number]) =>
     agent.monthly_cap_cents === null ? null : Number(agent.monthly_cap_cents);
 
+  const totals: { label: Parameters<typeof t>[1]; value: string }[] = [
+    { label: "home.totalRuns", value: String(overview.totals.runs) },
+    { label: "home.totalCost", value: formatCostCents(overview.totals.cost_cents, locale) },
+    {
+      label: "home.totalTokens",
+      value: String(overview.totals.input_tokens + overview.totals.output_tokens),
+    },
+  ];
+
   return (
-    <main className="mx-auto w-full max-w-4xl p-8">
-      <h1 className="text-2xl font-semibold">{say("home.title")}</h1>
-      <p className="mt-2 text-sm text-foreground/60">
+    <main className="mx-auto w-full max-w-5xl px-6 py-10">
+      <h1 className="text-2xl font-semibold tracking-tight">{say("home.title")}</h1>
+      <p className="mt-1 text-sm text-muted-foreground">
         {say("home.month", { month: overview.month })}
       </p>
 
-      <dl className="mt-6 grid gap-4 sm:grid-cols-3">
-        <div className="rounded border border-foreground/15 p-4">
-          <dt className="text-xs text-foreground/60">{say("home.totalRuns")}</dt>
-          <dd className="mt-1 font-mono text-xl">{overview.totals.runs}</dd>
-        </div>
-        <div className="rounded border border-foreground/15 p-4">
-          <dt className="text-xs text-foreground/60">{say("home.totalCost")}</dt>
-          <dd className="mt-1 font-mono text-xl">
-            {formatCostCents(overview.totals.cost_cents, locale)}
-          </dd>
-        </div>
-        <div className="rounded border border-foreground/15 p-4">
-          <dt className="text-xs text-foreground/60">{say("home.totalTokens")}</dt>
-          <dd className="mt-1 font-mono text-xl">
-            {overview.totals.input_tokens + overview.totals.output_tokens}
-          </dd>
-        </div>
-      </dl>
+      <div className="mt-8 grid gap-4 sm:grid-cols-3">
+        {totals.map((total) => (
+          <Card key={total.label}>
+            <CardHeader className="pb-2">
+              <CardDescription className="text-xs">{say(total.label)}</CardDescription>
+              <CardTitle className="font-mono text-2xl tabular-nums">{total.value}</CardTitle>
+            </CardHeader>
+          </Card>
+        ))}
+      </div>
 
       {overview.agents.length === 0 ? (
-        <p className="mt-8 text-sm text-foreground/60">{say("home.empty")}</p>
+        <Card className="mt-8">
+          <CardContent className="py-10 text-center text-sm text-muted-foreground">
+            {say("home.empty")}
+          </CardContent>
+        </Card>
       ) : (
-        // The table scrolls inside itself rather than making the page scroll sideways: a
-        // deployment with long agent names should not push the navigation off the screen.
-        <div className="mt-8 overflow-x-auto">
-          <table className="w-full text-sm">
-            <thead>
-              <tr className="border-b border-foreground/15 text-left text-xs text-foreground/60">
-                <th className="py-2 pr-4 font-normal">{say("agents.one")}</th>
-                <th className="py-2 pr-4 text-right font-normal">{say("home.runs")}</th>
-                <th className="py-2 pr-4 text-right font-normal">{say("home.failed")}</th>
-                <th className="py-2 pr-4 text-right font-normal">{say("home.tokens")}</th>
-                <th className="py-2 text-right font-normal">{say("home.cost")}</th>
-              </tr>
-            </thead>
-            <tbody>
-              {overview.agents.map((agent) => {
-                const ceiling = cap(agent);
-                // Amber at four fifths, which is where the API's own warning fires: the
-                // screen and the log agree about when a month is worth looking at.
-                const near = ceiling !== null && ceiling > 0 && spent(agent) >= ceiling * 0.8;
-                return (
-                  <tr key={agent.id} className="border-b border-foreground/10">
-                    <td className="py-2 pr-4">
-                      <Link
-                        href={`/agents/${agent.id}`}
-                        className="underline underline-offset-4"
+        <Card className="mt-8 overflow-hidden">
+          {/* The table scrolls inside itself rather than making the page scroll sideways: a
+              deployment with long agent names should not push the navigation off the screen. */}
+          <div className="overflow-x-auto">
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead>{say("agents.one")}</TableHead>
+                  <TableHead className="w-40">{say("home.outcomes")}</TableHead>
+                  <TableHead className="text-right">{say("home.runs")}</TableHead>
+                  <TableHead className="text-right">{say("home.tokens")}</TableHead>
+                  <TableHead className="text-right">{say("home.cost")}</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {overview.agents.map((agent) => {
+                  const ceiling = cap(agent);
+                  // Amber at four fifths, which is where the API's own warning fires: the
+                  // screen and the log agree about when a month is worth looking at.
+                  const near = ceiling !== null && ceiling > 0 && spent(agent) >= ceiling * 0.8;
+                  const runs = Object.values(agent.runs).reduce(
+                    (sum, count) => sum + count,
+                    0,
+                  );
+                  return (
+                    <TableRow key={agent.id}>
+                      <TableCell className="font-medium">
+                        <Link
+                          href={`/agents/${agent.id}`}
+                          className="underline-offset-4 hover:underline"
+                        >
+                          {agent.name}
+                        </Link>
+                        {agent.status !== "active" && (
+                          // The run route refuses anything that is not active, so a paused
+                          // agent rejects every trigger. Reading that on the run rather than
+                          // here would send the operator looking for a fault in the worker.
+                          <Badge variant="secondary" className="ml-2 font-normal">
+                            {agent.status}
+                          </Badge>
+                        )}
+                      </TableCell>
+                      <TableCell>
+                        <RunStrip runs={agent.runs} dictionary={dictionary} />
+                      </TableCell>
+                      <TableCell className="text-right font-mono tabular-nums">{runs}</TableCell>
+                      <TableCell className="text-right font-mono tabular-nums text-muted-foreground">
+                        {agent.input_tokens + agent.output_tokens}
+                      </TableCell>
+                      <TableCell
+                        className={`text-right font-mono tabular-nums ${
+                          near ? "text-amber-600 dark:text-amber-400" : ""
+                        }`}
                       >
-                        {agent.name}
-                      </Link>
-                      {agent.status !== "active" && (
-                        <span className="ml-2 rounded bg-amber-500/20 px-2 py-0.5 text-xs text-amber-700 dark:text-amber-300">
-                          {agent.status}
-                        </span>
-                      )}
-                    </td>
-                    <td className="py-2 pr-4 text-right font-mono">
-                      {Object.values(agent.runs).reduce((total, count) => total + count, 0)}
-                    </td>
-                    <td className="py-2 pr-4 text-right font-mono text-foreground/60">
-                      {agent.runs.failed ?? 0}
-                    </td>
-                    <td className="py-2 pr-4 text-right font-mono text-foreground/60">
-                      {agent.input_tokens + agent.output_tokens}
-                    </td>
-                    <td
-                      className={`py-2 text-right font-mono ${
-                        near ? "text-amber-700 dark:text-amber-300" : ""
-                      }`}
-                    >
-                      {formatCostCents(agent.cost_cents, locale)}
-                      {ceiling !== null && (
-                        <span className="text-foreground/50">
-                          {" / "}
-                          {formatCostCents(agent.monthly_cap_cents!, locale)}
-                        </span>
-                      )}
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
+                        {formatCostCents(agent.cost_cents, locale)}
+                        {ceiling !== null && (
+                          <span className="text-muted-foreground">
+                            {" / "}
+                            {formatCostCents(agent.monthly_cap_cents!, locale)}
+                          </span>
+                        )}
+                      </TableCell>
+                    </TableRow>
+                  );
+                })}
+              </TableBody>
+            </Table>
+          </div>
+        </Card>
       )}
 
-      <p className="mt-6 text-xs text-foreground/50">{say("home.costNote")}</p>
+      <p className="mt-4 text-xs text-muted-foreground">{say("home.costNote")}</p>
     </main>
   );
 }

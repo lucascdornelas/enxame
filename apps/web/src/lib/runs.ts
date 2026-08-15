@@ -139,3 +139,52 @@ export function utcStamp(iso: string): string {
   if (Number.isNaN(at.getTime())) return iso;
   return `${at.toISOString().slice(0, 19).replace("T", " ")} UTC`;
 }
+
+/**
+ * The outcomes a month's runs can have, in the order a strip of them is read.
+ *
+ * Terminal states first and in descending order of "worth looking at", then the two live ones
+ * last. It is not the enum's order and it is not alphabetical: a bar is read left to right, and
+ * the failures are what the operator opened the screen for.
+ */
+export const RUN_OUTCOMES = [
+  "succeeded",
+  "failed",
+  "exhausted",
+  "cancelled",
+  "running",
+  "pending",
+] as const;
+
+export type RunOutcome = (typeof RUN_OUTCOMES)[number];
+
+/** One band of a run strip: an outcome, how many runs had it, and how wide that is. */
+export type RunBand = { outcome: RunOutcome; count: number; share: number };
+
+/**
+ * A month's runs as proportional bands, for the strip on the dashboard.
+ *
+ * Here rather than in the component because it is arithmetic with two edge cases that are
+ * worth pinning: a month with no runs at all, and a status the API grew that this build has
+ * no band for. The component that draws it should be a list of divs and nothing else.
+ *
+ * **Zero-count outcomes are dropped**, not drawn at zero width. A band of width 0 is invisible
+ * but still in the DOM, where it collects the border every sibling has and shows up as a
+ * hairline of the wrong colour.
+ *
+ * **An unknown status is counted but not drawn**, which is a deliberate asymmetry: the total
+ * has to stay the truth about how many runs there were, and inventing a colour for a status
+ * this build has never heard of would put a confident band on a screen over a guess.
+ */
+export function runBands(runs: Record<string, number>): { bands: RunBand[]; total: number } {
+  const total = Object.values(runs).reduce((sum, count) => sum + (count || 0), 0);
+  if (total === 0) return { bands: [], total: 0 };
+
+  const bands = RUN_OUTCOMES.map((outcome) => ({
+    outcome,
+    count: runs[outcome] ?? 0,
+    share: (runs[outcome] ?? 0) / total,
+  })).filter((band) => band.count > 0);
+
+  return { bands, total };
+}

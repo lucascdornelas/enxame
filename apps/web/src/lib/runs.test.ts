@@ -12,7 +12,7 @@
 import { describe, expect, test } from "vitest";
 
 import type { RunStep } from "./api";
-import { mergeStep, parseStep, stepBody, stepLabel, utcStamp } from "./runs";
+import { mergeStep, parseStep, runBands, stepBody, stepLabel, utcStamp } from "./runs";
 
 function step(ordinal: number, overrides: Partial<RunStep> = {}): RunStep {
   return {
@@ -170,5 +170,50 @@ describe("timestamps", () => {
 
   test("something that is not a date is shown as it arrived", () => {
     expect(utcStamp("whenever")).toBe("whenever");
+  });
+});
+
+describe("runBands", () => {
+  test("a month's outcomes become proportional bands", () => {
+    const { bands, total } = runBands({ succeeded: 3, failed: 1 });
+
+    expect(total).toBe(4);
+    expect(bands).toEqual([
+      { outcome: "succeeded", count: 3, share: 0.75 },
+      { outcome: "failed", count: 1, share: 0.25 },
+    ]);
+  });
+
+  test("outcomes are ordered by what is worth looking at, not by the enum", () => {
+    const { bands } = runBands({ pending: 1, cancelled: 1, failed: 1, succeeded: 1 });
+
+    expect(bands.map((band) => band.outcome)).toEqual([
+      "succeeded",
+      "failed",
+      "cancelled",
+      "pending",
+    ]);
+  });
+
+  test("an outcome with no runs is dropped rather than drawn at zero width", () => {
+    // A zero-width band is invisible and still in the DOM, where it takes the border every
+    // sibling has and renders as a hairline of the wrong colour.
+    const { bands } = runBands({ succeeded: 2, failed: 0, exhausted: 0 });
+
+    expect(bands.map((band) => band.outcome)).toEqual(["succeeded"]);
+  });
+
+  test("a month with no runs has nothing to draw", () => {
+    expect(runBands({})).toEqual({ bands: [], total: 0 });
+    expect(runBands({ succeeded: 0 })).toEqual({ bands: [], total: 0 });
+  });
+
+  test("a status this build has no band for is counted but not drawn", () => {
+    // The total has to stay the truth about how many runs there were. Inventing a colour for
+    // a status nothing here has heard of would put a confident band over a guess.
+    const { bands, total } = runBands({ succeeded: 1, teleported: 3 });
+
+    expect(total).toBe(4);
+    expect(bands).toEqual([{ outcome: "succeeded", count: 1, share: 0.25 }]);
   });
 });
