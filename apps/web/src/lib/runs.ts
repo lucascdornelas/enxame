@@ -93,6 +93,11 @@ export function parseStep(data: string): RunStep | null {
   if (step.payload === null || typeof step.payload !== "object") return null;
 
   return {
+    // Not checked the way the ordinal is, and the asymmetry is deliberate: a step with no
+    // ordinal cannot be placed at all, while a step with no key merely cannot be a parent.
+    // Dropping it would lose a step over a field it does not need to be legible.
+    id: typeof step.id === "string" ? step.id : "",
+    parent_step_id: typeof step.parent_step_id === "string" ? step.parent_step_id : null,
     ordinal: step.ordinal,
     iteration: typeof step.iteration === "number" ? step.iteration : 0,
     type: step.type,
@@ -122,6 +127,52 @@ export function mergeStep(steps: RunStep[], arriving: RunStep): RunStep[] {
   if (at === -1) return [...steps, arriving];
   if (steps[at].ordinal === arriving.ordinal) return steps;
   return [...steps.slice(0, at), arriving, ...steps.slice(at)];
+}
+
+/** One step of a run, with whatever a delegation ran underneath it. */
+export type StepNode = { step: RunStep; children: RunStep[] };
+
+/**
+ * A flat history as the tree it describes: the run's own steps, each carrying the steps a
+ * delegation took under it.
+ *
+ * One level deep and no more, which is not a simplification but the rule: `MAX_DELEGATION_DEPTH`
+ * is 1, refused at registration and asserted again when the graph is built. A recursive shape
+ * here would be a structure this system cannot produce, and the first reader to see it would
+ * reasonably assume it could.
+ *
+ * **Nothing is ever dropped.** A step whose parent is not in the list — because the stream
+ * delivered it first, or because the parent is a step this build filtered out — is shown at the
+ * top level rather than held back for a parent that may never arrive. A timeline missing a step
+ * is worse than a timeline showing one at the wrong indent, because only one of the two is
+ * visible to the person reading it.
+ *
+ * Two passes, so arrival order does not decide the shape: the first collects the run's own
+ * steps, the second places everything else. The top level is re-sorted at the end because an
+ * orphan found in the second pass belongs where its ordinal says, not after everything.
+ */
+export function nestSteps(steps: RunStep[]): StepNode[] {
+  const nodes = new Map<string, StepNode>();
+  const top: StepNode[] = [];
+
+  for (const step of steps) {
+    if (step.parent_step_id !== null) continue;
+    const node: StepNode = { step, children: [] };
+    top.push(node);
+    // An empty key is what a frame published before the executor stamped one looks like. It
+    // is a legible step and it is nobody's parent, so it goes in the list and not in the map,
+    // where a second one would silently take its place.
+    if (step.id !== "") nodes.set(step.id, node);
+  }
+
+  for (const step of steps) {
+    if (step.parent_step_id === null) continue;
+    const parent = nodes.get(step.parent_step_id);
+    if (parent) parent.children.push(step);
+    else top.push({ step, children: [] });
+  }
+
+  return top.sort((a, b) => a.step.ordinal - b.step.ordinal);
 }
 
 /**

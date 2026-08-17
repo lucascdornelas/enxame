@@ -14,6 +14,7 @@ import { describe, expect, test } from "vitest";
 import type { RunStep } from "./api";
 import {
   mergeStep,
+  nestSteps,
   outcomeTone,
   parseStep,
   runBands,
@@ -24,6 +25,10 @@ import {
 
 function step(ordinal: number, overrides: Partial<RunStep> = {}): RunStep {
   return {
+    // Derived from the ordinal so a test can name a parent without carrying a table of keys.
+    // The real ones are UUIDs the database assigned; nothing here parses them.
+    id: `step-${ordinal}`,
+    parent_step_id: null,
     ordinal,
     iteration: 1,
     type: "text",
@@ -31,6 +36,11 @@ function step(ordinal: number, overrides: Partial<RunStep> = {}): RunStep {
     duration_ms: 12,
     ...overrides,
   };
+}
+
+/** A step of a subagent's, written under the delegation at `parent`. */
+function nested(ordinal: number, parent: number, overrides: Partial<RunStep> = {}): RunStep {
+  return step(ordinal, { parent_step_id: `step-${parent}`, ...overrides });
 }
 
 const ordinals = (steps: RunStep[]) => steps.map((s) => s.ordinal);
@@ -115,10 +125,19 @@ describe("parsing a step frame", () => {
   });
 
   test("the fields that are only shown fall back rather than refusing the step", () => {
-    // A missing duration is a step that ran, not a step that cannot be placed.
+    // A missing duration is a step that ran, not a step that cannot be placed — and a missing
+    // key is a step that is nobody's parent, which is what almost every step is.
     const parsed = parseStep(JSON.stringify({ ordinal: 2, type: "text", payload: {} }));
 
-    expect(parsed).toEqual({ ordinal: 2, iteration: 0, type: "text", payload: {}, duration_ms: null });
+    expect(parsed).toEqual({
+      id: "",
+      parent_step_id: null,
+      ordinal: 2,
+      iteration: 0,
+      type: "text",
+      payload: {},
+      duration_ms: null,
+    });
   });
 });
 
@@ -238,5 +257,69 @@ describe("outcomeTone", () => {
     // A run carrying a word this build has never heard of is still a run. Raising here would
     // take out the screen; claiming a colour would state something nobody checked.
     expect(outcomeTone("teleported")).toBe("quiet");
+  });
+});
+
+
+describe("nesting a delegation's steps under it", () => {
+  test("a run with no delegation is the same list, one level deep", () => {
+    const tree = nestSteps([step(1), step(2), step(3)]);
+
+    expect(ordinals(tree.map((node) => node.step))).toEqual([1, 2, 3]);
+    expect(tree.every((node) => node.children.length === 0)).toBe(true);
+  });
+
+  test("a subagent's steps hang from the delegation and leave the top level", () => {
+    const tree = nestSteps([step(1), nested(2, 1), nested(3, 1), step(4)]);
+
+    expect(ordinals(tree.map((node) => node.step))).toEqual([1, 4]);
+    expect(ordinals(tree[0].children)).toEqual([2, 3]);
+  });
+
+  test("two delegations at once keep their own steps", () => {
+    // What `ToolNode` produces from one reply asking for both: the ordinals interleave, so
+    // position says nothing about which block a step belongs to.
+    const tree = nestSteps([
+      step(1),
+      step(2),
+      nested(3, 1),
+      nested(4, 2),
+      nested(5, 1),
+    ]);
+
+    expect(ordinals(tree[0].children)).toEqual([3, 5]);
+    expect(ordinals(tree[1].children)).toEqual([4]);
+  });
+
+  test("a step whose parent has not arrived is shown rather than held back", () => {
+    // The stream is allowed to deliver out of order, and a step nobody can see is worse than
+    // a step at the wrong indent: only one of the two is visible to whoever is reading.
+    const tree = nestSteps([step(1), nested(3, 2)]);
+
+    expect(ordinals(tree.map((node) => node.step))).toEqual([1, 3]);
+  });
+
+  test("an orphan lands where its ordinal says, not after everything", () => {
+    const tree = nestSteps([nested(1, 99), step(2), step(3)]);
+
+    expect(ordinals(tree.map((node) => node.step))).toEqual([1, 2, 3]);
+  });
+
+  test("a step with no key of its own is still a step, and is nobody's parent", () => {
+    // What a frame published before the executor stamped a key looks like. Two of them must
+    // not collapse into one, which is what indexing the empty string would do.
+    const tree = nestSteps([step(1, { id: "" }), step(2, { id: "" }), nested(3, 1)]);
+
+    expect(ordinals(tree.map((node) => node.step))).toEqual([1, 2, 3]);
+  });
+
+  test("the history it is given is left alone", () => {
+    // React state, and the caller holds it. Sorting or splicing the array in place would
+    // reorder a list something else is rendering from.
+    const history = [step(1), nested(2, 1)];
+
+    nestSteps(history);
+
+    expect(ordinals(history)).toEqual([1, 2]);
   });
 });

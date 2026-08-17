@@ -392,6 +392,14 @@ export type TriggerPatch = {
 };
 
 export type RunStep = {
+  /**
+   * The step's own key, and the step it hangs from — `null` for a step the run's own agent
+   * took. A delegation's steps are stored under the delegation that caused them, and this
+   * pair is the only thing that says so: the ordinals interleave, so a reader working from
+   * position alone gets the block wrong as soon as two delegations run at once.
+   */
+  id: string;
+  parent_step_id: string | null;
   ordinal: number;
   iteration: number;
   type: string;
