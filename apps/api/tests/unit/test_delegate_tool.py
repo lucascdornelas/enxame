@@ -14,9 +14,11 @@ under the delegation that caused them.
 from __future__ import annotations
 
 import pytest
-from langchain_core.messages import ToolMessage
+from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 
-from enxame.domain.models import Agent, Subagent
+from enxame.domain.models import Agent, KnowledgeBaseRef, Subagent, Tool, ToolKind
+from enxame.domain.protocols import ToolContext
+from enxame.graph.builder import DelegationTooDeep, build_graph
 from enxame.graph.delegate_tool import (
     EXHAUSTION_NOTE,
     build_delegate_tools,
@@ -24,6 +26,9 @@ from enxame.graph.delegate_tool import (
     partial_answer,
 )
 from enxame.graph.tools import ERROR_PREFIX
+from tests.fakes import FakeChatModel
+
+CONTEXT = ToolContext(run_id="0192f0c0-0000-7000-8000-0000000000fe")
 
 
 def a_subagent(**overrides) -> Subagent:
@@ -170,3 +175,149 @@ def test_a_subagent_that_ran_out_of_iterations_returns_what_it_had() -> None:
     assert answer.startswith("I checked two of the three cities.")
     assert EXHAUSTION_NOTE in answer
     assert not answer.startswith(ERROR_PREFIX)
+
+
+# --- Exposure, which is the graph's decision ---------------------------------------
+
+
+def a_coordinator(subagents: list[Subagent], with_tool: bool = False) -> Agent:
+    tools = []
+    if with_tool:
+        tools.append(
+            Tool(
+                id="0192f0c0-0000-7000-8000-000000000031",
+                kind=ToolKind.HTTP,
+                name="get_order",
+                description="Looks up an order.",
+                input_schema={"type": "object", "properties": {"id": {"type": "string"}}},
+                config={"method": "GET", "url_template": "https://api.x.com/o/{id}"},
+            )
+        )
+    return Agent(
+        id="0192f0c0-0000-7000-8000-000000000099",
+        name="coordenador",
+        objective="Hand the work out.",
+        tools=tools,
+        subagents=subagents,
+    )
+
+
+class StubDispatcher:
+    async def execute(self, tool, payload, context):  # pragma: no cover - never reached here
+        raise AssertionError("no registered tool is called in these tests")
+
+
+class StubSearcher:
+    async def search_as_json(self, bases, query):  # pragma: no cover - never reached here
+        raise AssertionError("no search happens in these tests")
+
+
+def bound_tool_names(model: FakeChatModel) -> list[str]:
+    return [tool.name for tool in model.bound_tools]
+
+
+def test_a_coordinator_is_offered_one_tool_per_subagent() -> None:
+    model = FakeChatModel(responses=[AIMessage(content="done")])
+
+    build_graph(
+        a_coordinator([a_subagent(), a_subagent(alias="fatura", task_hint="Invoices.")]),
+        model,
+        StubDispatcher(),
+        CONTEXT,
+        runner=StubRunner(),
+    )
+
+    assert bound_tool_names(model) == ["delegate_to_clima", "delegate_to_fatura"]
+
+
+def test_an_agent_with_no_subagent_is_offered_no_delegation() -> None:
+    model = FakeChatModel(responses=[AIMessage(content="done")])
+
+    build_graph(a_coordinator([]), model, StubDispatcher(), CONTEXT, runner=StubRunner())
+
+    assert bound_tool_names(model) == []
+
+
+def test_the_delegations_come_after_the_registered_tools_and_the_search() -> None:
+    """One order, fixed, for the reason the search's own position is fixed: the list is
+    serialised into the prompt, and a set of tools that reshuffles between runs invalidates
+    the provider's cache of a prefix that did not actually change."""
+    model = FakeChatModel(responses=[AIMessage(content="done")])
+    agent = a_coordinator([a_subagent()], with_tool=True)
+    agent.knowledge_bases = [
+        KnowledgeBaseRef(
+            id="kb-1",
+            name="runbooks",
+            description="How each process is meant to go.",
+            embedding_provider="fastembed",
+            embedding_model="a-model",
+            embedding_dim=384,
+        )
+    ]
+
+    build_graph(
+        agent, model, StubDispatcher(), CONTEXT, searcher=StubSearcher(), runner=StubRunner()
+    )
+
+    assert bound_tool_names(model) == ["get_order", "search_knowledge_base", "delegate_to_clima"]
+
+
+def test_a_subagent_without_a_runner_is_not_offered_a_broken_tool() -> None:
+    """The same rule the searcher gets, for the same reason: the runner is built by the
+    worker's composition root, so anything else that compiles a graph has none. A bound tool
+    that cannot run is a failed call in the middle of a run, over a dependency the model had
+    no part in choosing."""
+    model = FakeChatModel(responses=[AIMessage(content="done")])
+
+    build_graph(a_coordinator([a_subagent()]), model, StubDispatcher(), CONTEXT)
+
+    assert bound_tool_names(model) == []
+
+
+def test_a_subagent_that_delegates_further_is_refused_here_too() -> None:
+    """D4's second half. Registration refuses this, where an operator can still fix it — but a
+    row written before the rule existed, or by hand, would otherwise compile into the
+    combinatorial expansion of context and cost that §4.3 forbids (P4)."""
+    deep = a_subagent(
+        agent=Agent(
+            id="0192f0c0-0000-7000-8000-000000000002",
+            name="meio",
+            objective="Delegate further.",
+            subagents=[a_subagent(alias="folha")],
+        )
+    )
+    model = FakeChatModel(responses=[AIMessage(content="done")])
+
+    with pytest.raises(DelegationTooDeep) as raised:
+        build_graph(a_coordinator([deep]), model, StubDispatcher(), CONTEXT, runner=StubRunner())
+
+    assert "clima" in str(raised.value)
+
+
+async def test_delegating_through_the_graph_reaches_the_runner() -> None:
+    """End to end through the tools node: the model asks, the runner answers, and the call id
+    the model never wrote arrives with it."""
+    runner = StubRunner("It is 22 degrees.")
+    model = FakeChatModel(
+        responses=[
+            AIMessage(
+                content="",
+                tool_calls=[
+                    {
+                        "name": "delegate_to_clima",
+                        "args": {"task": "weather in Belo Horizonte"},
+                        "id": "call-1",
+                        "type": "tool_call",
+                    }
+                ],
+            ),
+            AIMessage(content="Take a coat."),
+        ]
+    )
+    graph = build_graph(
+        a_coordinator([a_subagent()]), model, StubDispatcher(), CONTEXT, runner=runner
+    )
+
+    await graph.ainvoke({"messages": [HumanMessage(content="what should I wear?")], "iteration": 0})
+
+    assert runner.calls == [("clima", "weather in Belo Horizonte", "call-1")]

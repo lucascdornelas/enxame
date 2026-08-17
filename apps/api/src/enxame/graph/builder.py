@@ -1,8 +1,9 @@
 """The agent's graph: one model node, one tools node, and the edge that loops them.
 
-Phase 1 implements the single-node-with-tools topology of §3.5.2. The ``delegate`` node
-arrives in Phase 5, which is why the model node is named for its role rather than for
-being the only one.
+The topology is the single-node-with-tools one of §3.5.2. The ``delegate`` node that section
+also draws was never built: Phase 5 makes delegation a synthetic tool instead, executed by
+the tools node that already exists, and ``graph.delegate_tool`` records why. The model node
+keeps the name it was given for the node that was expected beside it.
 
 Everything the graph needs is fixed when it is built: the tools are bound to the model
 once, the system message is rendered once, and the iteration ceiling is read from the
@@ -21,8 +22,9 @@ from langgraph.graph.state import CompiledStateGraph
 from langgraph.prebuilt import ToolNode
 
 from enxame.adapters.tool_dispatch import KindExecutor
-from enxame.domain.models import Agent
+from enxame.domain.models import MAX_DELEGATION_DEPTH, Agent
 from enxame.domain.protocols import ToolContext
+from enxame.graph.delegate_tool import DelegateRunner, build_delegate_tools
 from enxame.graph.knowledge_tool import KnowledgeSearch, build_knowledge_tool
 from enxame.graph.state import AgentState
 from enxame.graph.tools import build_structured_tools
@@ -37,6 +39,31 @@ class IterationLimitExceeded(Exception):
     """The graph reached the agent's iteration ceiling."""
 
 
+class DelegationTooDeep(Exception):
+    """A subagent has subagents of its own, which §4.3 does not allow."""
+
+
+def _assert_depth(agent: Agent) -> None:
+    """D4's second half: the rule the registration route enforces, asserted again here.
+
+    Registration is where an operator can still fix it, and that is why the refusal lives
+    there. This is the backstop for a row that never went through it — written before the rule
+    existed, or by hand — because what it produces is not a wrong answer but the
+    combinatorial expansion of context and cost §4.3 exists to prevent (P4): a graph whose
+    tools compile graphs whose tools compile graphs.
+
+    An exception rather than an ``assert``, which ``python -O`` removes — and this is the one
+    check whose absence costs money rather than correctness. It surfaces as a failed run
+    naming both agents, which is what an operator can act on.
+    """
+    for subagent in agent.subagents:
+        if subagent.agent.subagents:
+            raise DelegationTooDeep(
+                f"delegation goes {MAX_DELEGATION_DEPTH} level deep, but the subagent "
+                f"{subagent.alias} ({subagent.agent.name}) has subagents of its own"
+            )
+
+
 def build_graph(
     agent: Agent,
     chat_model: BaseChatModel,
@@ -44,6 +71,7 @@ def build_graph(
     context: ToolContext,
     *,
     searcher: KnowledgeSearch | None = None,
+    runner: DelegateRunner | None = None,
 ) -> CompiledStateGraph:
     """Compile the agent's graph.
 
@@ -57,13 +85,24 @@ def build_graph(
     no searcher is offered no search tool rather than a tool that cannot run — a bound tool
     whose call fails is a failed step in the middle of a run, over a dependency the model had
     no part in.
+
+    ``runner`` is optional on the same terms and for the same reason, and an agent with no
+    subagent never needs one.
     """
+    _assert_depth(agent)
     structured_tools = build_structured_tools(agent.tools, dispatcher, context)
     # Appended after the registered tools, and only when there is something to search (D8).
     # A search tool over no base answers "nothing found" to every question, which the model
     # reads as a fact about the world rather than about this deployment.
     if agent.knowledge_bases and searcher is not None:
         structured_tools.append(build_knowledge_tool(agent.knowledge_bases, searcher))
+    # Last, so that one order is fixed across runs. The list is serialised into the prompt,
+    # and a set of tools that reshuffles between two runs of the same agent invalidates the
+    # provider's cache of a prefix that did not change — a cost with no symptom beyond the
+    # cache-read counter falling to zero, which is the same argument §4.3.1 makes about the
+    # order of the system prompt's blocks.
+    if agent.subagents and runner is not None:
+        structured_tools.extend(build_delegate_tools(agent.subagents, runner))
     model = chat_model.bind_tools(structured_tools) if structured_tools else chat_model
     system = SystemMessage(content=agent.system_prompt())
 
