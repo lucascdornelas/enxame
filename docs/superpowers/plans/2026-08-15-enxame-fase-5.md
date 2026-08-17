@@ -199,11 +199,11 @@ Um commit por tela. Duas regras invioláveis: **nenhum literal de texto** (tudo 
 
 ## Bloco E — Timeline aninhada (F5.3)
 
-- [ ] **Task 20 — A API publica a árvore.** `RunStepOut` (`api/schemas.py:817`) ganha `id` e `parent_step_id`; as frames SSE carregam os mesmos campos, porque o executor já os carimba (Task 18).
+- [x] **Task 20 — A API publica a árvore.** `RunStepOut` (`api/schemas.py:817`) ganha `id` e `parent_step_id`; as frames SSE carregam os mesmos campos, porque o executor já os carimba (Task 18).
 
-- [ ] **Task 21 — `nestSteps` em `lib/runs.ts`.** Função pura: lista plana → nós com filhos, preservando a ordem por `ordinal` e tolerando um filho que chegue antes do pai pelo stream. Testada em `lib/runs.test.ts`, que é o que torna a D7 sustentável. `mergeStep` continua deduplicando por `ordinal`, sem mudança.
+- [x] **Task 21 — `nestSteps` em `lib/runs.ts`.** Função pura: lista plana → nós com filhos, preservando a ordem por `ordinal` e tolerando um filho que chegue antes do pai pelo stream. Testada em `lib/runs.test.ts`, que é o que torna a D7 sustentável. `mergeStep` continua deduplicando por `ordinal`, sem mudança.
 
-- [ ] **Task 22 — Bloco recolhível.** `timeline.tsx` usa `Collapsible`: passos de subagente recolhidos por padrão, com cabeçalho mostrando alias, número de passos e custo — que é o que `delegation_result` carrega. Chaves novas nos dois dicionários.
+- [x] **Task 22 — Bloco recolhível.** `timeline.tsx` usa `Collapsible`: passos de subagente recolhidos por padrão, com cabeçalho mostrando alias, número de passos e custo — que é o que `delegation_result` carrega. Chaves novas nos dois dicionários.
 
 ---
 
