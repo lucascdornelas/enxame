@@ -183,13 +183,15 @@ Um commit por tela. Duas regras invioláveis: **nenhum literal de texto** (tudo 
 
 ## Bloco D — Delegação no runtime (F5.2)
 
-- [ ] **Task 16 — `graph/delegate_tool.py`.** Ao lado de `knowledge_tool.py` e pelo mesmo motivo que aquele módulo dá para não estar dentro de `graph/tools.py`. Constrói um `StructuredTool` por subagente: nome `delegate_to_<alias>`, schema `{task: str}`, descrição a partir de `task_hint`. A corrotina compila e roda o grafo do subagente com estado novo — `{messages: [HumanMessage(task)], iteration: 0}` — e devolve **só** o texto final. O isolamento de contexto é a razão de ser da delegação (§3.5.4); sem ele o custo dobra sem ganho. Falha e estouro de iteração atravessam como texto (D8).
+> **Ordem executada:** a Task 19 foi feita antes da 17 e da 18. O teste ponta a ponta da delegação precisa da ferramenta ligada ao modelo, e ligá-la é a Task 19 — na ordem escrita, as duas tarefas do meio só teriam teste depois da última.
 
-- [ ] **Task 17 — Eventos aninhados.** `AgentEvent` ganha `parent_ref`, `id` e `model` (D1, D9). `LangGraphRuntime` aprende quais `tool_call_id` são delegações — mesmo mecanismo de `_search_calls` (`langgraph_runtime.py:119`) — e emite `DELEGATION` na chamada e `DELEGATION_RESULT` no retorno, com os payloads que a §4.6 fixa: `{alias, subagent_id, task}` e `{alias, output, steps, cost_cents}`. Os eventos do sub-grafo saem com `parent_ref` preenchido.
+- [x] **Task 16 — `graph/delegate_tool.py`.** Ao lado de `knowledge_tool.py` e pelo mesmo motivo que aquele módulo dá para não estar dentro de `graph/tools.py`. Constrói um `StructuredTool` por subagente: nome `delegate_to_<alias>`, schema `{task: str}`, descrição a partir de `task_hint`. A corrotina compila e roda o grafo do subagente com estado novo — `{messages: [HumanMessage(task)], iteration: 0}` — e devolve **só** o texto final. O isolamento de contexto é a razão de ser da delegação (§3.5.4); sem ele o custo dobra sem ganho. Falha e estouro de iteração atravessam como texto (D8).
 
-- [ ] **Task 18 — Gravar o filho debaixo do pai.** `_step_insert` aceita `parent_step_id` (`repositories.py:607`); `add_step` devolve `(ordinal, id)` em `db_run_store.py:82` e no `RunStore` do executor; `RunExecutor` mantém o mapa `tool_use_id` → id e carimba `id`/`ordinal` antes de publicar. `accumulate_usage` passa a usar `event.model or agent.model`.
+- [x] **Task 17 — Eventos aninhados.** `AgentEvent` ganha `parent_ref`, `id` e `model` (D1, D9). `LangGraphRuntime` aprende quais `tool_call_id` são delegações — mesmo mecanismo de `_search_calls` (`langgraph_runtime.py:119`) — e emite `DELEGATION` na chamada e `DELEGATION_RESULT` no retorno, com os payloads que a §4.6 fixa: `{alias, subagent_id, task}` e `{alias, output, steps, cost_cents}`. Os eventos do sub-grafo saem com `parent_ref` preenchido.
 
-- [ ] **Task 19 — `build_graph` monta as ferramentas de delegação.** Depois das registradas e da busca, pela mesma regra de ordem. Um coordenador sem subagente não ganha ferramenta nenhuma a mais — e a asserção de profundidade da D4 mora aqui.
+- [x] **Task 18 — Gravar o filho debaixo do pai.** `_step_insert` aceita `parent_step_id` (`repositories.py:607`); `add_step` devolve `(ordinal, id)` em `db_run_store.py:82` e no `RunStore` do executor; `RunExecutor` mantém o mapa `tool_use_id` → id e carimba `id`/`ordinal` antes de publicar. `accumulate_usage` passa a usar `event.model or agent.model`.
+
+- [x] **Task 19 — `build_graph` monta as ferramentas de delegação.** Depois das registradas e da busca, pela mesma regra de ordem. Um coordenador sem subagente não ganha ferramenta nenhuma a mais — e a asserção de profundidade da D4 mora aqui.
 
 *Demonstrável ao fim do bloco:* um coordenador delega, o custo consolida, e `run_steps` tem linhas com `parent_step_id` preenchido.
 
