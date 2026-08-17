@@ -3,15 +3,23 @@
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 
+import { ChevronRight } from "lucide-react";
+
 import { ConfirmButton } from "@/components/confirm-button";
 import { RunStatusBadge } from "@/components/run-status";
 import { Card, CardContent } from "@/components/ui/card";
+import {
+  Collapsible,
+  CollapsibleContent,
+  CollapsibleTrigger,
+} from "@/components/ui/collapsible";
 import { useI18n } from "@/i18n/context";
 import type { MessageKey } from "@/i18n/dictionaries";
 import { describeFailure } from "@/i18n/errors";
+import { formatCostCents } from "@/i18n/format";
 import { api, isRunFinished, type RunStep } from "@/lib/api";
 import { failureFrom } from "@/lib/forms";
-import { mergeStep, parseStep, stepBody, stepLabel } from "@/lib/runs";
+import { mergeStep, nestSteps, parseStep, stepBody, stepLabel } from "@/lib/runs";
 
 /** What the connection is doing, which is not the same question as what the run is doing. */
 type Connection = "live" | "reconnecting" | "closed";
@@ -38,7 +46,7 @@ export function Timeline({
   initialStatus: string;
 }) {
   const router = useRouter();
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const [steps, setSteps] = useState<RunStep[]>(initialSteps);
   const [status, setStatus] = useState(initialStatus);
   const [connection, setConnection] = useState<Connection>("live");
@@ -86,6 +94,28 @@ export function Timeline({
   }, [runId, follow, router]);
 
   const waiting = !isRunFinished(status);
+  const tree = nestSteps(steps);
+
+  // What each delegation cost, keyed by the *step* the subagent's work hangs from.
+  //
+  // The figure is on the `delegation_result`, which is a sibling of the delegation rather
+  // than part of its block — §4.6 puts it there because it is the summary of the answer, and
+  // the answer is what came back, not what happened inside. Pairing them by the id of the
+  // tool call is the only way that stays right when a coordinator delegates twice to the
+  // same alias in one reply, which is exactly when a reader most needs the two apart.
+  const byCall = new Map<string, string>();
+  for (const node of tree) {
+    if (node.step.type === "delegation") {
+      byCall.set(String(node.step.payload.tool_use_id ?? ""), node.step.id);
+    }
+  }
+  const costs = new Map<string, number>();
+  for (const node of tree) {
+    if (node.step.type !== "delegation_result") continue;
+    const owner = byCall.get(String(node.step.payload.tool_use_id ?? ""));
+    const cost = node.step.payload.cost_cents;
+    if (owner !== undefined && typeof cost === "number") costs.set(owner, cost);
+  }
 
   async function cancel() {
     if (cancelling) return;
@@ -137,34 +167,39 @@ export function Timeline({
       )}
 
       <ol className="mt-4 space-y-2">
-        {steps.map((step) => (
-          <li key={step.ordinal}>
-            <Card className="py-3">
-              <CardContent className="px-4">
-                <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-                  <span className="font-mono tabular-nums">#{step.ordinal}</span>
-                  <span className="tabular-nums">
-                    {t("runs.iteration", { number: step.iteration })}
-                  </span>
+        {tree.map((node) => (
+          <li key={node.step.ordinal}>
+            <StepCard step={node.step} />
+            {node.children.length > 0 && (
+              <Collapsible className="mt-2 ml-3 border-l pl-4">
+                <CollapsibleTrigger className="group flex w-full items-center gap-2 py-1 text-xs text-muted-foreground hover:text-foreground">
+                  <ChevronRight
+                    className="size-3.5 transition-transform group-data-[state=open]:rotate-90"
+                    aria-hidden
+                  />
                   <span className="font-medium text-foreground">
-                    {/* The raw type when the dictionary has no word for it: a step written by
-                        a newer API is still legible as `delegation_result`, and a blank is
-                        not. */}
-                    {stepLabel(step.type) === null
-                      ? step.type
-                      : t(stepLabel(step.type) as MessageKey)}
+                    {String(node.step.payload.alias ?? "")}
                   </span>
-                  {step.duration_ms !== null && (
+                  <span className="tabular-nums">
+                    {t("runs.delegatedSteps", { count: node.children.length })}
+                  </span>
+                  {costs.get(node.step.id) !== undefined && (
                     <span className="ml-auto font-mono tabular-nums">
-                      {t("runs.duration", { ms: step.duration_ms })}
+                      {formatCostCents(String(costs.get(node.step.id)), locale)}
                     </span>
                   )}
-                </div>
-                <pre className="mt-2 overflow-x-auto font-mono text-sm whitespace-pre-wrap">
-                  {stepBody(step)}
-                </pre>
-              </CardContent>
-            </Card>
+                </CollapsibleTrigger>
+                <CollapsibleContent>
+                  <ol className="mt-2 space-y-2">
+                    {node.children.map((child) => (
+                      <li key={child.ordinal}>
+                        <StepCard step={child} />
+                      </li>
+                    ))}
+                  </ol>
+                </CollapsibleContent>
+              </Collapsible>
+            )}
           </li>
         ))}
       </ol>
@@ -177,5 +212,40 @@ export function Timeline({
         </Card>
       )}
     </section>
+  );
+}
+
+/**
+ * One step, at either level of the tree.
+ *
+ * Extracted rather than duplicated inside the collapsible block: a subagent's step is a step
+ * of the same kind, and two copies of this markup would be two places for the shape of a step
+ * to drift — with the nested copy being the one nobody looks at, because it is collapsed.
+ */
+function StepCard({ step }: { step: RunStep }) {
+  const { t } = useI18n();
+
+  return (
+    <Card className="py-3">
+      <CardContent className="px-4">
+        <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+          <span className="font-mono tabular-nums">#{step.ordinal}</span>
+          <span className="tabular-nums">{t("runs.iteration", { number: step.iteration })}</span>
+          <span className="font-medium text-foreground">
+            {/* The raw type when the dictionary has no word for it: a step written by a newer
+                API is still legible as `delegation_result`, and a blank is not. */}
+            {stepLabel(step.type) === null ? step.type : t(stepLabel(step.type) as MessageKey)}
+          </span>
+          {step.duration_ms !== null && (
+            <span className="ml-auto font-mono tabular-nums">
+              {t("runs.duration", { ms: step.duration_ms })}
+            </span>
+          )}
+        </div>
+        <pre className="mt-2 overflow-x-auto font-mono text-sm whitespace-pre-wrap">
+          {stepBody(step)}
+        </pre>
+      </CardContent>
+    </Card>
   );
 }

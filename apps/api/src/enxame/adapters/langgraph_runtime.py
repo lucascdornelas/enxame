@@ -115,7 +115,12 @@ class _Translation:
                 # it as one would show an operator an empty answer from an agent that never
                 # got to speak.
                 return [*children, self._tool_result(message, content, failed, iteration)]
-            return [*children, self._delegation_result(subagent, content, children, iteration)]
+            return [
+                *children,
+                self._delegation_result(
+                    subagent, content, children, iteration, message.tool_call_id
+                ),
+            ]
 
         # A failed search is *not* a retrieval with no hits, and the difference is what an
         # operator would conclude: an empty retrieval says the documents do not cover the
@@ -147,7 +152,12 @@ class _Translation:
         )
 
     def _delegation_result(
-        self, subagent: Subagent, content: str, children: list[AgentEvent], iteration: int
+        self,
+        subagent: Subagent,
+        content: str,
+        children: list[AgentEvent],
+        iteration: int,
+        tool_use_id: str,
     ) -> AgentEvent:
         """The payload §4.6 fixes: what came back, how much of it there was, and what it cost.
 
@@ -164,6 +174,12 @@ class _Translation:
                 "alias": subagent.alias,
                 "output": content,
                 "steps": len(children),
+                # Beside the three §4.6 names, and for the same reason the delegation carries
+                # it: this is what pairs a result with the delegation it answers. Two
+                # delegations to one alias in a single reply are otherwise indistinguishable,
+                # and the timeline reads the cost off this step to label the other one's
+                # block.
+                "tool_use_id": tool_use_id,
                 # A float because this is a payload, and a payload is JSON. The arithmetic
                 # above is ``Decimal`` for the reason ``domain.pricing`` says: it is the
                 # accumulating column that cannot be binary floating point. This figure

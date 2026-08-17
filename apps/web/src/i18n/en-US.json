@@ -233,6 +233,7 @@
   "runs.stepDelegationResult": "Delegation result",
   "runs.stepError": "Error",
   "runs.stepNote": "Note",
+  "runs.delegatedSteps": "steps: {count}",
   "runs.costHint": "Priced from the tokens above at this model's published rates. A model with no entry in the price table reports zero.",
   "runs.tokens": "{input} in · {output} out",
   "runs.cachedTokens": "{cached} cached",

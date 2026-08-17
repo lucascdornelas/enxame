@@ -233,6 +233,7 @@
   "runs.stepDelegationResult": "Resultado da delegação",
   "runs.stepError": "Erro",
   "runs.stepNote": "Nota",
+  "runs.delegatedSteps": "passos: {count}",
   "runs.costHint": "Calculado a partir dos tokens acima pelas tarifas publicadas deste modelo. Um modelo sem entrada na tabela de preços reporta zero.",
   "runs.tokens": "{input} entrada · {output} saída",
   "runs.cachedTokens": "{cached} em cache",

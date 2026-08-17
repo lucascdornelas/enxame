@@ -640,6 +640,10 @@ async def test_the_result_carries_the_answer_the_step_count_and_the_cost() -> No
     assert result.payload["alias"] == "clima"
     assert result.payload["output"] == "It is 22 degrees and clear."
     assert result.payload["steps"] == 1
+    # The call id pairs this with the delegation it answers, which is the only thing that
+    # tells two delegations to one alias apart — and it is how the timeline finds the cost to
+    # label the collapsed block with.
+    assert result.payload["tool_use_id"] == "call-clima"
     # One reply of the subagent's, priced at ``claude-haiku-4-5``: 100 input tokens, 20 output
     # and 30 read from cache. At the coordinator's model the same reply is 0.0335 — which is
     # the error D9 exists to prevent, and the reason the figure is written out rather than
