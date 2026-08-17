@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import uuid
 from enum import StrEnum
 from typing import Any
 
@@ -48,3 +49,25 @@ class AgentEvent(BaseModel):
     # ``adapters.redis_bus``, whose subscribe-first ordering is what makes duplicates
     # possible in the first place.
     ordinal: int | None = None
+    # The stored step's own key, stamped by the executor beside ``ordinal`` and ``None`` until
+    # then, for the same reason. The ordinal orders and deduplicates; this identifies, and a
+    # child step needs an identity to point at — ``run_steps.parent_step_id`` is a foreign key
+    # to this column, not to a position in a list.
+    id: uuid.UUID | None = None
+    # Which delegation produced this step: the ``tool_use_id`` of the call the coordinator
+    # made, or ``None`` for a step of the run's own agent.
+    #
+    # A correlator rather than the parent's id, because the runtime does not have ids — the
+    # ordinal is computed inside the INSERT that appends the step, and nothing above the
+    # database knows the key of a row until it has been written. What the runtime does have is
+    # the id the model's tool call carried, which the executor already holds a map of; it
+    # translates this into ``parent_step_id`` on the way to the table. It also survives a
+    # coordinator delegating twice in one reply, which a "the last delegation" rule would not.
+    parent_ref: str | None = None
+    # Which model produced this step's tokens, when it is not the run's own agent's (§5.2, D9).
+    #
+    # The cost of a delegation is added to the coordinator's run, and a subagent may run on a
+    # different model: pricing a Haiku's tokens at a Sonnet's rate is an invented invoice, in
+    # the direction that makes a monthly ceiling not hold. ``None`` means "the run's agent",
+    # which is every step a coordinator takes itself.
+    model: str | None = None

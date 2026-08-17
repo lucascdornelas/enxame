@@ -20,8 +20,9 @@ from typing import Any
 from langchain_core.messages import AIMessage
 
 from enxame.adapters.langgraph_runtime import LangGraphRuntime
-from enxame.domain.events import AgentEvent, StepType
-from enxame.domain.models import Agent, KnowledgeBaseRef
+from enxame.domain.events import AgentEvent, StepType, Usage
+from enxame.domain.models import Agent, KnowledgeBaseRef, Subagent
+from enxame.graph.delegate_tool import EXHAUSTION_NOTE
 from enxame.graph.knowledge_tool import SEARCH_TOOL_NAME
 from enxame.graph.tools import ERROR_PREFIX
 from tests.fakes import FakeChatModel
@@ -502,3 +503,300 @@ async def test_translating_a_run_raises_no_deprecation_warnings() -> None:
 
 def _deprecation(warning: warnings.WarningMessage) -> bool:
     return issubclass(warning.category, DeprecationWarning | PendingDeprecationWarning)
+
+
+# --- Delegation, which is a second traversal of the same runtime ---------------------
+
+
+def a_subagent(alias: str = "clima", model: str = "claude-haiku-4-5") -> Subagent:
+    """A subagent on a model the coordinator does not use.
+
+    Deliberate in every test below, not only in the one about pricing: the two figures are
+    only ever seen to differ when the models do, and a fixture that shared one model would let
+    ``event.model or agent.model`` be wrong in either direction without a test noticing.
+    """
+    return Subagent(
+        alias=alias,
+        task_hint="Questions about the weather.",
+        agent=Agent(
+            id="0192f0c0-0000-7000-8000-0000000000a1",
+            name="meteorologista",
+            objective="Answer about the weather.",
+            provider="anthropic",
+            model=model,
+        ),
+    )
+
+
+def coordinator(*subagents: Subagent) -> Agent:
+    return make_agent(with_tool=False).model_copy(
+        update={"subagents": list(subagents) or [a_subagent()]}
+    )
+
+
+def delegates(alias: str = "clima", task: str = "weather in Belo Horizonte") -> AIMessage:
+    return AIMessage(
+        content="",
+        tool_calls=[
+            {
+                "name": f"delegate_to_{alias}",
+                "args": {"task": task},
+                "id": f"call-{alias}",
+                "type": "tool_call",
+            }
+        ],
+        usage_metadata=USAGE,
+    )
+
+
+def delegating_runtime(*responses: AIMessage) -> LangGraphRuntime:
+    """One scripted model for both graphs, which is what the sequence below relies on.
+
+    ``FakeChatModel`` answers in order across every graph it is bound to, so the script reads
+    as the run does: what the coordinator says, what the subagent says, what the coordinator
+    says next.
+    """
+    return LangGraphRuntime(
+        chat_model=FakeChatModel(responses=list(responses)), dispatcher=StubDispatcher()
+    )
+
+
+def a_delegated_run() -> LangGraphRuntime:
+    return delegating_runtime(
+        delegates(),
+        AIMessage(content="It is 22 degrees and clear.", usage_metadata=USAGE),
+        AIMessage(content="Take a light jacket.", usage_metadata=USAGE),
+    )
+
+
+async def test_a_delegation_is_its_own_step_rather_than_a_tool_call() -> None:
+    """§4.6 gives delegation two step types, and a timeline reads them differently: a
+    ``tool_call`` is something the agent did, a ``delegation`` is work it handed away."""
+    events = await collect(a_delegated_run(), agent=coordinator())
+
+    assert [event.type for event in events] == [
+        StepType.DELEGATION,
+        StepType.TEXT,
+        StepType.DELEGATION_RESULT,
+        StepType.TEXT,
+    ]
+
+
+async def test_the_delegation_names_the_alias_the_agent_and_the_task() -> None:
+    """The task especially: it is the only record of what the subagent was actually asked,
+    and the subagent's own steps never repeat it."""
+    events = await collect(a_delegated_run(), agent=coordinator())
+    delegation = next(event for event in events if event.type == StepType.DELEGATION)
+
+    assert delegation.payload["alias"] == "clima"
+    assert delegation.payload["subagent_id"] == "0192f0c0-0000-7000-8000-0000000000a1"
+    assert delegation.payload["task"] == "weather in Belo Horizonte"
+
+
+async def test_the_subagent_s_steps_come_out_between_the_delegation_and_its_result() -> None:
+    """Where they happened, and where they will be read: the result is the block's summary,
+    so a step arriving after it would be a step outside the block it belongs to."""
+    events = await collect(a_delegated_run(), agent=coordinator())
+    inner = next(event for event in events if event.type == StepType.TEXT)
+
+    assert inner.payload["text"] == "It is 22 degrees and clear."
+    assert events.index(inner) == 1
+
+
+async def test_the_subagent_s_steps_point_back_at_the_delegation_that_caused_them() -> None:
+    """D1's correlator, and the whole basis of the nesting: ``parent_ref`` is the call id the
+    coordinator's own delegation step carries, which is what the executor turns into a
+    ``parent_step_id`` once the parent row has one."""
+    events = await collect(a_delegated_run(), agent=coordinator())
+    delegation, inner = events[0], events[1]
+
+    assert inner.parent_ref == delegation.payload["tool_use_id"] == "call-clima"
+
+
+async def test_the_coordinator_s_own_steps_belong_to_nobody() -> None:
+    """The other half: a ``parent_ref`` on every step would nest the run under itself."""
+    events = await collect(a_delegated_run(), agent=coordinator())
+
+    assert [event.parent_ref for event in events] == [None, "call-clima", None, None]
+
+
+async def test_a_subagent_s_tokens_are_priced_at_the_subagent_s_model() -> None:
+    """D9, and it is a number nobody would ever check by hand.
+
+    ``model`` on the event is what the executor prices with; without it a subagent on a
+    cheaper model has its tokens billed at the coordinator's rate, and the monthly ceiling
+    §5.5 defends is fed a figure that was never charged.
+    """
+    events = await collect(a_delegated_run(), agent=coordinator())
+
+    assert [event.model for event in events] == [None, "claude-haiku-4-5", None, None]
+
+
+async def test_the_result_carries_the_answer_the_step_count_and_the_cost() -> None:
+    """The three things a collapsed block cannot recover from the steps it is hiding."""
+    events = await collect(a_delegated_run(), agent=coordinator())
+    result = next(event for event in events if event.type == StepType.DELEGATION_RESULT)
+
+    assert result.payload["alias"] == "clima"
+    assert result.payload["output"] == "It is 22 degrees and clear."
+    assert result.payload["steps"] == 1
+    # One reply of the subagent's, priced at ``claude-haiku-4-5``: 100 input tokens, 20 output
+    # and 30 read from cache. At the coordinator's model the same reply is 0.0335 — which is
+    # the error D9 exists to prevent, and the reason the figure is written out rather than
+    # recomputed here from the table the code already read.
+    assert result.payload["cost_cents"] == 0.0203
+
+
+async def test_the_delegation_itself_reports_no_tokens_twice() -> None:
+    """The usage of the subagent's reply is on the subagent's step. Repeated on the result,
+    every delegation would be billed twice — and the total would still look plausible."""
+    events = await collect(a_delegated_run(), agent=coordinator())
+    result = next(event for event in events if event.type == StepType.DELEGATION_RESULT)
+
+    assert result.usage == Usage()
+    assert events[1].usage.input_tokens == USAGE["input_tokens"]
+
+
+async def test_the_coordinator_s_answer_is_not_the_subagent_s() -> None:
+    """The failure ``_Translation`` exists to prevent, and the one that would look right: the
+    subagent's sentence is a plausible answer to the run, and it is not the run's."""
+    runtime = a_delegated_run()
+
+    await collect(runtime, agent=coordinator())
+
+    assert runtime.final_output == "Take a light jacket."
+
+
+async def test_two_delegations_in_one_reply_keep_their_steps_apart() -> None:
+    """Which is why the correlator is the call id rather than the alias or the last
+    delegation: ``ToolNode`` runs both calls at once and the results come back separately."""
+    runtime = delegating_runtime(
+        AIMessage(
+            content="",
+            tool_calls=[
+                {
+                    "name": "delegate_to_clima",
+                    "args": {"task": "weather"},
+                    "id": "call-clima",
+                    "type": "tool_call",
+                },
+                {
+                    "name": "delegate_to_fatura",
+                    "args": {"task": "the invoice"},
+                    "id": "call-fatura",
+                    "type": "tool_call",
+                },
+            ],
+            usage_metadata=USAGE,
+        ),
+        AIMessage(content="First subagent.", usage_metadata=USAGE),
+        AIMessage(content="Second subagent.", usage_metadata=USAGE),
+        AIMessage(content="Both done.", usage_metadata=USAGE),
+    )
+
+    events = await collect(runtime, agent=coordinator(a_subagent(), a_subagent(alias="fatura")))
+    nested = [event for event in events if event.parent_ref is not None]
+
+    assert sorted(event.parent_ref or "" for event in nested) == ["call-clima", "call-fatura"]
+    results = [event for event in events if event.type == StepType.DELEGATION_RESULT]
+    assert [result.payload["steps"] for result in results] == [1, 1]
+
+
+async def test_a_subagent_that_ran_out_of_iterations_does_not_end_the_run() -> None:
+    """D8. The ceiling belongs to the subagent, and the coordinator is entitled to carry on
+    with what came back — ``IterationLimitExceeded`` let out of the tool would end the
+    coordinator's run as ``exhausted`` over somebody else's limit."""
+    runtime = delegating_runtime(
+        delegates(),
+        # The subagent keeps asking for a tool, so it trips its own ceiling of one.
+        AIMessage(
+            content="Half of it.",
+            tool_calls=[
+                {"name": "get_order", "args": {"id": "1"}, "id": "inner", "type": "tool_call"}
+            ],
+            usage_metadata=USAGE,
+        ),
+        AIMessage(content="I will work with that.", usage_metadata=USAGE),
+    )
+    short = a_subagent()
+    short.agent = short.agent.model_copy(update={"max_iterations": 1, "tools": make_agent().tools})
+
+    events = await collect(runtime, agent=coordinator(short))
+    result = next(event for event in events if event.type == StepType.DELEGATION_RESULT)
+
+    assert result.payload["output"].startswith("Half of it.")
+    assert EXHAUSTION_NOTE in result.payload["output"]
+    assert runtime.final_output == "I will work with that."
+
+
+async def test_a_subagent_that_ran_out_still_contributes_the_steps_it_took() -> None:
+    """They happened and they were paid for. A run whose cost includes them but whose
+    timeline does not is a bill with nothing behind it."""
+    runtime = delegating_runtime(
+        delegates(),
+        AIMessage(
+            content="Half of it.",
+            tool_calls=[
+                {"name": "get_order", "args": {"id": "1"}, "id": "inner", "type": "tool_call"}
+            ],
+            usage_metadata=USAGE,
+        ),
+        AIMessage(content="I will work with that.", usage_metadata=USAGE),
+    )
+    short = a_subagent()
+    short.agent = short.agent.model_copy(update={"max_iterations": 1, "tools": make_agent().tools})
+
+    events = await collect(runtime, agent=coordinator(short))
+    nested = [event for event in events if event.parent_ref == "call-clima"]
+
+    assert [event.type for event in nested] == [
+        StepType.TEXT,
+        StepType.TOOL_CALL,
+        StepType.TOOL_RESULT,
+    ]
+
+
+async def test_a_delegation_that_failed_outright_is_a_tool_result() -> None:
+    """For the reason a failed search is one: a delegation that could not run did not answer,
+    and a ``delegation_result`` holding an error message reads as a subagent's opinion."""
+
+    class BrokenRuntime(LangGraphRuntime):
+        async def run_subagent(self, subagent: Subagent, task: str, *, tool_call_id: str) -> str:
+            raise RuntimeError("the provider refused")
+
+    runtime = BrokenRuntime(
+        chat_model=FakeChatModel(responses=[delegates(), AIMessage(content="I will do it.")]),
+        dispatcher=StubDispatcher(),
+    )
+
+    events = await collect(runtime, agent=coordinator())
+    result = next(event for event in events if event.type == StepType.TOOL_RESULT)
+
+    assert result.payload["is_error"] is True
+    assert "the provider refused" in result.payload["content"]
+    assert not any(event.type == StepType.DELEGATION_RESULT for event in events)
+
+
+async def test_a_run_does_not_carry_the_previous_run_s_delegations() -> None:
+    """The buffer is per run for the reason everything else here is: a map that grew for the
+    life of the process is a leak whose only symptom is memory.
+
+    Two runs delegating under the same call id, which is the case that would go wrong: the
+    ids a provider hands out are unique per reply, not per process, and a buffer that kept
+    the first run's steps would file them under the second run's delegation as well.
+    """
+    runtime = delegating_runtime(
+        delegates(),
+        AIMessage(content="First run's subagent.", usage_metadata=USAGE),
+        AIMessage(content="First run done.", usage_metadata=USAGE),
+        delegates(),
+        AIMessage(content="Second run's subagent.", usage_metadata=USAGE),
+        AIMessage(content="Second run done.", usage_metadata=USAGE),
+    )
+
+    await collect(runtime, agent=coordinator())
+    second = await collect(runtime, agent=coordinator())
+    result = next(event for event in second if event.type == StepType.DELEGATION_RESULT)
+
+    assert result.payload["steps"] == 1
+    assert result.payload["output"] == "Second run's subagent."
