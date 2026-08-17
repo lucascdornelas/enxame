@@ -138,6 +138,8 @@ async def read_steps_after(run_id: uuid.UUID, ordinal: int) -> list[RunStepOut]:
 
 def _step_out(row: RunStepRow) -> RunStepOut:
     return RunStepOut(
+        id=str(row.id),
+        parent_step_id=str(row.parent_step_id) if row.parent_step_id else None,
         ordinal=row.ordinal,
         iteration=row.iteration,
         type=row.type,
@@ -151,9 +153,13 @@ def _live_step(event: AgentEvent) -> RunStepOut:
 
     ``event.ordinal`` is not optional here even though the field is: the caller has already
     refused an event without one, because a frame with no ``id`` is a frame the client
-    cannot deduplicate.
+    cannot deduplicate. ``event.id`` is stamped by the same line of the executor, so the
+    fallback below is unreachable by the same argument — and it is a fallback rather than an
+    assertion because the alternative to an empty key is dropping a step from a live view.
     """
     return RunStepOut(
+        id=str(event.id) if event.id else "",
+        parent_step_id=str(event.parent_step_id) if event.parent_step_id else None,
         ordinal=event.ordinal or 0,
         iteration=event.iteration,
         type=str(event.type),

@@ -73,6 +73,10 @@ def make_run_row(**overrides: Any) -> RunRow:
 
 def make_step_row(ordinal: int, **overrides: Any) -> RunStepRow:
     fields: dict[str, Any] = {
+        # Derived from the ordinal so that a row and the ``RunStepOut`` a test expects from it
+        # agree without either being told the other's key. The database assigns a real one; a
+        # detached instance has none until it is flushed.
+        "id": uuid.UUID(int=ordinal),
         "run_id": RUN_ID,
         "ordinal": ordinal,
         "iteration": 1,
@@ -86,6 +90,7 @@ def make_step_row(ordinal: int, **overrides: Any) -> RunStepRow:
 
 def make_step(ordinal: int) -> RunStepOut:
     return RunStepOut(
+        id=str(uuid.UUID(int=ordinal)),
         ordinal=ordinal,
         iteration=1,
         type="text",
@@ -1222,3 +1227,36 @@ class TestCancellingARun:
 
         assert response.status_code == 404
         assert response.json()["code"] == "run_not_found"
+
+
+# --- The tree the timeline builds from ------------------------------------------------
+
+
+def test_a_stored_step_publishes_its_own_key_and_the_one_it_hangs_from() -> None:
+    """A flat list is the one shape a delegation's block cannot be recovered from: the
+    ordinals interleave, so "everything between the delegation and its result" is a guess
+    that is wrong as soon as a coordinator delegates twice at once."""
+    parent = uuid.UUID(int=1)
+    child = make_step_row(2, parent_step_id=parent)
+
+    published = routes._step_out(child)
+
+    assert published.id == str(uuid.UUID(int=2))
+    assert published.parent_step_id == str(parent)
+
+
+def test_a_step_of_the_run_s_own_agent_hangs_from_nothing() -> None:
+    assert routes._step_out(make_step_row(1)).parent_step_id is None
+
+
+def test_a_live_frame_carries_the_same_two_keys_as_a_stored_one() -> None:
+    """One shape, because the browser merges the two sources into one list. A live frame that
+    described the relationship differently would need a second nesting rule, and two rules
+    over one list is how the halves end up disagreeing about a step."""
+    parent = uuid.UUID(int=1)
+    event = make_event(2).model_copy(update={"id": uuid.UUID(int=2), "parent_step_id": parent})
+
+    frame = routes._live_step(event)
+
+    assert frame.id == str(uuid.UUID(int=2))
+    assert frame.parent_step_id == str(parent)

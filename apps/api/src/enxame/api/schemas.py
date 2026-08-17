@@ -917,6 +917,16 @@ class RunCreate(BaseModel):
 
 
 class RunStepOut(BaseModel):
+    # The step's own key, and the step it hangs from. Published because a delegation's steps
+    # are written under the delegation that caused them (§4.3) and a flat list is the one
+    # shape from which that cannot be recovered: the ordinals interleave, so "the steps
+    # between a delegation and its result" is a guess that is wrong the moment a coordinator
+    # delegates twice at once.
+    #
+    # Strings, not UUIDs, for the reason ``cost_cents`` is a string: this is a key a client
+    # compares and never parses.
+    id: str
+    parent_step_id: str | None = None
     ordinal: int
     iteration: int
     type: str

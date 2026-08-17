@@ -207,7 +207,10 @@ class RunExecutor:
                 if event.type is StepType.DELEGATION:
                     delegations[str(event.payload.get("tool_use_id"))] = step_id
                 await self._publish(
-                    run_id, event.model_copy(update={"ordinal": ordinal, "id": step_id})
+                    run_id,
+                    event.model_copy(
+                        update={"ordinal": ordinal, "id": step_id, "parent_step_id": parent}
+                    ),
                 )
                 # ``event.model`` first, and it is set only on a subagent's steps (D9). A
                 # delegation's tokens are added to this run — §5.2 — but they were bought

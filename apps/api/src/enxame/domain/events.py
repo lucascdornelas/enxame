@@ -64,6 +64,16 @@ class AgentEvent(BaseModel):
     # translates this into ``parent_step_id`` on the way to the table. It also survives a
     # coordinator delegating twice in one reply, which a "the last delegation" rule would not.
     parent_ref: str | None = None
+    # The same relationship as ``parent_ref``, resolved: the key of the stored step this one
+    # hangs from. Stamped by the executor beside ``id`` and ``ordinal``, from the map only it
+    # holds, and ``None`` everywhere else.
+    #
+    # Both fields exist because they are answers to the same question from two vantage points,
+    # and the published frame has to carry the one a *client* can use. A browser merging the
+    # live stream into the stored history has ``parent_step_id`` on everything the API returned
+    # and would otherwise need a second, different rule for the frames that arrived live —
+    # which is the kind of duplication that ends with the two disagreeing about one step.
+    parent_step_id: uuid.UUID | None = None
     # Which model produced this step's tokens, when it is not the run's own agent's (§5.2, D9).
     #
     # The cost of a delegation is added to the coordinator's run, and a subagent may run on a
