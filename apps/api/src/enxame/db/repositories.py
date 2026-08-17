@@ -720,16 +720,25 @@ def _next_ordinal(run_id: uuid.UUID) -> ScalarSelect[int]:
     )
 
 
-def _step_insert(run_id: uuid.UUID, event: AgentEvent) -> Insert:
+def _step_insert(
+    run_id: uuid.UUID, event: AgentEvent, parent_step_id: uuid.UUID | None = None
+) -> Insert:
     """Build the single statement that appends ``event`` to a run's history.
 
-    RETURNING the whole row so the assigned ordinal comes back with the insert; reading it
-    afterwards would reintroduce the round trip ``_next_ordinal`` exists to avoid.
+    RETURNING the whole row so the assigned ordinal — and the key a child step points at —
+    come back with the insert; reading them afterwards would reintroduce the round trip
+    ``_next_ordinal`` exists to avoid.
+
+    ``parent_step_id`` is passed in rather than read off the event, because nothing in an
+    event names a row: the runtime emits a ``parent_ref``, which is the id of the *tool call*
+    that delegated, and translating that into the key of a stored step is the executor's job —
+    it is the only thing that saw both the parent being written and the child arriving.
     """
     return (
         insert(RunStepRow)
         .values(
             run_id=run_id,
+            parent_step_id=parent_step_id,
             ordinal=_next_ordinal(run_id),
             iteration=event.iteration,
             type=str(event.type),
@@ -1033,8 +1042,10 @@ class RunRepository:
             .values(cost_cents=func.coalesce(RunRow.cost_cents, 0) + cents)
         )
 
-    async def add_step(self, run_id: uuid.UUID, event: AgentEvent) -> RunStepRow:
-        result = await self._session.scalars(_step_insert(run_id, event))
+    async def add_step(
+        self, run_id: uuid.UUID, event: AgentEvent, parent_step_id: uuid.UUID | None = None
+    ) -> RunStepRow:
+        result = await self._session.scalars(_step_insert(run_id, event, parent_step_id))
         return result.one()
 
     async def step_payload(self, run_id: uuid.UUID, ordinal: int) -> dict[str, Any] | None:

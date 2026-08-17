@@ -68,7 +68,8 @@ def step(text: str, iteration: int = 1) -> AgentEvent:
 async def store_step(run_id: uuid.UUID, event: AgentEvent) -> int:
     """Append a step the way the executor does, answering the ordinal it landed at."""
     async with get_session_factory()() as session:
-        return await DbRunStore(session).add_step(str(run_id), event)
+        ordinal, _ = await DbRunStore(session).add_step(str(run_id), event)
+        return ordinal
 
 
 async def finish(run_id: uuid.UUID, status: str = "succeeded") -> None:

@@ -18,13 +18,15 @@ from __future__ import annotations
 
 import asyncio
 import itertools
+import uuid
 from collections.abc import AsyncIterator
 from typing import Any
 
 import pytest
+from structlog.testing import capture_logs
 
 from enxame.domain.events import AgentEvent, StepType, Usage
-from enxame.domain.models import Agent, RunStatus
+from enxame.domain.models import Agent, RunStatus, Subagent
 from enxame.graph.builder import IterationLimitExceeded
 from enxame.services.run_executor import RunExecutor
 from tests.fakes import FakeAgentRuntime, RaisingAgentRuntime
@@ -59,6 +61,8 @@ class InMemoryRuns:
         self.finish_calls = 0
         self.priced_with: list[str] = []
         self.steps: list[AgentEvent] = []
+        # What each step was written under, in step order. ``None`` for a run's own steps.
+        self.parents: list[uuid.UUID | None] = []
         self.usage = Usage()
         # Deliberately not starting at 1: see the module docstring.
         self._ordinals = itertools.count(FIRST_ORDINAL)
@@ -73,10 +77,16 @@ class InMemoryRuns:
         self.status = RunStatus.RUNNING
         return True
 
-    async def add_step(self, run_id: str, event: AgentEvent) -> int:
+    async def add_step(
+        self, run_id: str, event: AgentEvent, parent_step_id: uuid.UUID | None = None
+    ) -> tuple[int, uuid.UUID]:
         self.steps.append(event)
+        self.parents.append(parent_step_id)
         self.journal.append(("step", event))
-        return next(self._ordinals)
+        # A key of the double's own, because the real one is assigned by the INSERT. What
+        # matters is that it is *this* row's: an executor that handed a child the wrong
+        # parent would still produce a well-formed tree, of the wrong shape.
+        return next(self._ordinals), uuid.uuid4()
 
     async def accumulate_usage(self, run_id: str, event: AgentEvent, model: str) -> None:
         self.usage.input_tokens += event.usage.input_tokens
@@ -576,3 +586,103 @@ async def test_an_executor_told_of_no_interrupt_types_treats_one_as_any_other_fa
     assert store.status is RunStatus.FAILED
     assert store.error is not None
     assert "TimeLimitReached" in store.error
+
+
+# --- Nesting a delegation's steps, which is the executor's half of D1 ------------------
+
+
+def delegation_events() -> list[AgentEvent]:
+    """A coordinator's delegation, one step of the subagent's, and the result.
+
+    The subagent's step names the *call*, not a row: the runtime has no ids, which is the
+    whole reason this translation happens here.
+    """
+    return [
+        AgentEvent(
+            type=StepType.DELEGATION,
+            iteration=1,
+            payload={"alias": "clima", "subagent_id": "sub-1", "tool_use_id": "call-clima"},
+        ),
+        AgentEvent(
+            type=StepType.TEXT,
+            iteration=1,
+            payload={"text": "It is 22 degrees."},
+            usage=Usage(input_tokens=100, output_tokens=20),
+            parent_ref="call-clima",
+            model="claude-haiku-4-5",
+        ),
+        AgentEvent(
+            type=StepType.DELEGATION_RESULT,
+            iteration=1,
+            payload={"alias": "clima", "output": "It is 22 degrees.", "steps": 1},
+        ),
+    ]
+
+
+async def test_a_subagent_s_step_is_written_under_the_delegation_that_caused_it() -> None:
+    """``parent_ref`` names a tool call; ``parent_step_id`` is a foreign key to a row. This
+    executor is the only thing that sees both, which is why the translation lives here."""
+    store, bus = make_pair()
+    executor = RunExecutor(store=store, bus=bus, runtime=FakeAgentRuntime(delegation_events()))
+
+    await executor.execute("run-1")
+
+    delegation = bus.published[0]
+    assert store.parents == [None, delegation.id, None]
+    assert delegation.id is not None
+
+
+async def test_a_published_step_carries_the_key_it_was_stored_under() -> None:
+    """The ordinal orders and deduplicates; the id is what a child points at, so a timeline
+    building the tree from the live bus needs it on the frame as well as in the table."""
+    store, bus = make_pair()
+    executor = RunExecutor(store=store, bus=bus, runtime=FakeAgentRuntime(sample_events()))
+
+    await executor.execute("run-1")
+
+    assert all(event.id is not None for event in bus.published)
+    assert len({event.id for event in bus.published}) == len(bus.published)
+
+
+async def test_a_subagent_s_tokens_are_priced_at_the_subagent_s_model() -> None:
+    """D9. The delegation's cost is added to this run (§5.2), but at the rate that was
+    actually charged — a subagent on a cheaper model billed at the coordinator's is a figure
+    the provider never sent, in the direction that makes the §5.5 ceiling not hold."""
+    store, bus = make_pair()
+    executor = RunExecutor(store=store, bus=bus, runtime=FakeAgentRuntime(delegation_events()))
+
+    await executor.execute("run-1")
+
+    assert store.priced_with == [
+        "gemini-3.5-flash",
+        "claude-haiku-4-5",
+        "gemini-3.5-flash",
+    ]
+
+
+async def test_an_unpriced_subagent_model_is_reported_as_well_as_the_agent_s() -> None:
+    """The coordinator's model being priced is exactly what would make the gap look fine."""
+    agent = make_agent().model_copy(
+        update={
+            "subagents": [
+                Subagent(
+                    alias="clima",
+                    task_hint="Weather.",
+                    agent=Agent(
+                        id="0192f0c0-0000-7000-8000-000000000061",
+                        name="meteorologista",
+                        objective="Answer about the weather.",
+                        model="a-model-nobody-priced",
+                    ),
+                )
+            ]
+        }
+    )
+    store, bus = make_pair(agent)
+    executor = RunExecutor(store=store, bus=bus, runtime=FakeAgentRuntime(sample_events()))
+
+    with capture_logs() as logs:
+        await executor.execute("run-1")
+
+    unpriced = [entry for entry in logs if entry["event"] == "run.model_not_priced"]
+    assert [entry["model"] for entry in unpriced] == ["a-model-nobody-priced"]

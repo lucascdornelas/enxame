@@ -24,11 +24,12 @@ update, and everything after it in ``execute`` runs on the strength of having wo
 from __future__ import annotations
 
 import asyncio
+import uuid
 from typing import Protocol, runtime_checkable
 
 import structlog
 
-from enxame.domain.events import AgentEvent
+from enxame.domain.events import AgentEvent, StepType
 from enxame.domain.models import (
     AGENT_ACTIVE,
     SOFT_TIME_LIMIT_EXCEEDED,
@@ -65,14 +66,20 @@ class RunStore(Protocol):
         """
         ...
 
-    async def add_step(self, run_id: str, event: AgentEvent) -> int:
-        """Append the event to the run's history, answering the ordinal it was stored at.
+    async def add_step(
+        self, run_id: str, event: AgentEvent, parent_step_id: uuid.UUID | None = None
+    ) -> tuple[int, uuid.UUID]:
+        """Append the event, answering the ordinal and the key it was stored under.
 
         The ordinal is returned rather than discarded because the SSE stream needs it: it
         subscribes to the live bus before reading the stored history, which trades a lost
         event for a duplicated one, and the ordinal the INSERT computed is the only key
         that tells a duplicate from a new step. A count kept by the reader is not — it
         diverges from the maximum for ever after one rejected insert or one deleted row.
+
+        The id is returned because a delegation's children are written under it, and it is
+        assigned by the same statement: there is no moment between the two at which the
+        caller could go and look it up.
         """
         ...
 
@@ -167,24 +174,46 @@ class RunExecutor:
         # being out of date, which is nobody's fault at the moment of the run and not a
         # reason to stop one. What the operator gets is a run that shows zero cost and a log
         # line saying why, instead of a zero they would read as free.
-        if price_for(agent.model) is None:
-            logger.warning(
-                "run.model_not_priced", run_id=run_id, agent_id=agent.id, model=agent.model
-            )
+        #
+        # Every subagent's model too, because a delegation's cost lands on this run: an
+        # unpriced subagent is a coordinator whose total is quietly short by whatever the
+        # delegation actually cost, and the coordinator's own model being priced is exactly
+        # what would make that look fine.
+        for model in {agent.model, *(sub.agent.model for sub in agent.subagents)}:
+            if price_for(model) is None:
+                logger.warning(
+                    "run.model_not_priced", run_id=run_id, agent_id=agent.id, model=model
+                )
 
         status = RunStatus.FAILED
         output: str | None = None
         error: str | None = "the run ended without reporting an outcome"
 
+        # Which stored step each delegation was written as, keyed by the id of the tool call
+        # that made it. This is the whole of D1: the runtime knows a child belongs to a call
+        # and the database knows steps by their key, and this executor is the only thing that
+        # ever sees both. Local to one execution, because the ids are the provider's and are
+        # unique per reply rather than per process.
+        delegations: dict[str, uuid.UUID] = {}
+
         try:
             async for event in self._runtime.stream(agent, user_input, run_id):
-                # The stored step's ordinal travels with the published event. A copy rather
-                # than an assignment: the event belongs to the runtime that yielded it, and
-                # the store has already read the version without it — mutating it here would
-                # make what was written depend on when each side happened to look.
-                ordinal = await self._store.add_step(run_id, event)
-                await self._publish(run_id, event.model_copy(update={"ordinal": ordinal}))
-                await self._store.accumulate_usage(run_id, event, agent.model)
+                # The stored step's ordinal and key travel with the published event. A copy
+                # rather than an assignment: the event belongs to the runtime that yielded it,
+                # and the store has already read the version without them — mutating it here
+                # would make what was written depend on when each side happened to look.
+                parent = delegations.get(event.parent_ref) if event.parent_ref else None
+                ordinal, step_id = await self._store.add_step(run_id, event, parent)
+                if event.type is StepType.DELEGATION:
+                    delegations[str(event.payload.get("tool_use_id"))] = step_id
+                await self._publish(
+                    run_id, event.model_copy(update={"ordinal": ordinal, "id": step_id})
+                )
+                # ``event.model`` first, and it is set only on a subagent's steps (D9). A
+                # delegation's tokens are added to this run — §5.2 — but they were bought
+                # from whichever model the subagent runs on, and pricing a cheaper model's
+                # tokens at the coordinator's rate is a figure the provider never charged.
+                await self._store.accumulate_usage(run_id, event, event.model or agent.model)
             status, output, error = RunStatus.SUCCEEDED, self._runtime.final_output, None
         except IterationLimitExceeded as exc:
             # Not a failure: the agent worked up to the ceiling it was given. The message

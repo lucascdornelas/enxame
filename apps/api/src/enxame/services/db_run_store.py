@@ -79,15 +79,22 @@ class DbRunStore:
         await self._session.commit()
         return claimed
 
-    async def add_step(self, run_id: str, event: AgentEvent) -> int:
-        step = await self._runs.add_step(uuid.UUID(run_id), event)
+    async def add_step(
+        self, run_id: str, event: AgentEvent, parent_step_id: uuid.UUID | None = None
+    ) -> tuple[int, uuid.UUID]:
+        """Append the step, answering both of the keys the caller cannot work out itself.
+
+        The ordinal orders and deduplicates; the id identifies, and a delegation's children
+        point at it — ``run_steps.parent_step_id`` is a foreign key to a row, not a position.
+        """
+        step = await self._runs.add_step(uuid.UUID(run_id), event, parent_step_id)
         # Read off the returned row before the commit, not after. The session factory sets
         # ``expire_on_commit=False`` today, so both orders work — but only this one keeps
         # working if it is ever turned back on, where the attribute would otherwise be
         # expired and re-fetched with a SELECT, or raise on a session already closed.
-        ordinal = step.ordinal
+        ordinal, step_id = step.ordinal, step.id
         await self._session.commit()
-        return ordinal
+        return ordinal, step_id
 
     async def accumulate_usage(self, run_id: str, event: AgentEvent, model: str) -> None:
         """``model`` is the executor's, not this store's, and that is the cheap answer.
