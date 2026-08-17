@@ -23,9 +23,10 @@ Open <http://localhost:3000>. The interface is in English or Portuguese; the swi
 header, and it starts from your browser's own preference.
 
 `make seed` registers a weather tool (a public endpoint, no key needed), an agent that uses
-it, a knowledge base with one document, and a schedule that is **switched off**. Turn the
-schedule on only when you mean to: a cron running against a paid provider is a bill that grows
-while nobody is looking, which is a lesson this project learned twice.
+it, a knowledge base with one document, a pair of agents where one hands work to the other,
+and a schedule that is **switched off**. Turn the schedule on only when you mean to: a cron
+running against a paid provider is a bill that grows while nobody is looking, which is a
+lesson this project learned twice.
 
 To take it down: `make down`. To take it down and destroy the data: `docker compose down -v`.
 
@@ -35,6 +36,7 @@ To take it down: `make down`. To take it down and destroy the data: `docker comp
 | --- | --- |
 | **Tool** | One call an agent may make — an HTTP request, or a `transform` that reshapes data already in the run. The *description* is what the model reads to decide whether to call it, so it is worth writing carefully. |
 | **Agent** | An objective, a model, and the tools it may call. The objective becomes the system prompt. |
+| **Subagent** | Another agent this one may hand a whole task to. It appears to the model as one more tool, and it runs on its own. |
 | **Trigger** | What starts a run without anybody clicking: a schedule, a webhook URL, or another agent finishing. |
 | **Knowledge base** | Documents an agent may search. The embedding model is fixed when the base is created, because every vector in it is computed by that model. |
 | **Run** | One execution, with a timeline of every step: what the model said, what it called, what came back, and what it cost. |
@@ -56,6 +58,31 @@ is misbehaving and agents still hold it.
 steps and cost with it, and that is usually the record you want.
 
 **A run can be cancelled** while it is pending or running.
+
+### Handing work to another agent
+
+An agent can hold up to five **subagents**. Each one gets an *alias* and a *task hint* on the
+agent's form, and together they become a tool the model can call: `delegate_to_<alias>`, with
+the hint as its description. Write the hint the way you would write a tool's description — it
+is the only text the model reads when deciding whether to hand the work over.
+
+Three things are worth knowing before you build one:
+
+- **The subagent cannot see the conversation.** It gets the task and nothing else, and it
+  answers once. That isolation is the point: without it a delegation would cost the whole
+  history twice over. It also means the coordinator has to spell the task out.
+- **Delegation is one level deep.** An agent that is somebody's subagent cannot have subagents
+  of its own, and the form will not offer it any. Two levels is a cost nobody can predict.
+- **A subagent that fails does not fail the run.** The error comes back to the coordinator as
+  text, and the coordinator decides what to do about it. The same is true of a subagent that
+  hits its own iteration limit: what it managed comes back, marked as partial.
+
+In the run's timeline a delegation is its own step, with the subagent's steps folded into a
+block underneath it — collapsed, headed by the alias, how many steps it took and what they
+cost. The cost is added to the coordinator's run, priced at the subagent's own model.
+
+An agent that somebody delegates to cannot be deleted while the link exists; remove it from
+the coordinator first.
 
 ### When something is stuck
 
@@ -120,7 +147,9 @@ Stated plainly, because each of these is a decision rather than an oversight:
   means restarting the container.
 - **Editing an agent does not version it.** A run from last week is read under the
   configuration the agent has now.
-- **Agents cannot delegate to other agents.** That is the next phase.
+- **Delegation goes one level and no further.** A subagent cannot delegate. The limit is what
+  keeps the expansion of context and cost predictable, and it is enforced when you save the
+  agent and again when the run starts.
 
 ## Development
 

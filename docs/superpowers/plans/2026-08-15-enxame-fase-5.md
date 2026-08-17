@@ -209,9 +209,10 @@ Um commit por tela. Duas regras invioláveis: **nenhum literal de texto** (tudo 
 
 ## Bloco F — Semeadura e acabamento (F5.4)
 
-- [ ] **Task 23 — Coordenador na semeadura.** `enxame/seed.py` ganha um subagente e um coordenador que o aciona, idempotentes por nome como todo o resto do arquivo. O gatilho continua **desabilitado**, pelo motivo que o docstring do módulo já defende.
+- [x] **Task 23 — Coordenador na semeadura.** `enxame/seed.py` ganha um subagente e um coordenador que o aciona, idempotentes por nome como todo o resto do arquivo. O gatilho continua **desabilitado**, pelo motivo que o docstring do módulo já defende.
 
 - [ ] **Task 24 — README e verificação.** README com delegação; `docs/2026-08-15-fase-5-construcao.md` com o que entrou, os desvios (D2 é um) e o que ficou sem observação; `docs/2026-08-15-fase-5-verificacao.md` depois do roteiro abaixo.
+  **Feito pela metade:** o README e o registro de construção entraram. O documento de verificação não pode ser escrito — o roteiro abaixo precisa da pilha de pé, e o Docker não subiu na máquina onde a fase foi construída. Esta caixa fica aberta de propósito: é o único lugar onde essa pendência não se perde.
 
 ---
 
