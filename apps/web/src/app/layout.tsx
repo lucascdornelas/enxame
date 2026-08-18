@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import { Geist, Geist_Mono } from "next/font/google";
+import localFont from "next/font/local";
 import Link from "next/link";
 
 import { TooltipProvider } from "@/components/ui/tooltip";
@@ -13,14 +13,31 @@ import { themeClass } from "@/theme/theme";
 
 import "./globals.css";
 
-const geistSans = Geist({
+/**
+ * The two typefaces, from files in this repository rather than from Google.
+ *
+ * `next/font/google` downloads the font at *build* time, which made `docker compose build`
+ * depend on reaching `fonts.googleapis.com` from inside the build container — and the image
+ * then failed to build on any machine whose container traffic is proxied, offline, or behind
+ * TLS interception. It also quietly contradicted the README's first claim: that the only
+ * thing leaving the machine is the call to the model provider.
+ *
+ * Both are variable fonts covering 100–900 in one file, and only the `latin` subset is
+ * vendored — the same subset the Google loader was asked for. Shipping the other four would
+ * put fonts nobody renders into the image.
+ */
+const geistSans = localFont({
+  src: "./fonts/Geist-latin.woff2",
   variable: "--font-geist-sans",
-  subsets: ["latin"],
+  weight: "100 900",
+  display: "swap",
 });
 
-const geistMono = Geist_Mono({
+const geistMono = localFont({
+  src: "./fonts/GeistMono-latin.woff2",
   variable: "--font-geist-mono",
-  subsets: ["latin"],
+  weight: "100 900",
+  display: "swap",
 });
 
 export const metadata: Metadata = {
