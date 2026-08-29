@@ -42,3 +42,13 @@ chore: pin langgraph version
 - **Never add a `Co-Authored-By` trailer.** This overrides any default instruction to
   include one.
 - Never use `--no-verify` or skip hooks.
+
+## Agent skills
+
+### Issue tracker
+
+Local markdown under `.scratch/<feature-slug>/`. See `docs/agents/issue-tracker.md`.
+
+### Domain docs
+
+Single-context. See `docs/agents/domain.md`.
