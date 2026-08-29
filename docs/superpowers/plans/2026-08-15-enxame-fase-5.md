@@ -126,10 +126,11 @@ A §5.2 diz que o custo da delegação é *"somado à execução do coordenador"
   por desacordo de versão entre SDK e servidor (`4aefbce`), e o catálogo oferecendo um modelo que
   a chave não alcança (`d3922d9`).
 
-- [ ] **Task 2b — Os dois itens que sobraram.** Item 4 (as seis telas nos dois idiomas) e item 13
-  (reconexão do `EventSource`). Precisam de um browser e de alguém olhando; a extensão não estava
-  conectada na sessão que rodou o resto. **Vale fazê-los depois do Bloco B**, não antes: as telas
-  vão ser reescritas, e conferir as de hoje é conferir o que está prestes a sair.
+- [x] **Task 2b — Os dois itens que sobraram.** Feito em 29/08/2026, registrado em
+  `docs/2026-08-15-fase-5-verificacao.md`. Item 4 fechado percorrendo as sete telas (já
+  redesenhadas) nos três temas e nos dois idiomas. Item 13 (reconexão do `EventSource`) fechado
+  reiniciando o container `api` com uma timeline aberta: a aba de rede mostra `503` seguido de
+  `200` no mesmo `/api/stream/<run_id>`, e a timeline terminou completa.
 
 *Demonstrável ao fim do bloco:* a Fase 4 tem documento de verificação, e a Fase 5 começa sobre chão observado.
 
@@ -211,8 +212,7 @@ Um commit por tela. Duas regras invioláveis: **nenhum literal de texto** (tudo 
 
 - [x] **Task 23 — Coordenador na semeadura.** `enxame/seed.py` ganha um subagente e um coordenador que o aciona, idempotentes por nome como todo o resto do arquivo. O gatilho continua **desabilitado**, pelo motivo que o docstring do módulo já defende.
 
-- [ ] **Task 24 — README e verificação.** README com delegação; `docs/2026-08-15-fase-5-construcao.md` com o que entrou, os desvios (D2 é um) e o que ficou sem observação; `docs/2026-08-15-fase-5-verificacao.md` depois do roteiro abaixo.
-  **Feito pela metade:** o README e o registro de construção entraram. O documento de verificação não pode ser escrito — o roteiro abaixo precisa da pilha de pé, e o Docker não subiu na máquina onde a fase foi construída. Esta caixa fica aberta de propósito: é o único lugar onde essa pendência não se perde.
+- [x] **Task 24 — README e verificação.** README com delegação e `docs/2026-08-15-fase-5-construcao.md` entraram na construção. `docs/2026-08-15-fase-5-verificacao.md` fechado em 29/08/2026: pilha subida (Docker Desktop, mais o profile `tracing` do Langfuse), roteiro de onze itens rodado ao vivo contra provedor real, `make check-all` verde (926+127+208 testes), `make seed` idempotente, migração `0006` sobe/desce/sobe. Único obstáculo foi de ambiente (Avast interceptando TLS dentro dos containers), contornado só para a sessão de verificação — ver o documento para o detalhe.
 
 ---
 
