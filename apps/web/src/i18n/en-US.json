@@ -3,6 +3,7 @@
   "nav.agents": "Agents",
   "nav.triggers": "Triggers",
   "nav.knowledge": "Knowledge",
+  "nav.topology": "Topology",
   "nav.language": "Language",
   "nav.theme": "Theme",
   "theme.system": "System",
@@ -340,5 +341,16 @@
   "error.code.tooManySubagents": "five subagents is the ceiling",
   "error.code.subagentAliasTaken": "two subagents share a name",
   "error.code.subagentNotActive": "an agent that is not active would refuse every delegation",
-  "error.code.subagentInUse": "another agent delegates to this one — remove it there first"
+  "error.code.subagentInUse": "another agent delegates to this one — remove it there first",
+  "topology.intro": "How agents, triggers, delegations and chains are wired right now. Reload the page to see anything changed since.",
+  "topology.tools": "Tools",
+  "topology.knowledgeBases": "Knowledge bases",
+  "topology.subagents": "Subagents",
+  "topology.disabled": "Disabled",
+  "topology.trigger.cron": "Cron",
+  "topology.trigger.webhook": "Webhook",
+  "topology.trigger.manual": "Manual",
+  "topology.legend.delegation": "Delegation",
+  "topology.legend.chaining": "Chaining",
+  "topology.empty": "No agent is registered yet."
 }

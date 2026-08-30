@@ -1,0 +1,127 @@
+/**
+ * Turning the API's topology graph into what React Flow draws, and cutting it down to a
+ * neighbourhood on request.
+ *
+ * Pure and free of JSX, for the reason `runs.ts` gives: the test runner reaches modules under
+ * `src` without a renderer, and layout math is exactly the kind of logic worth keeping
+ * testable that way. `topology-graph.tsx` orchestrates UI state (which node is selected, which
+ * view is showing) and calls into this module for everything about the shape of the graph;
+ * it holds no transformation logic of its own.
+ */
+
+import dagre from "@dagrejs/dagre";
+import type { Edge, Node } from "@xyflow/react";
+import type { CSSProperties } from "react";
+
+import type { Topology, TopologyEdge, TopologyNode } from "./api";
+
+/** A React Flow node whose `data` is the agent or trigger it draws, and `type` is its kind —
+ * which is what selects the custom node component in `topology-graph.tsx`. */
+export type FlowNode = Node<TopologyNode> & { type: TopologyNode["kind"] };
+
+/** A React Flow edge carrying the API edge it was built from, for the component to style and
+ * label from without having to re-derive `kind` from the id. */
+export type FlowEdge = Edge<TopologyEdge>;
+
+export type FlowGraph = { nodes: FlowNode[]; edges: FlowEdge[] };
+
+/**
+ * An id for a React Flow edge, built from its endpoints and its kind rather than from the API
+ * (which names none). Two agents can be connected by both a delegation and a chaining edge at
+ * once — a coordinator that also chains to a former subagent — and an id built from the
+ * endpoints alone would collide, which React Flow resolves by silently dropping one of them.
+ */
+function edgeId(edge: TopologyEdge): string {
+  return `${edge.kind}:${edge.from_id}:${edge.to_id}`;
+}
+
+/**
+ * How an edge is drawn: dashed for chaining (User Story 4 — it reads apart from delegation at
+ * a glance, a cue that survives a screenshot or a colour-blind reader where colour alone would
+ * not), and faded when the underlying trigger is disabled (User Story 14 — a chaining edge has
+ * no node of its own to show that on, unlike a trigger's disabled badge).
+ *
+ * `undefined` rather than `{}` for the ordinary case (enabled, non-chaining), so a caller
+ * asking whether an edge carries a dash pattern gets `undefined`, not an empty object that
+ * happens to have none.
+ */
+function edgeStyle(edge: TopologyEdge): CSSProperties | undefined {
+  const style: CSSProperties = {};
+  if (edge.kind === "chaining") style.strokeDasharray = "6 4";
+  if (!edge.enabled) style.opacity = 0.35;
+  return Object.keys(style).length > 0 ? style : undefined;
+}
+
+/** Nominal box size dagre lays layers out around. Not rendered at this size — the custom node
+ * components size themselves — but close enough that layers do not overlap. */
+const NODE_WIDTH = 220;
+const NODE_HEIGHT = 72;
+
+/**
+ * The graph laid out in layers, top to bottom, via dagre.
+ *
+ * Computed fresh on every call and never persisted (no saved node position in this phase):
+ * dagre is deterministic for a given graph, so recomputing on every load is what "the layout
+ * calculates itself, no configuration" (User Story 12) actually means in practice.
+ */
+export function toFlowGraph(topology: Topology): FlowGraph {
+  const layout = new dagre.graphlib.Graph();
+  layout.setDefaultEdgeLabel(() => ({}));
+  layout.setGraph({ rankdir: "TB", nodesep: 48, ranksep: 96 });
+
+  for (const node of topology.nodes) {
+    layout.setNode(node.id, { width: NODE_WIDTH, height: NODE_HEIGHT });
+  }
+  for (const edge of topology.edges) {
+    // A trigger's edge and a delegation both orient the graph the same way — cause above
+    // effect — so one call handles every kind without asking which this is.
+    layout.setEdge(edge.from_id, edge.to_id);
+  }
+  dagre.layout(layout);
+
+  const nodes: FlowNode[] = topology.nodes.map((node) => {
+    const at = layout.node(node.id);
+    return {
+      id: node.id,
+      // dagre positions a node by its center; React Flow positions by its top-left corner.
+      position: { x: at.x - NODE_WIDTH / 2, y: at.y - NODE_HEIGHT / 2 },
+      data: node,
+      type: node.kind,
+    };
+  });
+
+  const edges: FlowEdge[] = topology.edges.map((edge) => ({
+    id: edgeId(edge),
+    source: edge.from_id,
+    target: edge.to_id,
+    style: edgeStyle(edge),
+    data: edge,
+  }));
+
+  return { nodes, edges };
+}
+
+/**
+ * The focused node and its direct neighbours only — what the "focus here" button asks for
+ * (User Story 10).
+ *
+ * A node with no neighbours returns just itself, which is the base case rather than a special
+ * one: a fully disconnected agent (User Story 7) still has to answer "focus here" with
+ * something to show.
+ */
+export function focusNeighborhood(graph: FlowGraph, nodeId: string): FlowGraph {
+  const neighborIds = new Set<string>([nodeId]);
+  const edges = graph.edges.filter((edge) => {
+    if (edge.source === nodeId) {
+      neighborIds.add(edge.target);
+      return true;
+    }
+    if (edge.target === nodeId) {
+      neighborIds.add(edge.source);
+      return true;
+    }
+    return false;
+  });
+  const nodes = graph.nodes.filter((node) => neighborIds.has(node.id));
+  return { nodes, edges };
+}

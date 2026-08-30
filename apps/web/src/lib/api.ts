@@ -573,6 +573,70 @@ export type SearchResult = {
   hits: SearchHit[];
 };
 
+/**
+ * One agent, as the topology graph draws it.
+ *
+ * Counts rather than lists — `tool_count`, not `tool_ids` — because tools and knowledge
+ * bases never become nodes of their own on this graph; what the node needs is how many of
+ * each the agent holds, not which ones.
+ */
+export type TopologyAgentNode = {
+  kind: "agent";
+  id: string;
+  name: string;
+  status: string;
+  provider: string;
+  model: string;
+  tool_count: number;
+  knowledge_base_count: number;
+  subagent_count: number;
+};
+
+/**
+ * One external entry point: a cron schedule, a webhook, or a manual trigger.
+ *
+ * `agent_completion` never reaches this shape — the API folds that type into a `chaining`
+ * edge between the two agents instead of a node of its own.
+ */
+export type TopologyTriggerNode = {
+  kind: "trigger";
+  id: string;
+  type: string;
+  enabled: boolean;
+  /** Only meaningful for `type === "cron"`; `null` for a webhook or a manual trigger. */
+  cron_expression: string | null;
+};
+
+export type TopologyNode = TopologyAgentNode | TopologyTriggerNode;
+
+/**
+ * One connection in the graph.
+ *
+ * `trigger` runs from a `TopologyTriggerNode` to the agent it fires. `delegation` and
+ * `chaining` are always agent to agent, and are kept apart because they answer different
+ * questions — a coordinator delegating within one execution is not the relation an
+ * `agent_completion` trigger describes, and drawing them the same way would make one look
+ * like the other.
+ */
+export type TopologyEdge = {
+  from_id: string;
+  to_id: string;
+  kind: "trigger" | "delegation" | "chaining";
+  /**
+   * Meaningful only for `kind === "chaining"`: whether the `agent_completion` trigger behind
+   * it is enabled. Always `true` for `delegation` (no such flag exists) and for `trigger`
+   * (whose own enabled state is already shown on the node it starts from) — a chaining edge
+   * is the one relation with no node of its own to carry it.
+   */
+  enabled: boolean;
+};
+
+/** The whole graph, assembled fresh on every request — no live updates in this phase. */
+export type Topology = {
+  nodes: TopologyNode[];
+  edges: TopologyEdge[];
+};
+
 export const api = {
   listTools: () => request<{ items: Tool[] }>("/tools").then((r) => r.items),
   createTool: (body: ToolCreate) =>
@@ -784,4 +848,13 @@ export const api = {
     request<SearchResult>(
       `/knowledge-bases/${baseId}/search?query=${encodeURIComponent(query)}`,
     ),
+
+  /**
+   * The graph of how agents, triggers, delegations and chains are wired right now.
+   *
+   * No parameters: the API has no filter or pagination for this route in this phase, and
+   * the response reflects the moment it was fetched — reloading the page is how an operator
+   * sees a change made since.
+   */
+  topology: () => request<Topology>("/topology"),
 };

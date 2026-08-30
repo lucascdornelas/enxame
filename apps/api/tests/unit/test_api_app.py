@@ -158,6 +158,7 @@ def test_the_routes_are_published_under_the_versioned_prefix(api: ModuleType) ->
         "/api/v1/knowledge-bases/{base_id}/search",
         "/api/v1/embedding-providers",
         "/api/v1/stats/overview",
+        "/api/v1/topology",
         # Outside the versioned prefix on purpose (§6.4): this one is pasted into somebody
         # else's webhook configuration, so it is not a path to renumber.
         "/hooks/{token}",
@@ -190,6 +191,7 @@ def test_the_routes_are_published_under_the_versioned_prefix(api: ModuleType) ->
     assert set(paths["/api/v1/knowledge-bases/{base_id}/search"]) == {"get"}
     assert set(paths["/api/v1/embedding-providers"]) == {"get"}
     assert set(paths["/api/v1/stats/overview"]) == {"get"}
+    assert set(paths["/api/v1/topology"]) == {"get"}
     assert set(paths["/hooks/{token}"]) == {"post"}
 
 

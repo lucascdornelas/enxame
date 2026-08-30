@@ -3,6 +3,7 @@
   "nav.agents": "Agentes",
   "nav.triggers": "Gatilhos",
   "nav.knowledge": "Conhecimento",
+  "nav.topology": "Topologia",
   "nav.language": "Idioma",
   "nav.theme": "Tema",
   "theme.system": "Sistema",
@@ -340,5 +341,16 @@
   "error.code.tooManySubagents": "cinco subagentes é o teto",
   "error.code.subagentAliasTaken": "dois subagentes têm o mesmo nome",
   "error.code.subagentNotActive": "um agente que não está ativo recusaria toda delegação",
-  "error.code.subagentInUse": "outro agente delega para este — remova de lá primeiro"
+  "error.code.subagentInUse": "outro agente delega para este — remova de lá primeiro",
+  "topology.intro": "Como agentes, gatilhos, delegações e encadeamentos estão ligados agora. Recarregue a página para ver o que mudou desde então.",
+  "topology.tools": "Ferramentas",
+  "topology.knowledgeBases": "Bases de conhecimento",
+  "topology.subagents": "Subagentes",
+  "topology.disabled": "Desabilitado",
+  "topology.trigger.cron": "Cron",
+  "topology.trigger.webhook": "Webhook",
+  "topology.trigger.manual": "Manual",
+  "topology.legend.delegation": "Delegação",
+  "topology.legend.chaining": "Encadeamento",
+  "topology.empty": "Nenhum agente cadastrado ainda."
 }

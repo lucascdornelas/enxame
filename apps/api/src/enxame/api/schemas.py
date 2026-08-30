@@ -17,7 +17,7 @@ from __future__ import annotations
 import uuid
 from datetime import datetime
 from decimal import Decimal
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
 from pydantic import (
     BaseModel,
@@ -1100,3 +1100,77 @@ class SearchResponse(BaseModel):
 
     query: str
     hits: list[Hit]
+
+
+class TopologyAgentNode(BaseModel):
+    """One agent, as the topology graph draws it (phase 6).
+
+    Counts rather than lists: tools and knowledge bases never become nodes of their own in
+    this graph (they would crowd it without adding a relation worth drawing), so what an
+    agent's node needs is how many of each it holds, not which ones.
+
+    ``tool_count`` counts every attached tool, including a disabled one — the same choice
+    ``AgentOut.tool_ids`` makes and for the same reason (see ``routes.agents._out``): this is
+    what the agent was *configured* with, not what ``to_agent`` would bind to a model on the
+    next run. A tool switched off is still attached, and dropping it here would make it
+    indistinguishable from one that was never attached at all.
+    """
+
+    kind: Literal["agent"] = "agent"
+    id: str
+    name: str
+    status: str
+    provider: str
+    model: str
+    tool_count: int
+    knowledge_base_count: int
+    subagent_count: int
+
+
+class TopologyTriggerNode(BaseModel):
+    """One external entry point: a cron schedule, a webhook, or a manual trigger.
+
+    ``agent_completion`` never reaches this model. ``routes.topology`` turns that type into a
+    ``chaining`` edge between the two agents instead of a node — it is the relation between
+    them an operator wants to see, not the trigger row behind it.
+    """
+
+    kind: Literal["trigger"] = "trigger"
+    id: str
+    type: str
+    enabled: bool
+    # Only meaningful for ``cron``; ``None`` for a webhook or a manual trigger, neither of
+    # which is scheduled.
+    cron_expression: str | None = None
+
+
+TopologyNode = Annotated[TopologyAgentNode | TopologyTriggerNode, Field(discriminator="kind")]
+
+
+class TopologyEdge(BaseModel):
+    """One connection in the graph, and which relation it is.
+
+    A ``trigger`` edge runs from a ``TopologyTriggerNode`` to the agent it fires.
+    ``delegation`` and ``chaining`` are always agent to agent, and are kept apart because
+    they answer different questions (design spec §5.2.1 vs §5.2.2): a coordinator delegating
+    within one execution is not the relation an ``agent_completion`` trigger describes, and
+    drawing them the same way would make one look like the other.
+    """
+
+    from_id: str
+    to_id: str
+    kind: Literal["trigger", "delegation", "chaining"]
+    # Meaningful only for ``chaining``: whether the ``agent_completion`` trigger behind it is
+    # enabled. A ``trigger`` edge's own enabled state is already shown on the
+    # ``TopologyTriggerNode`` it starts from, and a ``delegation`` has no such flag to carry —
+    # both default to ``True`` for that reason. Without this, disabling a chain (User Story 14:
+    # the graph shows enabled/disabled) would leave the dashed line looking exactly like a live
+    # one, since ``agent_completion`` produces no node of its own to show it on.
+    enabled: bool = True
+
+
+class TopologyOut(BaseModel):
+    """The whole graph, assembled fresh on every request (no live updates in this phase)."""
+
+    nodes: list[TopologyNode]
+    edges: list[TopologyEdge]

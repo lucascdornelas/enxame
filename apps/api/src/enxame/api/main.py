@@ -37,6 +37,7 @@ from enxame.api.routes import (
     runs,
     stats,
     tools,
+    topology,
     triggers,
 )
 from enxame.config import get_settings
@@ -192,6 +193,7 @@ def create_app() -> FastAPI:
     app.include_router(knowledge.router, prefix=API_PREFIX)
     app.include_router(embedding_providers.router, prefix=API_PREFIX)
     app.include_router(stats.router, prefix=API_PREFIX)
+    app.include_router(topology.router, prefix=API_PREFIX)
     # Deliberately without the prefix (§6.4). This path is pasted into somebody else's system
     # and is not part of the interface's versioned API — see ``routes.hooks``.
     app.include_router(hooks.router)

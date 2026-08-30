@@ -45,12 +45,14 @@ export const metadata: Metadata = {
   description: "Operational automation with AI agents",
 };
 
-/** The four screens an operator moves between, in the order the work happens in. */
+/** The screens an operator moves between, in the order the work happens in. Topology is last:
+ * it is a read-only map over the others, reached after there is something registered to map. */
 const SECTIONS: { href: string; label: MessageKey }[] = [
   { href: "/tools", label: "nav.tools" },
   { href: "/agents", label: "nav.agents" },
   { href: "/triggers", label: "nav.triggers" },
   { href: "/knowledge-bases", label: "nav.knowledge" },
+  { href: "/topology", label: "nav.topology" },
 ];
 
 export default async function RootLayout({ children }: LayoutProps<"/">) {
