@@ -10,7 +10,7 @@
  */
 
 import dagre from "@dagrejs/dagre";
-import type { Edge, Node } from "@xyflow/react";
+import { getNodesBounds, getViewportForBounds, type Edge, type Node } from "@xyflow/react";
 import type { CSSProperties } from "react";
 
 import type { Translate } from "../i18n/errors";
@@ -82,9 +82,17 @@ export function sayTriggerType(t: Translate, type: string): string {
   return t((triggerTypeLabel(type) ?? type) as Parameters<Translate>[0]);
 }
 
-/** Nominal box size dagre lays layers out around. Not rendered at this size — the custom node
- * components size themselves — but close enough that layers do not overlap. */
-const NODE_WIDTH = 220;
+/**
+ * Nominal width per node kind, matching each custom node component's own rendered width in
+ * `topology-graph.tsx` (`AgentNode` is `w-[220px]`, `TriggerNode` is `w-[170px]`). Dagre needs
+ * this to keep layers from overlapping, and `minZoomFor` below needs it to measure the graph
+ * it actually draws rather than a single guess shared by both kinds.
+ */
+const NODE_WIDTH: Record<TopologyNode["kind"], number> = { agent: 220, trigger: 170 };
+
+/** Nominal height, shared across kinds: unlike width it mainly affects rank spacing, and the
+ * two cards' real heights are close enough that splitting this by kind would not change the
+ * layout or the bounds calculation in any way that matters. */
 const NODE_HEIGHT = 72;
 
 /**
@@ -100,7 +108,7 @@ export function toFlowGraph(topology: Topology): FlowGraph {
   layout.setGraph({ rankdir: "TB", nodesep: 48, ranksep: 96 });
 
   for (const node of topology.nodes) {
-    layout.setNode(node.id, { width: NODE_WIDTH, height: NODE_HEIGHT });
+    layout.setNode(node.id, { width: NODE_WIDTH[node.kind], height: NODE_HEIGHT });
   }
   for (const edge of topology.edges) {
     // A trigger's edge and a delegation both orient the graph the same way — cause above
@@ -111,12 +119,20 @@ export function toFlowGraph(topology: Topology): FlowGraph {
 
   const nodes: FlowNode[] = topology.nodes.map((node) => {
     const at = layout.node(node.id);
+    const width = NODE_WIDTH[node.kind];
     return {
       id: node.id,
       // dagre positions a node by its center; React Flow positions by its top-left corner.
-      position: { x: at.x - NODE_WIDTH / 2, y: at.y - NODE_HEIGHT / 2 },
+      position: { x: at.x - width / 2, y: at.y - NODE_HEIGHT / 2 },
       data: node,
       type: node.kind,
+      // A size hint for the first render only (React Flow switches to the real measured size
+      // once mounted) — but it is also what `getNodesBounds` reads for a node nothing has
+      // ever rendered, which is every node `minZoomFor` sees. `width`/`height` instead would
+      // become an inline style on the node's wrapper, fighting the custom components' own
+      // Tailwind sizing; `initialWidth`/`initialHeight` only ever inform a calculation.
+      initialWidth: width,
+      initialHeight: NODE_HEIGHT,
     };
   });
 
@@ -165,17 +181,16 @@ const ABSOLUTE_MIN_ZOOM = 0.01;
 export function minZoomFor(graph: FlowGraph): number {
   if (graph.nodes.length === 0) return 0.5;
 
-  const left = Math.min(...graph.nodes.map((node) => node.position.x));
-  const right = Math.max(...graph.nodes.map((node) => node.position.x + NODE_WIDTH));
-  const top = Math.min(...graph.nodes.map((node) => node.position.y));
-  const bottom = Math.max(...graph.nodes.map((node) => node.position.y + NODE_HEIGHT));
-
-  const toFitWidth = REFERENCE_VIEWPORT / (right - left);
-  const toFitHeight = REFERENCE_VIEWPORT / (bottom - top);
-  // The more restrictive of the two dimensions decides, clamped so it never rises above the
-  // library's own default (a small graph needs no help) and never falls below the absolute
-  // floor (an enormous one still has to be reachable).
-  return Math.min(0.5, Math.max(ABSOLUTE_MIN_ZOOM, Math.min(toFitWidth, toFitHeight)));
+  // The library's own bounds and fit-to-viewport math, not a hand-rolled version of it: a
+  // `Math.max(...nodes.map(...))` spread throws once a graph is large enough to blow the call
+  // stack, and re-deriving `getViewportForBounds`'s zoom formula here would silently drift from
+  // whatever padding `fitView` itself defaults to (10%, at the time of writing) the moment
+  // either one changed without the other. `minZoom: 0, maxZoom: Infinity` asks for the zoom
+  // `fitView` would actually need, unclamped — the one clamp that matters happens below, against
+  // the library's own default and the absolute floor, in the one place that can see both.
+  const bounds = getNodesBounds(graph.nodes);
+  const { zoom } = getViewportForBounds(bounds, REFERENCE_VIEWPORT, REFERENCE_VIEWPORT, 0, Infinity, 0.1);
+  return Math.min(0.5, Math.max(ABSOLUTE_MIN_ZOOM, zoom));
 }
 
 /**
