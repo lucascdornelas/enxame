@@ -150,14 +150,16 @@ export function toFlowGraph(topology: Topology): FlowGraph {
 /**
  * A conservative stand-in for the container's real width and height.
  *
- * This module has no way to measure the actual `<ReactFlow>` container, which is responsive
- * and can be narrower still with the summary panel open beside it — so the floor below is
- * deliberately computed against a small assumed viewport rather than a generous one. An
- * underestimate only makes the floor a little lower than strictly necessary, which costs
- * nothing; an overestimate would leave `fitView` clamped again on some real browser width this
- * was never actually low enough for.
+ * This module has no way to measure the actual `<ReactFlow>` container, which is responsive,
+ * narrower still with the summary panel open beside it, and shorter still on a small window —
+ * so the floor below is deliberately computed against a small assumed viewport rather than a
+ * generous one. There is no real trade-off in erring low: this value only ever lowers the
+ * floor `fitView` is allowed to reach, never the zoom it actually picks (`fitView` measures the
+ * real container itself, at the moment it runs), so an underestimate costs nothing beyond
+ * permitting a little more zoom-out than strictly necessary — while an overestimate would leave
+ * `fitView` clamped again the moment a real container turned out smaller than assumed.
  */
-const REFERENCE_VIEWPORT = 480;
+const REFERENCE_VIEWPORT = 300;
 
 /** However small the computed floor gets, the graph never needs to shrink past this to be
  * reachable — and a floor of exactly zero would make "zoom out" a no-op forever. */
