@@ -19,7 +19,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { useI18n } from "@/i18n/context";
 import type { Topology, TopologyAgentNode, TopologyNode, TopologyTriggerNode } from "@/lib/api";
-import { focusNeighborhood, sayTriggerType, toFlowGraph } from "@/lib/topology";
+import { focusNeighborhood, minZoomFor, sayTriggerType, toFlowGraph } from "@/lib/topology";
 
 import { TopologyPanel } from "./topology-panel";
 
@@ -118,6 +118,11 @@ export function TopologyGraph({ topology }: { topology: Topology }) {
     [fullGraph, focusedId],
   );
 
+  // Derived from whichever graph is actually on screen, not the library's flat default: a
+  // swarm too wide to fit at zoom 0.5 otherwise clamps there, stranding most of it — orphan
+  // agents and every trigger among them — outside the view with no sign anything is missing.
+  const minZoom = useMemo(() => minZoomFor(displayed), [displayed]);
+
   // Names for the ids a coordinator's subagents carry — built once from the graph's own agent
   // nodes (every agent is one, orphan or not) rather than fetched again for the panel.
   const agentNameById = useMemo(() => {
@@ -154,6 +159,7 @@ export function TopologyGraph({ topology }: { topology: Topology }) {
             edges={displayed.edges}
             nodeTypes={NODE_TYPES}
             fitView
+            minZoom={minZoom}
             onNodeClick={onNodeClick}
             // The attribution stays: hiding it needs a React Flow Pro subscription, which this
             // deployment does not have.

@@ -9,7 +9,13 @@
 import { describe, expect, test } from "vitest";
 
 import type { Topology, TopologyEdge, TopologyNode } from "./api";
-import { focusNeighborhood, sayTriggerType, toFlowGraph, triggerTypeLabel } from "./topology";
+import {
+  focusNeighborhood,
+  minZoomFor,
+  sayTriggerType,
+  toFlowGraph,
+  triggerTypeLabel,
+} from "./topology";
 
 /** A stub translator: renders a key as itself, with any `{name}` placeholder filled in — just
  * enough to tell which key was asked for without pulling in the real dictionary. */
@@ -139,6 +145,46 @@ describe("laying out the graph", () => {
     expect(graph.nodes).toHaveLength(1);
     expect(Number.isFinite(graph.nodes[0].position.x)).toBe(true);
     expect(Number.isFinite(graph.nodes[0].position.y)).toBe(true);
+  });
+});
+
+/** `count` agents with no edges among them at all, which is the shape that pushes a graph
+ * widest: every one lands on dagre's single top rank, side by side, rather than stacked into
+ * layers. */
+function wideTopology(count: number): Topology {
+  return {
+    nodes: Array.from({ length: count }, (_, i) => agentNode(`agent-${i}`)),
+    edges: [],
+  };
+}
+
+describe("choosing how far a graph may be zoomed out", () => {
+  test("a small graph keeps the library's own default floor", () => {
+    const graph = toFlowGraph(wideTopology(2));
+
+    expect(minZoomFor(graph)).toBe(0.5);
+  });
+
+  test("a graph too wide for the default floor gets a lower one", () => {
+    // Three hundred unconnected agents (a real shape this dev database has accumulated from
+    // running the test suite repeatedly) all land on one rank, tens of thousands of pixels
+    // wide — nowhere near fitting at zoom 0.5, which is what silently stranded most of the
+    // graph, triggers included, outside the initial view before this fix.
+    const graph = toFlowGraph(wideTopology(300));
+
+    expect(minZoomFor(graph)).toBeLessThan(0.1);
+  });
+
+  test("the floor never goes below the absolute minimum, however large the graph", () => {
+    const graph = toFlowGraph(wideTopology(5000));
+
+    expect(minZoomFor(graph)).toBeGreaterThanOrEqual(0.01);
+  });
+
+  test("an empty graph does not divide by zero", () => {
+    const graph = toFlowGraph({ nodes: [], edges: [] });
+
+    expect(Number.isFinite(minZoomFor(graph))).toBe(true);
   });
 });
 

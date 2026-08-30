@@ -132,6 +132,53 @@ export function toFlowGraph(topology: Topology): FlowGraph {
 }
 
 /**
+ * A conservative stand-in for the container's real width and height.
+ *
+ * This module has no way to measure the actual `<ReactFlow>` container, which is responsive
+ * and can be narrower still with the summary panel open beside it — so the floor below is
+ * deliberately computed against a small assumed viewport rather than a generous one. An
+ * underestimate only makes the floor a little lower than strictly necessary, which costs
+ * nothing; an overestimate would leave `fitView` clamped again on some real browser width this
+ * was never actually low enough for.
+ */
+const REFERENCE_VIEWPORT = 480;
+
+/** However small the computed floor gets, the graph never needs to shrink past this to be
+ * reachable — and a floor of exactly zero would make "zoom out" a no-op forever. */
+const ABSOLUTE_MIN_ZOOM = 0.01;
+
+/**
+ * How far this graph may be zoomed out, computed from its own bounding box rather than
+ * React Flow's flat default of `0.5`.
+ *
+ * That default is what silently stranded most of a topology outside the initial view the
+ * moment the swarm grew past a couple of dozen unconnected agents: `fitView` cannot go below
+ * the component's `minZoom`, so on a graph too wide to fit at `0.5` it clamps there instead —
+ * showing a narrow slice with no indication that anything, agents or triggers alike, exists
+ * outside it. User Story 13 asks for comfortable zoom and pan "as the number of agents grows",
+ * and a fixed floor is a promise that breaks again at whatever size was not tested; deriving it
+ * from the graph's own extent is what keeps it true at any size.
+ *
+ * A graph small enough to fit at the library's own default keeps exactly that default — this
+ * only ever lowers the floor, never raises it.
+ */
+export function minZoomFor(graph: FlowGraph): number {
+  if (graph.nodes.length === 0) return 0.5;
+
+  const left = Math.min(...graph.nodes.map((node) => node.position.x));
+  const right = Math.max(...graph.nodes.map((node) => node.position.x + NODE_WIDTH));
+  const top = Math.min(...graph.nodes.map((node) => node.position.y));
+  const bottom = Math.max(...graph.nodes.map((node) => node.position.y + NODE_HEIGHT));
+
+  const toFitWidth = REFERENCE_VIEWPORT / (right - left);
+  const toFitHeight = REFERENCE_VIEWPORT / (bottom - top);
+  // The more restrictive of the two dimensions decides, clamped so it never rises above the
+  // library's own default (a small graph needs no help) and never falls below the absolute
+  // floor (an enormous one still has to be reachable).
+  return Math.min(0.5, Math.max(ABSOLUTE_MIN_ZOOM, Math.min(toFitWidth, toFitHeight)));
+}
+
+/**
  * The focused node and its direct neighbours only — what the "focus here" button asks for
  * (User Story 10) — laid out as if that subset were the whole graph (ticket 03).
  *
