@@ -9,7 +9,13 @@
 import { describe, expect, test } from "vitest";
 
 import type { Topology, TopologyEdge, TopologyNode } from "./api";
-import { focusNeighborhood, toFlowGraph } from "./topology";
+import { focusNeighborhood, sayTriggerType, toFlowGraph, triggerTypeLabel } from "./topology";
+
+/** A stub translator: renders a key as itself, with any `{name}` placeholder filled in — just
+ * enough to tell which key was asked for without pulling in the real dictionary. */
+function stubT(key: string): string {
+  return key;
+}
 
 function agentNode(id: string, overrides: Partial<TopologyNode> = {}): TopologyNode {
   return {
@@ -133,6 +139,30 @@ describe("laying out the graph", () => {
     expect(graph.nodes).toHaveLength(1);
     expect(Number.isFinite(graph.nodes[0].position.x)).toBe(true);
     expect(Number.isFinite(graph.nodes[0].position.y)).toBe(true);
+  });
+});
+
+describe("labelling a trigger's type", () => {
+  test("every type the API sends resolves to a dictionary key", () => {
+    expect(triggerTypeLabel("cron")).toBe("topology.trigger.cron");
+    expect(triggerTypeLabel("webhook")).toBe("topology.trigger.webhook");
+    expect(triggerTypeLabel("manual")).toBe("topology.trigger.manual");
+  });
+
+  test("a type outside the map has no key, not a guess", () => {
+    // `agent_completion` never actually reaches a `TopologyTriggerNode` — the API folds it
+    // into a chaining edge instead (ticket 01) — but the map is a copy of an enum defined in
+    // another repository in another language, like `STEP_LABEL` in `runs.ts`, and it can fall
+    // behind. The caller has to be able to fall back to the raw string rather than a blank.
+    expect(triggerTypeLabel("agent_completion")).toBeNull();
+  });
+
+  test("sayTriggerType asks the translator for the mapped key", () => {
+    expect(sayTriggerType(stubT, "webhook")).toBe("topology.trigger.webhook");
+  });
+
+  test("sayTriggerType falls back to the raw type when it is not mapped", () => {
+    expect(sayTriggerType(stubT, "agent_completion")).toBe("agent_completion");
   });
 });
 

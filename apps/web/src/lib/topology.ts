@@ -13,6 +13,7 @@ import dagre from "@dagrejs/dagre";
 import type { Edge, Node } from "@xyflow/react";
 import type { CSSProperties } from "react";
 
+import type { Translate } from "../i18n/errors";
 import type { Topology, TopologyEdge, TopologyNode } from "./api";
 
 /** A React Flow node whose `data` is the agent or trigger it draws, and `type` is its kind —
@@ -50,6 +51,35 @@ function edgeStyle(edge: TopologyEdge): CSSProperties | undefined {
   if (edge.kind === "chaining") style.strokeDasharray = "6 4";
   if (!edge.enabled) style.opacity = 0.35;
   return Object.keys(style).length > 0 ? style : undefined;
+}
+
+/**
+ * The dictionary key for a trigger's type, or `null` when there is none.
+ *
+ * The same shape as `STEP_LABEL`/`stepLabel` in `runs.ts`: a copy of an enum that lives in
+ * another repository in another language, so it can fall behind, and a type not in the map
+ * must still be legible — the caller falls back to the raw string. `agent_completion` is
+ * deliberately absent: it never reaches a `TopologyTriggerNode` at all (ticket 01 folds it
+ * into a `chaining` edge instead), so there is no node to label with it.
+ */
+const TRIGGER_TYPE_LABEL: Record<string, string> = {
+  cron: "topology.trigger.cron",
+  webhook: "topology.trigger.webhook",
+  manual: "topology.trigger.manual",
+};
+
+export function triggerTypeLabel(type: string): string | null {
+  return TRIGGER_TYPE_LABEL[type] ?? null;
+}
+
+/**
+ * A trigger's type, translated — the one expression every place that shows a trigger type
+ * needs (`topology-graph.tsx`'s node card, and both the title and the body of
+ * `topology-panel.tsx`), written once so the fallback rule for an unmapped type lives in one
+ * place rather than three copies that can drift.
+ */
+export function sayTriggerType(t: Translate, type: string): string {
+  return t((triggerTypeLabel(type) ?? type) as Parameters<Translate>[0]);
 }
 
 /** Nominal box size dagre lays layers out around. Not rendered at this size — the custom node

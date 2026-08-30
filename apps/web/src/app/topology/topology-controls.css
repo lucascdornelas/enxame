@@ -1,0 +1,27 @@
+/*
+ * React Flow's own stylesheet (imported right before this one in `topology-graph.tsx`) draws
+ * the zoom/pan controls and the attribution link in fixed light-theme colours — a white
+ * square with a near-invisible icon on this app's dark background. This file is the override,
+ * and it needs none of `globals.css`'s two-arm `dark:` handling: `--card`, `--foreground`,
+ * `--border` and `--muted-foreground` are CSS custom properties that already resolve to the
+ * right value for whichever theme is active, and they inherit down to these elements for free.
+ */
+
+.react-flow__controls-button {
+  background: var(--card);
+  color: var(--foreground);
+  border-bottom-color: var(--border);
+}
+
+.react-flow__controls-button:hover {
+  background: var(--muted);
+}
+
+.react-flow__controls-button svg {
+  fill: currentColor;
+}
+
+.react-flow__attribution {
+  background: transparent;
+  color: var(--muted-foreground);
+}

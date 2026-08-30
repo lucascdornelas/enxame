@@ -352,5 +352,9 @@
   "topology.trigger.manual": "Manual",
   "topology.legend.delegation": "Delegação",
   "topology.legend.chaining": "Encadeamento",
-  "topology.empty": "Nenhum agente cadastrado ainda."
+  "topology.empty": "Nenhum agente cadastrado ainda.",
+  "topology.panel.close": "Fechar",
+  "topology.panel.noSubagents": "Nenhum subagente.",
+  "topology.panel.openAgent": "Abrir a página completa do agente",
+  "topology.panel.openTriggers": "Abrir em Gatilhos"
 }

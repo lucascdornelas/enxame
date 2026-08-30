@@ -1,15 +1,26 @@
 "use client";
 
 import "@xyflow/react/dist/style.css";
+import "./topology-controls.css";
 
-import { Background, Controls, Handle, Position, ReactFlow, type NodeProps } from "@xyflow/react";
+import {
+  Background,
+  Controls,
+  Handle,
+  Position,
+  ReactFlow,
+  type NodeMouseHandler,
+  type NodeProps,
+} from "@xyflow/react";
 import { DatabaseIcon, UsersIcon, WrenchIcon } from "lucide-react";
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 
 import { Badge } from "@/components/ui/badge";
 import { useI18n } from "@/i18n/context";
-import type { Topology, TopologyAgentNode, TopologyTriggerNode } from "@/lib/api";
-import { toFlowGraph } from "@/lib/topology";
+import type { Topology, TopologyAgentNode, TopologyNode, TopologyTriggerNode } from "@/lib/api";
+import { sayTriggerType, toFlowGraph } from "@/lib/topology";
+
+import { TopologyPanel } from "./topology-panel";
 
 /**
  * The agent node: name, status, provider/model, and the three counts User Story 6 asks for —
@@ -61,14 +72,7 @@ function AgentNode({ data }: NodeProps) {
 function TriggerNode({ data }: NodeProps) {
   const { t } = useI18n();
   const trigger = data as unknown as TopologyTriggerNode;
-  const typeLabel =
-    trigger.type === "cron"
-      ? t("topology.trigger.cron")
-      : trigger.type === "webhook"
-        ? t("topology.trigger.webhook")
-        : trigger.type === "manual"
-          ? t("topology.trigger.manual")
-          : trigger.type;
+  const typeLabel = sayTriggerType(t, trigger.type);
 
   return (
     <div className="w-[170px] rounded-lg border border-dashed bg-muted/40 px-3 py-2">
@@ -97,12 +101,27 @@ const NODE_TYPES = { agent: AgentNode, trigger: TriggerNode };
  *
  * No transformation logic of its own — `lib/topology.ts` turns the API's response into
  * React Flow's nodes and edges, including the layout and the edge styling, and this component
- * only orchestrates rendering. Clicking a node does nothing yet; the summary panel and the
- * "focus here" view are ticket 02.
+ * only orchestrates rendering and the small bit of UI state (which node is selected). The
+ * "focus here" / "see everything" view switch is ticket 03.
  */
 export function TopologyGraph({ topology }: { topology: Topology }) {
   const { t } = useI18n();
   const { nodes, edges } = useMemo(() => toFlowGraph(topology), [topology]);
+  const [selected, setSelected] = useState<TopologyNode | null>(null);
+
+  // Names for the ids a coordinator's subagents carry — built once from the graph's own agent
+  // nodes (every agent is one, orphan or not) rather than fetched again for the panel.
+  const agentNameById = useMemo(() => {
+    const byId = new Map<string, string>();
+    for (const node of topology.nodes) {
+      if (node.kind === "agent") byId.set(node.id, node.name);
+    }
+    return byId;
+  }, [topology]);
+
+  const onNodeClick: NodeMouseHandler = (_event, node) => {
+    setSelected(node.data as TopologyNode);
+  };
 
   if (nodes.length === 0) {
     return (
@@ -114,22 +133,35 @@ export function TopologyGraph({ topology }: { topology: Topology }) {
 
   return (
     <div>
-      <div className="h-[70vh] w-full overflow-hidden rounded-lg border">
-        <ReactFlow
-          nodes={nodes}
-          edges={edges}
-          nodeTypes={NODE_TYPES}
-          fitView
-          // The attribution stays: hiding it needs a React Flow Pro subscription, which this
-          // deployment does not have.
-          // Read-only in this phase (Out of Scope: no drag-to-connect, no saved position) —
-          // nodes may still be dragged for a better view, since nothing here persists it.
-          nodesConnectable={false}
-          elementsSelectable={true}
-        >
-          <Background />
-          <Controls showInteractive={false} />
-        </ReactFlow>
+      <div className="flex items-start gap-4">
+        <div className="h-[70vh] flex-1 overflow-hidden rounded-lg border">
+          <ReactFlow
+            nodes={nodes}
+            edges={edges}
+            nodeTypes={NODE_TYPES}
+            fitView
+            onNodeClick={onNodeClick}
+            // The attribution stays: hiding it needs a React Flow Pro subscription, which this
+            // deployment does not have.
+            // Read-only in this phase (Out of Scope: no drag-to-connect, no saved position) —
+            // nodes may still be dragged for a better view, since nothing here persists it.
+            nodesConnectable={false}
+            elementsSelectable={true}
+          >
+            <Background />
+            <Controls showInteractive={false} />
+          </ReactFlow>
+        </div>
+        {/* Beside the canvas rather than over it: closing it is `setSelected(null)`, a local
+            state change, which is what keeps the operator on /topology without a route to
+            navigate back from — ticket 02's own requirement. */}
+        {selected && (
+          <TopologyPanel
+            node={selected}
+            agentNameById={agentNameById}
+            onClose={() => setSelected(null)}
+          />
+        )}
       </div>
       <div className="mt-3 flex items-center gap-4 text-xs text-muted-foreground">
         <span className="inline-flex items-center gap-1.5">
