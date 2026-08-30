@@ -16,9 +16,10 @@ import { DatabaseIcon, UsersIcon, WrenchIcon } from "lucide-react";
 import { useMemo, useState } from "react";
 
 import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
 import { useI18n } from "@/i18n/context";
 import type { Topology, TopologyAgentNode, TopologyNode, TopologyTriggerNode } from "@/lib/api";
-import { sayTriggerType, toFlowGraph } from "@/lib/topology";
+import { focusNeighborhood, sayTriggerType, toFlowGraph } from "@/lib/topology";
 
 import { TopologyPanel } from "./topology-panel";
 
@@ -100,14 +101,22 @@ const NODE_TYPES = { agent: AgentNode, trigger: TriggerNode };
  * The topology screen's graph: read-only, laid out automatically, zoomable and pannable.
  *
  * No transformation logic of its own — `lib/topology.ts` turns the API's response into
- * React Flow's nodes and edges, including the layout and the edge styling, and this component
- * only orchestrates rendering and the small bit of UI state (which node is selected). The
- * "focus here" / "see everything" view switch is ticket 03.
+ * React Flow's nodes and edges, including the layout, the edge styling and the neighbourhood
+ * cut for a focused view, and this component only orchestrates rendering and the small bit of
+ * UI state: which node is selected, and which node (if any) the view is focused on.
  */
 export function TopologyGraph({ topology }: { topology: Topology }) {
   const { t } = useI18n();
-  const { nodes, edges } = useMemo(() => toFlowGraph(topology), [topology]);
+  const fullGraph = useMemo(() => toFlowGraph(topology), [topology]);
   const [selected, setSelected] = useState<TopologyNode | null>(null);
+  const [focusedId, setFocusedId] = useState<string | null>(null);
+
+  // The general view when nothing is focused, or `focusNeighborhood`'s cut of it — recomputed
+  // only when the graph or the focus target changes, not on every render.
+  const displayed = useMemo(
+    () => (focusedId === null ? fullGraph : focusNeighborhood(fullGraph, focusedId)),
+    [fullGraph, focusedId],
+  );
 
   // Names for the ids a coordinator's subagents carry — built once from the graph's own agent
   // nodes (every agent is one, orphan or not) rather than fetched again for the panel.
@@ -123,7 +132,7 @@ export function TopologyGraph({ topology }: { topology: Topology }) {
     setSelected(node.data as TopologyNode);
   };
 
-  if (nodes.length === 0) {
+  if (fullGraph.nodes.length === 0) {
     return (
       <p className="rounded-lg border border-dashed p-10 text-center text-sm text-muted-foreground">
         {t("topology.empty")}
@@ -136,8 +145,13 @@ export function TopologyGraph({ topology }: { topology: Topology }) {
       <div className="flex items-start gap-4">
         <div className="h-[70vh] flex-1 overflow-hidden rounded-lg border">
           <ReactFlow
-            nodes={nodes}
-            edges={edges}
+            // Remounted on every focus change, which is also what makes `fitView` frame the
+            // new subset instead of keeping whatever pan/zoom the previous view was left at —
+            // the prop only runs once per mount, and a focused view is exactly the moment the
+            // viewport needs to move.
+            key={focusedId ?? "__all__"}
+            nodes={displayed.nodes}
+            edges={displayed.edges}
             nodeTypes={NODE_TYPES}
             fitView
             onNodeClick={onNodeClick}
@@ -160,10 +174,11 @@ export function TopologyGraph({ topology }: { topology: Topology }) {
             node={selected}
             agentNameById={agentNameById}
             onClose={() => setSelected(null)}
+            onFocus={setFocusedId}
           />
         )}
       </div>
-      <div className="mt-3 flex items-center gap-4 text-xs text-muted-foreground">
+      <div className="mt-3 flex flex-wrap items-center gap-4 text-xs text-muted-foreground">
         <span className="inline-flex items-center gap-1.5">
           <span className="inline-block w-5 border-t-2 border-foreground/50" />
           {t("topology.legend.delegation")}
@@ -172,6 +187,19 @@ export function TopologyGraph({ topology }: { topology: Topology }) {
           <span className="inline-block w-5 border-t-2 border-dashed border-foreground/50" />
           {t("topology.legend.chaining")}
         </span>
+        {/* Reachable whether or not a panel happens to be open — the one place a focused view
+            could otherwise strand the operator with no way back to the general graph. */}
+        {focusedId !== null && (
+          <Button
+            type="button"
+            variant="outline"
+            size="xs"
+            className="ml-auto"
+            onClick={() => setFocusedId(null)}
+          >
+            {t("topology.seeAll")}
+          </Button>
+        )}
       </div>
     </div>
   );

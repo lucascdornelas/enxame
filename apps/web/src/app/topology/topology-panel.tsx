@@ -165,15 +165,25 @@ function TriggerPanelBody({ node }: { node: Extract<TopologyNode, { kind: "trigg
  * Stays beside the graph rather than over it — closing it is a local state change in the
  * parent, never a navigation, which is what keeps the operator on `/topology` (ticket 02's
  * own requirement) without this component having to say so itself.
+ *
+ * `onFocus` is unconditional — always this node, regardless of whatever the graph is currently
+ * showing (User Story 10). Re-anchoring focus onto whichever node's panel is open, rather than
+ * offering a toggle back to "see everything" from here too, is what keeps a click inside a
+ * focused view unambiguous: it narrows the graph to *this* node's neighbourhood, full stop.
+ * "See everything" lives beside the graph instead (`topology-graph.tsx`), reachable whether or
+ * not a panel happens to be open — the one place a focused view could otherwise strand the
+ * operator with no way back.
  */
 export function TopologyPanel({
   node,
   agentNameById,
   onClose,
+  onFocus,
 }: {
   node: TopologyNode;
   agentNameById: Map<string, string>;
   onClose: () => void;
+  onFocus: (nodeId: string) => void;
 }) {
   const { t } = useI18n();
   const title = node.kind === "agent" ? node.name : sayTriggerType(t, node.type);
@@ -193,6 +203,15 @@ export function TopologyPanel({
         </Button>
       </CardHeader>
       <CardContent className="space-y-3">
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          className="w-full"
+          onClick={() => onFocus(node.id)}
+        >
+          {t("topology.panel.focusHere")}
+        </Button>
         {node.kind === "agent" ? (
           <AgentPanelBody node={node} agentNameById={agentNameById} />
         ) : (

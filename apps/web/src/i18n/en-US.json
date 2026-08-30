@@ -356,5 +356,7 @@
   "topology.panel.close": "Close",
   "topology.panel.noSubagents": "No subagents.",
   "topology.panel.openAgent": "Open the full agent page",
-  "topology.panel.openTriggers": "Open in Triggers"
+  "topology.panel.openTriggers": "Open in Triggers",
+  "topology.panel.focusHere": "Focus here",
+  "topology.seeAll": "See everything"
 }

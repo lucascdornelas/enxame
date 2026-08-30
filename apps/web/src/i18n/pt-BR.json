@@ -356,5 +356,7 @@
   "topology.panel.close": "Fechar",
   "topology.panel.noSubagents": "Nenhum subagente.",
   "topology.panel.openAgent": "Abrir a página completa do agente",
-  "topology.panel.openTriggers": "Abrir em Gatilhos"
+  "topology.panel.openTriggers": "Abrir em Gatilhos",
+  "topology.panel.focusHere": "Focar aqui",
+  "topology.seeAll": "Ver tudo"
 }

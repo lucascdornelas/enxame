@@ -133,11 +133,18 @@ export function toFlowGraph(topology: Topology): FlowGraph {
 
 /**
  * The focused node and its direct neighbours only — what the "focus here" button asks for
- * (User Story 10).
+ * (User Story 10) — laid out as if that subset were the whole graph (ticket 03).
  *
  * A node with no neighbours returns just itself, which is the base case rather than a special
  * one: a fully disconnected agent (User Story 7) still has to answer "focus here" with
  * something to show.
+ *
+ * The layout is recomputed rather than sliced out of `graph`'s own positions: a node three
+ * layers deep in a graph of two hundred agents is still three layers deep once everything but
+ * its one neighbour is hidden, which draws the two of them far apart for no reason anyone
+ * looking at a "focused" view would expect. Re-running `toFlowGraph` on just the subset is
+ * what makes "focus here" show the same tidy two-node layout it would if that neighbourhood
+ * were the only thing ever registered.
  */
 export function focusNeighborhood(graph: FlowGraph, nodeId: string): FlowGraph {
   const neighborIds = new Set<string>([nodeId]);
@@ -153,5 +160,14 @@ export function focusNeighborhood(graph: FlowGraph, nodeId: string): FlowGraph {
     return false;
   });
   const nodes = graph.nodes.filter((node) => neighborIds.has(node.id));
-  return { nodes, edges };
+
+  // Rebuilt from each node's and edge's own `data` — the API shape `toFlowGraph` expects —
+  // rather than kept as `FlowNode`/`FlowEdge`, whose positions and styles belong to the view
+  // being replaced.
+  return toFlowGraph({
+    nodes: nodes.map((node) => node.data),
+    // Set in `toFlowGraph` on every edge it builds, so this is never actually absent; the
+    // assertion is narrower than the library's own `Edge<T>["data"]: T | undefined`.
+    edges: edges.map((edge) => edge.data!),
+  });
 }

@@ -219,4 +219,45 @@ describe("focusing on a neighbourhood", () => {
 
     expect(focused.edges.map((e) => e.data?.kind).sort()).toEqual(["delegation", "delegation"]);
   });
+
+  test("the layout is recomputed for the subset, not reused from the full graph", () => {
+    // Ticket 03: a chain of unrelated nodes pushes "b" into a deep layer of the full graph.
+    // Focusing on "b" and its one neighbour "a" must lay those two out as if they were the
+    // whole graph — one layer apart — not keep "b" stranded at its old, now-meaningless depth.
+    const topology: Topology = {
+      nodes: [
+        agentNode("far1"),
+        agentNode("far2"),
+        agentNode("far3"),
+        agentNode("a"),
+        agentNode("b"),
+      ],
+      edges: [
+        edge("far1", "far2", "delegation"),
+        edge("far2", "far3", "delegation"),
+        edge("a", "b", "delegation"),
+      ],
+    };
+    const graph = toFlowGraph(topology);
+
+    const focused = focusNeighborhood(graph, "b");
+    const directly = toFlowGraph({
+      nodes: [agentNode("a"), agentNode("b")],
+      edges: [edge("a", "b", "delegation")],
+    });
+
+    const positionOf = (g: typeof focused, id: string) => g.nodes.find((n) => n.id === id)!.position;
+    expect(positionOf(focused, "a")).toEqual(positionOf(directly, "a"));
+    expect(positionOf(focused, "b")).toEqual(positionOf(directly, "b"));
+  });
+
+  test("focusing on an isolated node still produces a finite position", () => {
+    const topology: Topology = { nodes: [agentNode("solo"), agentNode("other")], edges: [] };
+    const graph = toFlowGraph(topology);
+
+    const focused = focusNeighborhood(graph, "solo");
+
+    expect(Number.isFinite(focused.nodes[0].position.x)).toBe(true);
+    expect(Number.isFinite(focused.nodes[0].position.y)).toBe(true);
+  });
 });
