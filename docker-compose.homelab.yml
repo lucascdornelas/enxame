@@ -91,6 +91,20 @@ x-enxame-env: &enxame-env
 
   LOG_LEVEL: ${LOG_LEVEL:-INFO}
 
+  # Tool secrets, and the one part of this block that has to grow by hand.
+  #
+  # `Settings.tool_secret` reads these straight from `os.environ` rather than through the
+  # settings object, and the name is chosen when somebody registers a tool — so a list
+  # written in advance can only carry the ones already thought of. Each new credential is a
+  # line here as well as a value in the panel, and the container has to be recreated for it
+  # to arrive. Adding two at once is one redeploy; adding them one at a time is two.
+  #
+  # The `TOOL_SECRET_` prefix is not a convention, it is the security boundary: without it a
+  # registered tool could name `ANTHROPIC_API_KEY` as its credential and ship it to whatever
+  # server the tool points at.
+  TOOL_SECRET_NOTION: ${TOOL_SECRET_NOTION:-}
+  TOOL_SECRET_TELEGRAM: ${TOOL_SECRET_TELEGRAM:-}
+
 services:
   postgres:
     image: pgvector/pgvector:pg16
