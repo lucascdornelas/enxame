@@ -1,0 +1,210 @@
+# The same stack as `docker-compose.yml`, arranged for a Portainer stack on a home server.
+#
+# **Why a second file rather than an override.** `docker-compose.yml` is the development
+# environment and the one the integration suite runs against — `make test-integration` reaches
+# Postgres and Redis on `localhost` because that file publishes them there. Both of those
+# properties are removed here, so this cannot be an override applied on top: it would silently
+# change what `make check-all` tests. The two files are two deployment targets, and the one
+# thing they must never do is drift into each other.
+#
+# **The three differences that matter**, each explained where it appears below:
+#
+#   1. Configuration arrives as `environment:` with `${VAR}` substitution rather than
+#      `env_file: [.env]`. `.env` is gitignored, so it is not in the clone a Portainer stack
+#      makes, and the file this compose would look for does not exist there.
+#   2. Every published port is a variable. A home server already runs other things, and 3000
+#      and 8000 are the first ports anything takes.
+#   3. Postgres and Redis publish nothing at all.
+#
+# **Deploying it:** Portainer → Stacks → Add stack → Repository, with this file's name as the
+# compose path, and the variables from `docs/homelab.md` in the environment panel. Two of them
+# have no default and the deploy stops without them, which is deliberate — see below.
+#
+# The Langfuse tracing profile is not here. This deployment points `LANGFUSE_HOST` at Langfuse
+# Cloud, and the self-hosted alternative is six containers whose own published sizing is 25.5
+# GiB — more than the machine this file was written for has in total.
+
+# Read by the api, the worker, the beat and the one-shot migrate, which are four processes over
+# one configuration. Written once, because a copy is two configurations that agree right up
+# until somebody edits one of them.
+#
+# Only the values a deployment actually has to choose are listed. Everything else in
+# `Settings` keeps its code default, which is the value `.env.example` documents and explains;
+# repeating a default here would create a second place to change it and no way to tell which
+# one was meant.
+#
+# Note what is NOT expressible this way: `TOOL_SECRET_*` variables. Their names are chosen when
+# an operator registers a tool, `Settings.tool_secret` reads them straight from `os.environ`,
+# and a block of explicit keys can only carry names known when the block was written. Adding
+# one means adding a line here as well as a value in the panel. That is the price of item 1
+# above; with `env_file` they would arrive for free, and with `env_file` this stack would not
+# deploy at all.
+x-enxame-env: &enxame-env
+  # The password has no default on purpose. `docker-compose.yml` ships `enxame:enxame` because
+  # it binds Postgres to the loopback of a developer's own machine; this file puts the same
+  # database on a server that runs other people's containers, and a well-known password is
+  # then the only thing between them and it. An unset variable stops the deploy with a message
+  # naming itself, which is the failure an operator can act on.
+  DATABASE_URL: postgresql+asyncpg://enxame:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in the stack environment}@postgres:5432/enxame
+  REDIS_URL: redis://redis:6379/0
+
+  # Both optional, and a deployment needs exactly one of them. `adapters.chat_models` refuses a
+  # provider whose key is absent and names the variable to set, so a blank here is a clear
+  # error at the form rather than a broken run.
+  ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+  GOOGLE_API_KEY: ${GOOGLE_API_KEY:-}
+  # Embeddings only. Blank unless a knowledge base is registered against OpenAI; the default
+  # embedder is local and needs no key.
+  OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+
+  # Where this instance is reached from a browser — `http://<server>:<WEB_PORT>`. It has no
+  # default because the code's default is `localhost:3000`, which on a home server describes
+  # nobody, and a CORS list that describes nobody is worse than one that is wrong: it looks
+  # configured.
+  #
+  # In normal use nothing depends on it. The interface calls its own `/api` routes and the Next
+  # process forwards them server to server, with no Origin header and no preflight. What this
+  # covers is a browser talking to the api's port directly, which is the only path where the
+  # absence of authentication and a permissive CORS list combine into something an operator
+  # would regret.
+  CORS_ORIGINS: ${PUBLIC_ORIGIN:?set PUBLIC_ORIGIN to http://<server-ip>:<WEB_PORT>}
+
+  DEFAULT_PROVIDER: ${DEFAULT_PROVIDER:-google}
+  DEFAULT_MODEL: ${DEFAULT_MODEL:-gemini-3.5-flash}
+  MAX_ITERATIONS: ${MAX_ITERATIONS:-15}
+  MAX_CHAIN_DEPTH: ${MAX_CHAIN_DEPTH:-5}
+  RUN_SOFT_TIME_LIMIT: ${RUN_SOFT_TIME_LIMIT:-600}
+
+  # Off, as everywhere else. On a home server this is the one setting whose meaning changes
+  # with the address: turning it on lets any registered tool reach the router, the NAS and
+  # every other container on the box. It is here rather than left to its default precisely so
+  # that turning it on is a decision somebody typed.
+  TOOL_ALLOW_PRIVATE_IPS: ${TOOL_ALLOW_PRIVATE_IPS:-false}
+
+  # All three or none — `tracing_is_configured` requires the set, and two of them without the
+  # third builds no handler and says nothing. Pointing the host at Langfuse Cloud is a choice
+  # this deployment makes explicitly, which is the door `config.py` left open when it refused
+  # to give `LANGFUSE_HOST` a default.
+  LANGFUSE_PUBLIC_KEY: ${LANGFUSE_PUBLIC_KEY:-}
+  LANGFUSE_SECRET_KEY: ${LANGFUSE_SECRET_KEY:-}
+  LANGFUSE_HOST: ${LANGFUSE_HOST:-}
+
+  LOG_LEVEL: ${LOG_LEVEL:-INFO}
+
+services:
+  postgres:
+    image: pgvector/pgvector:pg16
+    environment:
+      POSTGRES_USER: enxame
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in the stack environment}
+      POSTGRES_DB: enxame
+    # No `ports`, unlike `docker-compose.yml`. That file publishes 5432 on the loopback for one
+    # reason it states outright — so the integration suite can reach it from the host — and
+    # that suite runs on a developer's machine, never here. Nothing outside this network needs
+    # the database, and a home server is exactly the machine where an unpublished port is
+    # worth more than a convenient one.
+    volumes: [pgdata:/var/lib/postgresql/data]
+    restart: unless-stopped
+    mem_limit: 1g
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U enxame -d enxame"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  redis:
+    image: redis:7
+    # Unpublished for the same reason as Postgres, and with more force: this one has no
+    # password at all.
+    restart: unless-stopped
+    mem_limit: 256m
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  migrate:
+    build: ./apps/api
+    environment: *enxame-env
+    command: ["alembic", "upgrade", "head"]
+    restart: "no"
+    mem_limit: 512m
+    depends_on:
+      postgres: {condition: service_healthy}
+
+  api:
+    build: ./apps/api
+    environment: *enxame-env
+    # Published because a webhook trigger is a URL somebody else posts to, and `POST
+    # /hooks/{token}` is on this port. A deployment that only ever runs agents from the
+    # interface and from schedules can delete this line: the web container reaches `api:8000`
+    # across the compose network and never uses the published one.
+    ports: ["${API_PORT:-8000}:8000"]
+    volumes: [kb_files:/data/files]
+    restart: unless-stopped
+    mem_limit: 1g
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:8000/health"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 10s
+    depends_on:
+      postgres: {condition: service_healthy}
+      redis: {condition: service_healthy}
+      migrate: {condition: service_completed_successfully}
+
+  worker:
+    build: ./apps/api
+    environment: *enxame-env
+    # Concurrency is a variable here and a constant in the development file. This is the lever
+    # to reach for when the stack shares a machine with other things: each slot can be holding
+    # a full agent run and the local embedding model at the same time, and two of them is the
+    # largest part of this stack's memory. Dropping to 1 halves it at the cost of running one
+    # thing at a time.
+    command: ["celery", "-A", "enxame.tasks.celery_app", "worker", "--loglevel=INFO", "--concurrency=${WORKER_CONCURRENCY:-2}"]
+    volumes: [kb_files:/data/files]
+    restart: unless-stopped
+    # The largest limit in the file, and the one to raise first if a container is killed. The
+    # fastembed model is loaded per process, and an ingestion holds a document's chunks while
+    # it embeds them.
+    mem_limit: 2g
+    depends_on:
+      postgres: {condition: service_healthy}
+      redis: {condition: service_healthy}
+      migrate: {condition: service_completed_successfully}
+
+  # Exactly one replica, for the reason `docker-compose.yml` gives at length: a second beat is
+  # a second publisher of the same entry, and every due schedule would fire twice.
+  #
+  # No `TZ`. It would suggest an influence it does not have — a cron trigger carries its own
+  # IANA `timezone` field, validated when the trigger is saved, and `celery_app.py` fixes the
+  # scheduler at UTC. What the container thinks the local time is never enters the decision.
+  beat:
+    build: ./apps/api
+    environment: *enxame-env
+    command: ["celery", "-A", "enxame.tasks.celery_app", "beat", "--loglevel=INFO"]
+    restart: unless-stopped
+    mem_limit: 256m
+    depends_on:
+      postgres: {condition: service_healthy}
+      redis: {condition: service_healthy}
+      migrate: {condition: service_completed_successfully}
+
+  web:
+    build: ./apps/web
+    # One variable, deliberately — the same reasoning `docker-compose.yml` spells out. This
+    # process never calls a provider, so handing it the block above would put the deployment's
+    # API keys in a second container's environment for no reason.
+    environment:
+      API_URL: http://api:8000
+    ports: ["${WEB_PORT:-3000}:3000"]
+    restart: unless-stopped
+    mem_limit: 512m
+    depends_on:
+      api: {condition: service_healthy}
+
+volumes:
+  pgdata:
+  kb_files:
