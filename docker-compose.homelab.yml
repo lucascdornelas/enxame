@@ -140,6 +140,10 @@ services:
 
   migrate:
     build: ./apps/api
+    # Rebuild rather than reuse the image already on the host. Without this a redeploy
+    # after a code change silently runs the previous build -- the stack comes up, reports
+    # healthy, and serves the old bytes.
+    pull_policy: build
     environment: *enxame-env
     command: ["alembic", "upgrade", "head"]
     restart: "no"
@@ -149,6 +153,10 @@ services:
 
   api:
     build: ./apps/api
+    # Rebuild rather than reuse the image already on the host. Without this a redeploy
+    # after a code change silently runs the previous build -- the stack comes up, reports
+    # healthy, and serves the old bytes.
+    pull_policy: build
     environment: *enxame-env
     # Published because a webhook trigger is a URL somebody else posts to, and `POST
     # /hooks/{token}` is on this port. A deployment that only ever runs agents from the
@@ -171,6 +179,10 @@ services:
 
   worker:
     build: ./apps/api
+    # Rebuild rather than reuse the image already on the host. Without this a redeploy
+    # after a code change silently runs the previous build -- the stack comes up, reports
+    # healthy, and serves the old bytes.
+    pull_policy: build
     environment: *enxame-env
     # Concurrency is a variable here and a constant in the development file. This is the lever
     # to reach for when the stack shares a machine with other things: each slot can be holding
@@ -197,6 +209,10 @@ services:
   # scheduler at UTC. What the container thinks the local time is never enters the decision.
   beat:
     build: ./apps/api
+    # Rebuild rather than reuse the image already on the host. Without this a redeploy
+    # after a code change silently runs the previous build -- the stack comes up, reports
+    # healthy, and serves the old bytes.
+    pull_policy: build
     environment: *enxame-env
     command: ["celery", "-A", "enxame.tasks.celery_app", "beat", "--loglevel=INFO"]
     restart: unless-stopped
@@ -208,6 +224,10 @@ services:
 
   web:
     build: ./apps/web
+    # Rebuild rather than reuse the image already on the host. Without this a redeploy
+    # after a code change silently runs the previous build -- the stack comes up, reports
+    # healthy, and serves the old bytes.
+    pull_policy: build
     # One variable, deliberately — the same reasoning `docker-compose.yml` spells out. This
     # process never calls a provider, so handing it the block above would put the deployment's
     # API keys in a second container's environment for no reason.
