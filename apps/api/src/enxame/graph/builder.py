@@ -95,7 +95,9 @@ def build_graph(
     # A search tool over no base answers "nothing found" to every question, which the model
     # reads as a fact about the world rather than about this deployment.
     if agent.knowledge_bases and searcher is not None:
-        structured_tools.append(build_knowledge_tool(agent.knowledge_bases, searcher))
+        structured_tools.append(
+            build_knowledge_tool(agent.knowledge_bases, searcher, workspace_id=agent.workspace_id)
+        )
     # Last, so that one order is fixed across runs. The list is serialised into the prompt,
     # and a set of tools that reshuffles between two runs of the same agent invalidates the
     # provider's cache of a prefix that did not change — a cost with no symptom beyond the

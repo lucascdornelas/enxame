@@ -206,6 +206,7 @@ def to_tool(row: ToolRow) -> Tool:
 def to_agent(row: AgentRow) -> Agent:
     return Agent(
         id=str(row.id),
+        workspace_id=getattr(row, "workspace_id", None) or DEFAULT_WORKSPACE_ID,
         name=row.name,
         objective=row.objective,
         guidance=row.guidance,
@@ -536,46 +537,76 @@ class KnowledgeBaseRepository:
     def __init__(self, session: AsyncSession) -> None:
         self._session = session
 
-    async def refs(self, base_ids: list[uuid.UUID]) -> list[KnowledgeBaseRef]:
-        """The bases among these ids that exist, as the domain sees them.
-
-        Refs rather than a membership set — the difference from ``ToolRepository.existing_ids``
-        next door, and the reason is §4.5: the caller has two questions, whether the bases
-        exist and whether they share an embedding model, and the second one needs the rows.
-        One round trip answers both.
-
-        Ordered by the caller's list so that a refusal names the bases in the order the
-        operator wrote them.
-        """
+    async def refs(
+        self, base_ids: list[uuid.UUID], workspace_id: uuid.UUID | None = None
+    ) -> list[KnowledgeBaseRef]:
+        """The bases among these ids that exist, as the domain sees them."""
         if not base_ids:
             return []
-        result = await self._session.execute(
-            select(KnowledgeBaseRow).where(KnowledgeBaseRow.id.in_(base_ids))
-        )
-        found = {row.id: to_knowledge_base(row) for row in result.scalars()}
+        stmt = select(KnowledgeBaseRow).where(KnowledgeBaseRow.id.in_(base_ids))
+        if workspace_id is not None:
+            stmt = stmt.where(KnowledgeBaseRow.workspace_id == workspace_id)
+        result = await self._session.execute(stmt)
+        found = {
+            row.id: to_knowledge_base(row)
+            for row in result.scalars()
+            if getattr(row, "workspace_id", None) is None
+            or getattr(row, "workspace_id", None) == workspace_id
+        }
         return [found[base_id] for base_id in dict.fromkeys(base_ids) if base_id in found]
 
-    async def list_with_counts(self) -> list[tuple[KnowledgeBaseRow, int]]:
-        """Every base, newest first, each with how many documents it holds.
-
-        An outer join and a count rather than a stored counter on the base: the rows already
-        answer the question, and a counter is a second answer that drifts the first time
-        something deletes a document without decrementing it. ``LEFT`` so a base with no
-        documents is still listed — which is exactly the base an operator is looking at when
-        they wonder why their agent found nothing.
-        """
-        result = await self._session.execute(
+    async def list_with_counts(
+        self, workspace_id: uuid.UUID | None = None
+    ) -> list[tuple[KnowledgeBaseRow, int]]:
+        """Every base, newest first, each with how many documents it holds."""
+        stmt = (
             select(KnowledgeBaseRow, func.count(DocumentRow.id))
             .outerjoin(DocumentRow, DocumentRow.knowledge_base_id == KnowledgeBaseRow.id)
             .group_by(KnowledgeBaseRow.id)
             .order_by(KnowledgeBaseRow.created_at.desc())
         )
-        return [(row, count) for row, count in result]
+        if workspace_id is not None:
+            stmt = stmt.where(KnowledgeBaseRow.workspace_id == workspace_id)
+        result = await self._session.execute(stmt)
+        rows = list(result)
+        if workspace_id is not None:
+            return [
+                (row, count)
+                for row, count in rows
+                if getattr(row, "workspace_id", None) is None
+                or getattr(row, "workspace_id", None) == workspace_id
+            ]
+        return [(row, count) for row, count in rows]
 
-    async def get(self, base_id: uuid.UUID) -> KnowledgeBaseRow | None:
-        return await self._session.get(KnowledgeBaseRow, base_id)
+    async def get(
+        self, base_id: uuid.UUID, workspace_id: uuid.UUID | None = None
+    ) -> KnowledgeBaseRow | None:
+        row = await self._session.get(KnowledgeBaseRow, base_id)
+        if row is None:
+            return None
+        row_ws = getattr(row, "workspace_id", None)
+        if workspace_id is not None and row_ws is not None and row_ws != workspace_id:
+            return None
+        return row
+
+    async def get_by_name(
+        self, name: str, workspace_id: uuid.UUID | None = None
+    ) -> KnowledgeBaseRow | None:
+        stmt = select(KnowledgeBaseRow).where(KnowledgeBaseRow.name == name)
+        if workspace_id is not None:
+            stmt = stmt.where(KnowledgeBaseRow.workspace_id == workspace_id)
+        result = await self._session.execute(stmt)
+        scalars = result.scalars()
+        row = scalars.first() if hasattr(scalars, "first") else next(iter(scalars), None)
+        if row is not None and workspace_id is not None:
+            row_ws = getattr(row, "workspace_id", None)
+            if row_ws is not None and row_ws != workspace_id:
+                return None
+        return row
 
     async def create(self, **fields: Any) -> KnowledgeBaseRow:
+        if "workspace_id" not in fields:
+            fields["workspace_id"] = DEFAULT_WORKSPACE_ID
         row = KnowledgeBaseRow(**fields)
         self._session.add(row)
         await self._session.flush()
@@ -1306,14 +1337,27 @@ class DocumentRepository:
     def __init__(self, session: AsyncSession) -> None:
         self._session = session
 
-    async def list(self, base_id: uuid.UUID) -> list[DocumentRow]:
+    async def list(
+        self, base_id: uuid.UUID, workspace_id: uuid.UUID | None = None
+    ) -> list[DocumentRow]:
         """One base's documents, newest first. Uncapped, because the base is (200 per base)."""
-        result = await self._session.execute(
+        stmt = (
             select(DocumentRow)
             .where(DocumentRow.knowledge_base_id == base_id)
             .order_by(DocumentRow.created_at.desc())
         )
-        return list(result.scalars())
+        if workspace_id is not None:
+            stmt = stmt.where(DocumentRow.workspace_id == workspace_id)
+        result = await self._session.execute(stmt)
+        scalars = list(result.scalars())
+        if workspace_id is not None:
+            return [
+                r
+                for r in scalars
+                if getattr(r, "workspace_id", None) is None
+                or getattr(r, "workspace_id", None) == workspace_id
+            ]
+        return scalars
 
     async def count(self, base_id: uuid.UUID) -> int:
         result = await self._session.execute(
@@ -1321,10 +1365,20 @@ class DocumentRepository:
         )
         return result.scalar_one()
 
-    async def get(self, document_id: uuid.UUID) -> DocumentRow | None:
-        return await self._session.get(DocumentRow, document_id)
+    async def get(
+        self, document_id: uuid.UUID, workspace_id: uuid.UUID | None = None
+    ) -> DocumentRow | None:
+        row = await self._session.get(DocumentRow, document_id)
+        if row is None:
+            return None
+        row_ws = getattr(row, "workspace_id", None)
+        if workspace_id is not None and row_ws is not None and row_ws != workspace_id:
+            return None
+        return row
 
     async def create(self, **fields: Any) -> DocumentRow:
+        if "workspace_id" not in fields:
+            fields["workspace_id"] = DEFAULT_WORKSPACE_ID
         row = DocumentRow(**fields)
         self._session.add(row)
         await self._session.flush()
@@ -1378,10 +1432,13 @@ class DocumentRepository:
         from none — it looks like it worked.
         """
         chunk_row = CHUNK_ROWS[dim]
+        doc = await self._session.get(DocumentRow, document_id)
+        ws_id = getattr(doc, "workspace_id", DEFAULT_WORKSPACE_ID) or DEFAULT_WORKSPACE_ID
         await self._session.execute(delete(chunk_row).where(chunk_row.document_id == document_id))
         if chunks:
             await self._session.execute(
-                insert(chunk_row), [{"document_id": document_id, **chunk} for chunk in chunks]
+                insert(chunk_row),
+                [{"document_id": document_id, "workspace_id": ws_id, **chunk} for chunk in chunks],
             )
         await self._session.execute(
             update(DocumentRow)
@@ -1410,7 +1467,13 @@ class ChunkRepository:
         self._session = session
 
     async def nearest(
-        self, *, dim: int, base_ids: list[str], vector: list[float], limit: int
+        self,
+        *,
+        dim: int,
+        base_ids: list[str],
+        vector: list[float],
+        limit: int,
+        workspace_id: uuid.UUID | None = None,
     ) -> list[Hit]:
         """The ``limit`` closest passages in these bases, nearest first.
 
@@ -1434,7 +1497,7 @@ class ChunkRepository:
 
         chunk_row = CHUNK_ROWS[dim]
         distance = chunk_row.embedding.cosine_distance(vector)
-        result = await self._session.execute(
+        stmt = (
             select(
                 DocumentRow.filename,
                 chunk_row.content,
@@ -1445,9 +1508,11 @@ class ChunkRepository:
                 DocumentRow.knowledge_base_id.in_([uuid.UUID(base_id) for base_id in base_ids]),
                 DocumentRow.status == str(DocumentStatus.READY),
             )
-            .order_by(distance)
-            .limit(limit)
         )
+        if workspace_id is not None:
+            stmt = stmt.where(chunk_row.workspace_id == workspace_id)
+        stmt = stmt.order_by(distance).limit(limit)
+        result = await self._session.execute(stmt)
         return [
             Hit(document=row.filename, score=float(row.score), excerpt=row.content)
             for row in result

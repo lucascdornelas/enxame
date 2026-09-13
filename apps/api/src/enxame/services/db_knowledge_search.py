@@ -11,6 +11,8 @@ One short session per call, one statement, no transaction held open.
 
 from __future__ import annotations
 
+import uuid
+
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from enxame.db.repositories import ChunkRepository
@@ -24,9 +26,15 @@ class DbChunkSearch:
         self._session_factory = session_factory
 
     async def nearest(
-        self, *, dim: int, base_ids: list[str], vector: list[float], limit: int
+        self,
+        *,
+        dim: int,
+        base_ids: list[str],
+        vector: list[float],
+        limit: int,
+        workspace_id: uuid.UUID | None = None,
     ) -> list[Hit]:
         async with self._session_factory() as session:
             return await ChunkRepository(session).nearest(
-                dim=dim, base_ids=base_ids, vector=vector, limit=limit
+                dim=dim, base_ids=base_ids, vector=vector, limit=limit, workspace_id=workspace_id
             )

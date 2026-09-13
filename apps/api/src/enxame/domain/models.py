@@ -359,6 +359,7 @@ def one_embedding(bases: Sequence[KnowledgeBaseRef]) -> tuple[str, str, int] | N
 
 class Agent(BaseModel):
     id: str
+    workspace_id: uuid.UUID = Field(default_factory=lambda: DEFAULT_WORKSPACE_ID)
     name: str
     objective: str
     guidance: str | None = None

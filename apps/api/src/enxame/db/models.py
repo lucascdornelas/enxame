@@ -304,9 +304,19 @@ class KnowledgeBaseRow(Base):
     """
 
     __tablename__ = "knowledge_bases"
+    __table_args__ = (
+        UniqueConstraint("workspace_id", "name", name="uq_knowledge_bases_workspace_name"),
+    )
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=_uuid)
-    name: Mapped[str] = mapped_column(Text, nullable=False, unique=True)
+    workspace_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("workspaces.id", ondelete="CASCADE"),
+        nullable=False,
+        default=lambda: DEFAULT_WORKSPACE_ID,
+        index=True,
+    )
+    name: Mapped[str] = mapped_column(Text, nullable=False)
     # Read by the agent when deciding whether to search, so it carries the same weight as a
     # tool's description — the platform puts it in front of the model verbatim.
     description: Mapped[str] = mapped_column(Text, nullable=False)
@@ -334,6 +344,13 @@ class AgentKnowledgeBaseRow(Base):
         ForeignKey("knowledge_bases.id", ondelete="RESTRICT"),
         primary_key=True,
     )
+    workspace_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("workspaces.id", ondelete="CASCADE"),
+        nullable=False,
+        default=lambda: DEFAULT_WORKSPACE_ID,
+        index=True,
+    )
 
 
 class DocumentRow(Base):
@@ -347,6 +364,13 @@ class DocumentRow(Base):
     __tablename__ = "documents"
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=_uuid)
+    workspace_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("workspaces.id", ondelete="CASCADE"),
+        nullable=False,
+        default=lambda: DEFAULT_WORKSPACE_ID,
+        index=True,
+    )
     knowledge_base_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True),
         ForeignKey("knowledge_bases.id", ondelete="CASCADE"),
@@ -385,6 +409,13 @@ def _chunk_model(dim: int) -> type[Base]:
         {
             "__tablename__": f"chunks_{dim}",
             "id": mapped_column(UUID(as_uuid=True), primary_key=True, default=_uuid),
+            "workspace_id": mapped_column(
+                UUID(as_uuid=True),
+                ForeignKey("workspaces.id", ondelete="CASCADE"),
+                nullable=False,
+                default=lambda: DEFAULT_WORKSPACE_ID,
+                index=True,
+            ),
             "document_id": mapped_column(
                 UUID(as_uuid=True),
                 ForeignKey("documents.id", ondelete="CASCADE"),

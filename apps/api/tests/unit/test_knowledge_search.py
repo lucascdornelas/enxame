@@ -14,6 +14,7 @@ real one.
 from __future__ import annotations
 
 import json
+import uuid
 
 import pytest
 
@@ -94,9 +95,23 @@ class FakeChunks:
         self._hits = hits or []
 
     async def nearest(
-        self, *, dim: int, base_ids: list[str], vector: list[float], limit: int
+        self,
+        *,
+        dim: int,
+        base_ids: list[str],
+        vector: list[float],
+        limit: int,
+        workspace_id: uuid.UUID | None = None,
     ) -> list[Hit]:
-        self.calls.append({"dim": dim, "base_ids": base_ids, "vector": vector, "limit": limit})
+        self.calls.append(
+            {
+                "dim": dim,
+                "base_ids": base_ids,
+                "vector": vector,
+                "limit": limit,
+                "workspace_id": workspace_id,
+            }
+        )
         return self._hits
 
 
