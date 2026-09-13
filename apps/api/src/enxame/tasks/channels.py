@@ -33,7 +33,7 @@ from enxame.adapters.tool_dispatch import build_dispatcher
 from enxame.adapters.tracing import build_callbacks
 from enxame.config import get_settings
 from enxame.db.base import dispose_engine, get_session_factory
-from enxame.db.models import ChannelRow, ThreadMessageRow, ThreadRow
+from enxame.db.models import ChannelRow, RunRow, ThreadMessageRow, ThreadRow
 from enxame.db.repositories import AgentRepository, ThreadRepository
 from enxame.domain.models import (
     AGENT_ACTIVE,
@@ -42,7 +42,7 @@ from enxame.domain.models import (
     MessageRole,
 )
 from enxame.domain.protocols import AgentRuntime, EventBus
-from enxame.services.channel_egress import dispatch_channel_message
+from enxame.services.channel_egress import WhatsAppWindowExpiredError, dispatch_channel_message
 from enxame.services.db_knowledge_search import DbChunkSearch
 from enxame.services.db_run_store import DbRunStore
 from enxame.services.db_step_reader import DbStepReader
@@ -56,7 +56,7 @@ RETRY_FOR = (SQLAlchemyError, RedisError, OSError)
 
 
 def _format_history_messages(
-    rows: list[ThreadMessageRow], current_content: str
+    rows: list[ThreadMessageRow], current_inbound_id: uuid.UUID, current_content: str
 ) -> list[BaseMessage]:
     """Convert stored thread messages into LangChain message objects oldest-first."""
     messages: list[BaseMessage] = []
@@ -70,8 +70,8 @@ def _format_history_messages(
         elif row.role == str(MessageRole.SYSTEM):
             messages.append(SystemMessage(content=row.content))
 
-    # Ensure the current inbound turn is the prompt's tail
-    if not messages or messages[-1].content != current_content:
+    # If the current inbound turn was not in the loaded window, ensure it is appended
+    if not any(row.id == current_inbound_id for row in rows):
         messages.append(HumanMessage(content=current_content))
     return messages
 
@@ -99,12 +99,22 @@ async def _process_channel_message(
                 logger.warning("channel_message.not_inbound", message_id=message_id)
                 return
             if inbound_msg.run_id is not None:
-                logger.info(
-                    "channel_message.already_processed",
-                    message_id=message_id,
-                    run_id=str(inbound_msg.run_id),
-                )
-                return
+                # Check if a completed run and outbound turn already exist
+                run_row = await session.get(RunRow, inbound_msg.run_id)
+                if run_row is not None and run_row.status == "succeeded":
+                    out_stmt = select(ThreadMessageRow).where(
+                        ThreadMessageRow.thread_id == inbound_msg.thread_id,
+                        ThreadMessageRow.run_id == run_row.id,
+                        ThreadMessageRow.direction == str(MessageDirection.OUTBOUND),
+                    )
+                    out_res = await session.execute(out_stmt)
+                    if out_res.scalars().first() is not None:
+                        logger.info(
+                            "channel_message.already_processed",
+                            message_id=message_id,
+                            run_id=str(inbound_msg.run_id),
+                        )
+                        return
 
             # 2. Load thread & channel
             thread = await session.get(ThreadRow, inbound_msg.thread_id)
@@ -133,7 +143,9 @@ async def _process_channel_message(
             # 4. Fetch thread history
             thread_repo = ThreadRepository(session)
             history_rows = await thread_repo.list_messages(thread.id, limit=20)
-            langchain_messages = _format_history_messages(history_rows, inbound_msg.content)
+            langchain_messages = _format_history_messages(
+                history_rows, inbound_msg.id, inbound_msg.content
+            )
 
             # 5. Create run row
             from enxame.db.repositories import RunRepository
@@ -207,6 +219,14 @@ async def _process_channel_message(
                 if external_id:
                     outbound_msg.external_message_id = external_id
                     await session.commit()
+            except WhatsAppWindowExpiredError as exc:
+                # Permanent refusal: Meta rejects free-form text outside 24h of customer's turn
+                logger.warning(
+                    "channel_message.whatsapp_window_expired",
+                    channel_id=str(channel.id),
+                    recipient=thread.external_contact_id,
+                    error=str(exc),
+                )
             except Exception as exc:
                 logger.exception(
                     "channel_message.dispatch_failed",
@@ -214,6 +234,7 @@ async def _process_channel_message(
                     recipient=thread.external_contact_id,
                     error=str(exc),
                 )
+                raise
     finally:
         if session_factory is None:
             await dispose_engine()

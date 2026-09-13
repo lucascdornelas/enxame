@@ -431,6 +431,14 @@ async def test_process_channel_message_skips_when_already_processed() -> None:
     session = FakePipelineSession()
     channel, _agent, thread = make_setup(session, ChannelType.WHATSAPP)
 
+    run_id = uuid.uuid4()
+    session.runs[run_id] = RunRow(
+        id=run_id,
+        workspace_id=DEFAULT_WORKSPACE_ID,
+        agent_id=channel.agent_id,
+        status="succeeded",
+        input="Msg",
+    )
     inbound = ThreadMessageRow(
         id=uuid.uuid4(),
         thread_id=thread.id,
@@ -440,10 +448,23 @@ async def test_process_channel_message_skips_when_already_processed() -> None:
         external_message_id="wamid.DUP",
         role="user",
         content="Msg",
-        run_id=uuid.uuid4(),  # Already processed!
+        run_id=run_id,
         created_at=NOW,
     )
     session.messages[inbound.id] = inbound
+    outbound = ThreadMessageRow(
+        id=uuid.uuid4(),
+        thread_id=thread.id,
+        workspace_id=DEFAULT_WORKSPACE_ID,
+        channel_id=channel.id,
+        direction="outbound",
+        external_message_id="wamid.OUT_DUP",
+        role="assistant",
+        content="Already answered",
+        run_id=run_id,
+        created_at=NOW,
+    )
+    session.messages[outbound.id] = outbound
 
     model = FakeChatModel(responses=[AIMessage(content="Should not run")])
     runtime = LangGraphRuntime(chat_model=model, dispatcher=StubDispatcher())

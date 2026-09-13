@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import uuid
 from datetime import UTC, datetime, timedelta
 
 import httpx
@@ -177,8 +178,8 @@ async def test_telegram_retries_without_markdown_on_entity_parse_error() -> None
 async def test_dispatch_channel_message() -> None:
     phone_id = "106540352242922"
     channel_wa = ChannelRow(
-        id=NOW,
-        workspace_id=NOW,
+        id=uuid.uuid4(),
+        workspace_id=uuid.uuid4(),
         name="WhatsApp Support",
         type=str(ChannelType.WHATSAPP),
         credentials={"phone_number_id": phone_id, "access_token": "tok", "verify_token": "v"},
