@@ -329,7 +329,14 @@ class LangGraphRuntime:
         which was never true.
         """
 
-    async def stream(self, agent: Agent, user_input: str, run_id: str) -> AsyncIterator[AgentEvent]:
+    async def stream(
+        self,
+        agent: Agent,
+        user_input: str,
+        run_id: str,
+        *,
+        messages: list[BaseMessage] | None = None,
+    ) -> AsyncIterator[AgentEvent]:
         """Run the agent's graph for one run, yielding what happened as it happens.
 
         ``run_id`` is taken as an argument rather than held on the instance for the same
@@ -354,7 +361,9 @@ class LangGraphRuntime:
         )
 
         graph = self._graph_for(agent, runner_needed=bool(agent.subagents))
-        async for event in self._traverse(graph, user_input, self._translation):
+        async for event in self._traverse(
+            graph, user_input, self._translation, initial_messages=messages
+        ):
             yield event
 
     async def run_subagent(self, subagent: Subagent, task: str, *, tool_call_id: str) -> str:
@@ -414,7 +423,12 @@ class LangGraphRuntime:
         )
 
     async def _traverse(
-        self, graph: CompiledStateGraph, user_input: str, translation: _Translation
+        self,
+        graph: CompiledStateGraph,
+        user_input: str,
+        translation: _Translation,
+        *,
+        initial_messages: list[BaseMessage] | None = None,
     ) -> AsyncIterator[AgentEvent]:
         """One graph, from its first message to its last, as events.
 
@@ -424,7 +438,11 @@ class LangGraphRuntime:
         """
         iteration = 0
         initial: dict[str, Any] = {
-            "messages": [HumanMessage(content=user_input)],
+            "messages": (
+                list(initial_messages)
+                if initial_messages is not None
+                else [HumanMessage(content=user_input)]
+            ),
             "iteration": 0,
         }
 

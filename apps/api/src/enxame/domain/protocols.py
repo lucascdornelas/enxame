@@ -50,7 +50,9 @@ class ToolExecutor(Protocol):
 
 @runtime_checkable
 class AgentRuntime(Protocol):
-    def stream(self, agent: Agent, user_input: str, run_id: str) -> AsyncIterator[AgentEvent]: ...
+    def stream(
+        self, agent: Agent, user_input: str, run_id: str, *, messages: list[Any] | None = None
+    ) -> AsyncIterator[AgentEvent]: ...
 
     @property
     def final_output(self) -> str: ...

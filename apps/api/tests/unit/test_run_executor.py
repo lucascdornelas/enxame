@@ -144,7 +144,9 @@ class BlockingAgentRuntime:
         self.started = asyncio.Event()
         self.final_output = "an answer no cancelled run produced"
 
-    async def stream(self, agent: Any, user_input: str, run_id: str) -> AsyncIterator[AgentEvent]:
+    async def stream(
+        self, agent: Any, user_input: str, run_id: str, *, messages: list[Any] | None = None
+    ) -> AsyncIterator[AgentEvent]:
         self.started.set()
         await asyncio.Event().wait()
         yield  # pragma: no cover  makes this an async generator function
@@ -686,3 +688,14 @@ async def test_an_unpriced_subagent_model_is_reported_as_well_as_the_agent_s() -
 
     unpriced = [entry for entry in logs if entry["event"] == "run.model_not_priced"]
     assert [entry["model"] for entry in unpriced] == ["a-model-nobody-priced"]
+
+
+async def test_executor_passes_messages_to_runtime() -> None:
+    store, bus = make_pair(make_agent())
+    runtime = FakeAgentRuntime(sample_events())
+    executor = RunExecutor(store=store, bus=bus, runtime=runtime)
+
+    dummy_messages = [{"role": "user", "content": "hello"}]
+    await executor.execute("run-1", messages=dummy_messages)
+
+    assert runtime.last_messages == dummy_messages

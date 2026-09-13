@@ -25,7 +25,7 @@ from __future__ import annotations
 
 import asyncio
 import uuid
-from typing import Protocol, runtime_checkable
+from typing import Any, Protocol, runtime_checkable
 
 import structlog
 
@@ -128,7 +128,7 @@ class RunExecutor:
         self._runtime = runtime
         self._soft_time_limit_exceptions = soft_time_limit_exceptions
 
-    async def execute(self, run_id: str) -> None:
+    async def execute(self, run_id: str, *, messages: list[Any] | None = None) -> None:
         try:
             agent, user_input = await self._store.load(run_id)
         except Exception as exc:
@@ -197,7 +197,7 @@ class RunExecutor:
         delegations: dict[str, uuid.UUID] = {}
 
         try:
-            async for event in self._runtime.stream(agent, user_input, run_id):
+            async for event in self._runtime.stream(agent, user_input, run_id, messages=messages):
                 # The stored step's ordinal and key travel with the published event. A copy
                 # rather than an assignment: the event belongs to the runtime that yielded it,
                 # and the store has already read the version without them — mutating it here
