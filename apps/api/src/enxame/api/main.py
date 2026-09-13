@@ -30,6 +30,7 @@ from enxame.adapters.redis_bus import RedisEventBus
 from enxame.api.errors import ApiError, handle_api_error
 from enxame.api.routes import (
     agents,
+    channels,
     embedding_providers,
     hooks,
     knowledge,
@@ -196,6 +197,7 @@ def create_app() -> FastAPI:
     app.include_router(stats.router, prefix=API_PREFIX)
     app.include_router(topology.router, prefix=API_PREFIX)
     app.include_router(workspaces.router, prefix=API_PREFIX)
+    app.include_router(channels.router, prefix=API_PREFIX)
     # Deliberately without the prefix (§6.4). This path is pasted into somebody else's system
     # and is not part of the interface's versioned API — see ``routes.hooks``.
     app.include_router(hooks.router)

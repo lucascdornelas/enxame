@@ -162,6 +162,8 @@ def test_the_routes_are_published_under_the_versioned_prefix(api: ModuleType) ->
         "/api/v1/workspaces",
         "/api/v1/workspaces/current",
         "/api/v1/workspaces/{id_or_slug}",
+        "/api/v1/channels",
+        "/api/v1/channels/{channel_id}",
         # Outside the versioned prefix on purpose (§6.4): this one is pasted into somebody
         # else's webhook configuration, so it is not a path to renumber.
         "/hooks/{token}",
@@ -198,6 +200,8 @@ def test_the_routes_are_published_under_the_versioned_prefix(api: ModuleType) ->
     assert set(paths["/api/v1/workspaces"]) == {"get", "post"}
     assert set(paths["/api/v1/workspaces/current"]) == {"get"}
     assert set(paths["/api/v1/workspaces/{id_or_slug}"]) == {"get"}
+    assert set(paths["/api/v1/channels"]) == {"get", "post"}
+    assert set(paths["/api/v1/channels/{channel_id}"]) == {"get", "delete"}
     assert set(paths["/hooks/{token}"]) == {"post"}
 
 

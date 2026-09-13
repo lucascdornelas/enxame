@@ -30,6 +30,67 @@ class Workspace(BaseModel):
     updated_at: datetime
 
 
+class ChannelType(StrEnum):
+    WHATSAPP = "whatsapp"
+    TELEGRAM = "telegram"
+    ZENDESK = "zendesk"
+    INTERCOM = "intercom"
+
+
+class ChannelMode(StrEnum):
+    AUTONOMOUS = "autonomous"
+    DRAFT_INTERNAL_NOTE = "draft_internal_note"
+
+
+class ChannelStatus(StrEnum):
+    ACTIVE = "active"
+    PAUSED = "paused"
+
+
+class WhatsAppCredentials(BaseModel):
+    phone_number_id: str
+    access_token: str
+    verify_token: str
+
+
+class TelegramCredentials(BaseModel):
+    bot_token: str
+    secret_token: str | None = None
+
+
+class ZendeskCredentials(BaseModel):
+    subdomain: str
+    email: str
+    api_token: str
+    webhook_signing_secret: str | None = None
+
+
+class IntercomCredentials(BaseModel):
+    access_token: str
+    client_secret: str | None = None
+
+
+CHANNEL_CREDENTIALS_MAP: dict[ChannelType, type[BaseModel]] = {
+    ChannelType.WHATSAPP: WhatsAppCredentials,
+    ChannelType.TELEGRAM: TelegramCredentials,
+    ChannelType.ZENDESK: ZendeskCredentials,
+    ChannelType.INTERCOM: IntercomCredentials,
+}
+
+
+class Channel(BaseModel):
+    id: uuid.UUID
+    workspace_id: uuid.UUID
+    name: str
+    type: ChannelType
+    mode: ChannelMode = ChannelMode.AUTONOMOUS
+    agent_id: uuid.UUID | None = None
+    credentials: dict[str, Any]
+    status: ChannelStatus = ChannelStatus.ACTIVE
+    created_at: datetime
+    updated_at: datetime
+
+
 class ToolKind(StrEnum):
     HTTP = "http"
     TRANSFORM = "transform"

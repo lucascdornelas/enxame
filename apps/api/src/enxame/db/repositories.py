@@ -42,6 +42,7 @@ from enxame.db.models import (
     AgentRow,
     AgentSubagentRow,
     AgentToolRow,
+    ChannelRow,
     DocumentRow,
     KnowledgeBaseRow,
     RunRow,
@@ -57,6 +58,10 @@ from enxame.domain.models import (
     DEFAULT_WORKSPACE_SLUG,
     WORKER_LOST,
     Agent,
+    Channel,
+    ChannelMode,
+    ChannelStatus,
+    ChannelType,
     DocumentStatus,
     Hit,
     KnowledgeBaseRef,
@@ -256,6 +261,21 @@ def to_knowledge_base(row: KnowledgeBaseRow) -> KnowledgeBaseRef:
     )
 
 
+def to_channel(row: ChannelRow) -> Channel:
+    return Channel(
+        id=row.id,
+        workspace_id=row.workspace_id,
+        name=row.name,
+        type=ChannelType(row.type),
+        mode=ChannelMode(row.mode),
+        agent_id=row.agent_id,
+        credentials=row.credentials,
+        status=ChannelStatus(row.status),
+        created_at=row.created_at,
+        updated_at=row.updated_at,
+    )
+
+
 def to_trigger(row: TriggerRow) -> Trigger:
     """A stored trigger as the domain sees it.
 
@@ -281,6 +301,39 @@ def to_trigger(row: TriggerRow) -> Trigger:
         next_run_at=row.next_run_at,
         last_run_at=row.last_run_at,
     )
+
+
+class ChannelRepository:
+    def __init__(self, session: AsyncSession) -> None:
+        self._session = session
+
+    async def list(self, workspace_id: uuid.UUID | None = None) -> list[ChannelRow]:
+        stmt = select(ChannelRow).order_by(ChannelRow.created_at.desc())
+        if workspace_id is not None:
+            stmt = stmt.where(ChannelRow.workspace_id == workspace_id)
+        result = await self._session.execute(stmt)
+        return list(result.scalars())
+
+    async def get(
+        self, channel_id: uuid.UUID, workspace_id: uuid.UUID | None = None
+    ) -> ChannelRow | None:
+        row = await self._session.get(ChannelRow, channel_id)
+        if row is None:
+            return None
+        if workspace_id is not None and row.workspace_id != workspace_id:
+            return None
+        return row
+
+    async def create(self, **fields: Any) -> ChannelRow:
+        if "workspace_id" not in fields:
+            fields["workspace_id"] = DEFAULT_WORKSPACE_ID
+        row = ChannelRow(**fields)
+        self._session.add(row)
+        await self._session.flush()
+        return row
+
+    async def delete(self, row: ChannelRow) -> None:
+        await self._session.delete(row)
 
 
 class TriggerRepository:

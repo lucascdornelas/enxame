@@ -108,6 +108,10 @@ class ErrorCode(StrEnum):
     # An edit that would leave a registration a create would have been refused for.
     TOOL_INVALID = "tool_invalid"
 
+    # --- channels -----------------------------------------------------------------
+    CHANNEL_NOT_FOUND = "channel_not_found"
+    CHANNEL_INVALID = "channel_invalid"
+
     # --- triggers -----------------------------------------------------------------
     TRIGGER_NOT_FOUND = "trigger_not_found"
     TRIGGER_CONFLICT = "trigger_conflict"

@@ -42,6 +42,9 @@ from enxame.domain.models import (
     MAX_SUBAGENTS,
     RESERVED_TOOL_NAMES,
     TRANSFORM_INPUT_SCHEMA,
+    ChannelMode,
+    ChannelStatus,
+    ChannelType,
     Hit,
     RunStatus,
     ToolKind,
@@ -1189,3 +1192,27 @@ class WorkspaceResponse(BaseModel):
     status: WorkspaceStatus = WorkspaceStatus.ACTIVE
     created_at: datetime
     updated_at: datetime
+
+
+class ChannelCreate(BaseModel):
+    name: str = Field(min_length=1, max_length=128)
+    type: ChannelType
+    mode: ChannelMode = ChannelMode.AUTONOMOUS
+    agent_id: uuid.UUID | None = None
+    credentials: dict[str, Any]
+
+
+class ChannelOut(BaseModel):
+    id: str
+    name: str
+    type: ChannelType
+    mode: ChannelMode
+    agent_id: str | None = None
+    credentials: dict[str, Any]
+    status: ChannelStatus
+    created_at: datetime
+    updated_at: datetime
+
+
+class ChannelList(BaseModel):
+    items: list[ChannelOut]
