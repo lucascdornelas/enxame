@@ -33,7 +33,7 @@ Conceitos-chave:
 - **[04 — Conectores Zendesk e Intercom](issues/04-pesquisa-conectores-zendesk-e-intercom.md)**: Zendesk Support API com Triggers/Liquid e HMAC-SHA256 (`X-Zendesk-Webhook-Signature`), API Token e OAuth 2.0, comentários públicos vs notas internas privadas (`public: false`) para modo piloto seguro, e prevenção de loops por tags/origem; Intercom API (v2.16) com tópicos centralizados e HMAC-SHA1 (`X-Hub-Signature`), SLA crítico de 5s para ACK de webhook, alternância de resposta pública (`message_type: "comment"`) e nota privada (`message_type: "note"`), e handoff humano nativo via reatribuição (`manageconversation`). Relatório completo em `research/04-pesquisa-conectores-zendesk-e-intercom.md`.
 - **[Especificações da v3.0 Publicadas](../)**:
   - Spec 1: [Multi-tenancy e Isolamento de Workspaces](../enxame-v3-01-workspaces/spec.md) (Concluída - 5 tickets implementados e commitados)
-  - Spec 2: [Camada de Canais, Conversas (Threads) e Ferramentas MCP](../enxame-v3-02-canais-threads-mcp/spec.md) (`ready-for-agent`)
+  - Spec 2: [Camada de Canais, Conversas (Threads) e Ferramentas MCP](../enxame-v3-02-canais-threads-mcp/spec.md) (Refinada - 5 tickets publicados em `.scratch/enxame-v3-02-canais-threads-mcp/issues/`)
   - Spec 3: [Memória de Longo Prazo e Autoaperfeiçoamento HITL](../enxame-v3-03-memoria-autoaperfeicoamento/spec.md) (`ready-for-agent`)
   - Spec 4: [Blueprints de Fluxos e Escape Hatch para LangGraph](../enxame-v3-04-blueprints-escape-hatch/spec.md) (`ready-for-agent`)
 
