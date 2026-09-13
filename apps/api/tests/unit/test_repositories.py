@@ -485,14 +485,14 @@ def test_to_thread_message_maps_every_column() -> None:
     assert msg.created_at == now
 
 
-async def test_list_messages_orders_by_created_at_asc() -> None:
+async def test_list_messages_orders_by_created_at_desc() -> None:
     session = CapturingSession()
     thread_id = uuid.uuid4()
     await ThreadRepository(session).list_messages(thread_id, limit=25)  # type: ignore[arg-type]
     compiled = session.statements[0].compile(dialect=postgresql.dialect())
     sql = str(compiled).lower()
 
-    assert "order by thread_messages.created_at asc" in sql
+    assert "order by thread_messages.created_at desc" in sql
     assert (
         "limit 25" in sql or compiled.params.get("param_1") == 25 or 25 in compiled.params.values()
     )

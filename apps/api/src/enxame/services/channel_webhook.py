@@ -225,7 +225,7 @@ def _from_zendesk(payload: dict[str, Any]) -> InboundMessage:
         return InboundMessage("", "", "")
 
     return InboundMessage(
-        external_contact_id=str(requester.get("id") or ticket_id),
+        external_contact_id=str(ticket_id or requester.get("id") or ""),
         external_message_id=f"{ticket_id}:{comment_id}" if ticket_id and comment_id else "",
         content=str(body),
         contact_metadata={key: requester[key] for key in ("name", "email") if requester.get(key)}

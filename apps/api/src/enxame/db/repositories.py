@@ -530,7 +530,7 @@ class ThreadRepository:
         return result.scalars().first()
 
     async def list_messages(self, thread_id: uuid.UUID, limit: int = 50) -> list[ThreadMessageRow]:
-        """The thread's turns oldest-first, which is the order a prompt needs them in.
+        """The thread's latest turns oldest-first, which is the order a prompt needs them in.
 
         The ceiling is a cost control as much as a page size: this list becomes an agent's
         context, and an unbounded conversation would be an unbounded bill.
@@ -538,11 +538,11 @@ class ThreadRepository:
         stmt = (
             select(ThreadMessageRow)
             .where(ThreadMessageRow.thread_id == thread_id)
-            .order_by(ThreadMessageRow.created_at.asc())
+            .order_by(ThreadMessageRow.created_at.desc())
             .limit(limit)
         )
         result = await self._session.execute(stmt)
-        return list(result.scalars())
+        return list(reversed(list(result.scalars())))
 
 
 class TriggerRepository:
