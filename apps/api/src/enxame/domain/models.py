@@ -33,6 +33,7 @@ class Workspace(BaseModel):
 class ToolKind(StrEnum):
     HTTP = "http"
     TRANSFORM = "transform"
+    MCP = "mcp"
 
 
 class AuthType(StrEnum):
@@ -123,9 +124,26 @@ class TransformToolConfig(BaseModel):
         return value
 
 
+class McpToolConfig(BaseModel):
+    server_url: str
+    tool_name: str
+    transport: Literal["sse"] = "sse"
+    auth_header: str | None = None
+    enabled_tools: list[str] = Field(default_factory=list)
+    timeout_seconds: int = 30
+
+    @field_validator("server_url")
+    @classmethod
+    def must_be_https(cls, value: str) -> str:
+        if not value.startswith("https://"):
+            raise ValueError("server_url must use https")
+        return value
+
+
 CONFIG_BY_KIND: dict[ToolKind, type[BaseModel]] = {
     ToolKind.HTTP: HttpToolConfig,
     ToolKind.TRANSFORM: TransformToolConfig,
+    ToolKind.MCP: McpToolConfig,
 }
 
 
