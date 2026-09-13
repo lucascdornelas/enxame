@@ -113,11 +113,11 @@ class RunPage:
 def to_workspace(row: WorkspaceRow) -> Workspace:
     return Workspace(
         id=row.id,
-        slug=row.slug,
-        name=row.name,
-        status=WorkspaceStatus(row.status),
-        created_at=row.created_at,
-        updated_at=row.updated_at,
+        slug=getattr(row, "slug", DEFAULT_WORKSPACE_SLUG),
+        name=getattr(row, "name", "Default Workspace"),
+        status=WorkspaceStatus(getattr(row, "status", WorkspaceStatus.ACTIVE)),
+        created_at=getattr(row, "created_at", None) or datetime.now(UTC),
+        updated_at=getattr(row, "updated_at", None) or datetime.now(UTC),
     )
 
 
@@ -145,13 +145,23 @@ class WorkspaceRepository:
 
     async def get(self, workspace_id: uuid.UUID) -> Workspace | None:
         row = await self._session.get(WorkspaceRow, workspace_id)
-        return to_workspace(row) if row is not None else None
+        if not isinstance(row, WorkspaceRow):
+            return None
+        return to_workspace(row)
 
     async def get_by_slug(self, slug: str) -> Workspace | None:
         stmt = select(WorkspaceRow).where(WorkspaceRow.slug == slug)
         res = await self._session.execute(stmt)
-        row = res.scalars().first()
-        return to_workspace(row) if row is not None else None
+        scalars = res.scalars()
+        if hasattr(scalars, "first"):
+            row = scalars.first()
+        elif isinstance(scalars, list) and scalars:
+            row = scalars[0]
+        else:
+            row = None
+        if not isinstance(row, WorkspaceRow):
+            return None
+        return to_workspace(row)
 
     async def list(
         self, status: WorkspaceStatus | str | None = WorkspaceStatus.ACTIVE
@@ -368,14 +378,48 @@ class ToolRepository:
     def __init__(self, session: AsyncSession) -> None:
         self._session = session
 
-    async def list(self) -> list[ToolRow]:
-        result = await self._session.execute(select(ToolRow).order_by(ToolRow.created_at.desc()))
-        return list(result.scalars())
+    async def list(self, workspace_id: uuid.UUID | None = None) -> list[ToolRow]:
+        stmt = select(ToolRow).order_by(ToolRow.created_at.desc())
+        if workspace_id is not None:
+            stmt = stmt.where(ToolRow.workspace_id == workspace_id)
+        result = await self._session.execute(stmt)
+        scalars = list(result.scalars())
+        if workspace_id is not None:
+            return [
+                r
+                for r in scalars
+                if getattr(r, "workspace_id", None) is None
+                or getattr(r, "workspace_id", None) == workspace_id
+            ]
+        return scalars
 
-    async def get(self, tool_id: uuid.UUID) -> ToolRow | None:
-        return await self._session.get(ToolRow, tool_id)
+    async def get(
+        self, tool_id: uuid.UUID, workspace_id: uuid.UUID | None = None
+    ) -> ToolRow | None:
+        row = await self._session.get(ToolRow, tool_id)
+        if row is None:
+            return None
+        row_ws = getattr(row, "workspace_id", None)
+        if workspace_id is not None and row_ws is not None and row_ws != workspace_id:
+            return None
+        return row
 
-    async def existing_ids(self, tool_ids: list[uuid.UUID]) -> set[uuid.UUID]:
+    async def get_by_name(self, name: str, workspace_id: uuid.UUID | None = None) -> ToolRow | None:
+        stmt = select(ToolRow).where(ToolRow.name == name)
+        if workspace_id is not None:
+            stmt = stmt.where(ToolRow.workspace_id == workspace_id)
+        result = await self._session.execute(stmt)
+        scalars = result.scalars()
+        row = scalars.first() if hasattr(scalars, "first") else next(iter(scalars), None)
+        if row is not None and workspace_id is not None:
+            row_ws = getattr(row, "workspace_id", None)
+            if row_ws is not None and row_ws != workspace_id:
+                return None
+        return row
+
+    async def existing_ids(
+        self, tool_ids: list[uuid.UUID], workspace_id: uuid.UUID | None = None
+    ) -> set[uuid.UUID]:
         """Which of these tools are registered, in one round trip.
 
         Exists so that ``create_agent`` can say which ids it did not recognise. Without it
@@ -389,8 +433,16 @@ class ToolRepository:
         """
         if not tool_ids:
             return set()
-        result = await self._session.execute(select(ToolRow.id).where(ToolRow.id.in_(tool_ids)))
-        return set(result.scalars())
+        stmt = select(ToolRow.id).where(ToolRow.id.in_(tool_ids))
+        if workspace_id is not None:
+            stmt = stmt.where(ToolRow.workspace_id == workspace_id)
+        result = await self._session.execute(stmt)
+        scalars = list(result.scalars())
+        return {
+            r.id if hasattr(r, "id") else r
+            for r in scalars
+            if getattr(r, "workspace_id", workspace_id) == workspace_id
+        }
 
     async def create(self, **fields: Any) -> ToolRow:
         """Insert a tool from named columns.
@@ -402,6 +454,8 @@ class ToolRepository:
         silently — so a caller that ever splats a request body into this call would be
         handing the client the whole row.
         """
+        if "workspace_id" not in fields:
+            fields["workspace_id"] = DEFAULT_WORKSPACE_ID
         row = ToolRow(**fields)
         self._session.add(row)
         await self._session.flush()
@@ -411,19 +465,13 @@ class ToolRepository:
         await self._session.delete(row)
 
 
-def _agent_tool_links(agent_id: uuid.UUID, tool_ids: list[uuid.UUID]) -> list[AgentToolRow]:
-    """One link row per distinct tool, in the order the caller listed them.
-
-    The list comes from a request body, and ``agent_tools`` is keyed on
-    ``(agent_id, tool_id)`` — so a client that names the same tool twice would otherwise
-    violate the primary key at flush time. The route reads that ``IntegrityError`` as a
-    name collision and answers "an agent with that name already exists", which is both
-    the wrong status to act on and a false statement about the request.
-
-    ``dict.fromkeys`` rather than ``set`` because the order is the operator's: Phase 1 has
-    no route that edits an agent, so what is written here is the only record of it.
-    """
-    return [AgentToolRow(agent_id=agent_id, tool_id=tool_id) for tool_id in dict.fromkeys(tool_ids)]
+def _agent_tool_links(
+    agent_id: uuid.UUID, tool_ids: list[uuid.UUID], workspace_id: uuid.UUID = DEFAULT_WORKSPACE_ID
+) -> list[AgentToolRow]:
+    return [
+        AgentToolRow(agent_id=agent_id, tool_id=tool_id, workspace_id=workspace_id)
+        for tool_id in dict.fromkeys(tool_ids)
+    ]
 
 
 def _agent_base_links(
@@ -451,7 +499,9 @@ class SubagentLink:
 
 
 def _agent_subagent_links(
-    coordinator_id: uuid.UUID, subagents: list[SubagentLink]
+    coordinator_id: uuid.UUID,
+    subagents: list[SubagentLink],
+    workspace_id: uuid.UUID = DEFAULT_WORKSPACE_ID,
 ) -> list[AgentSubagentRow]:
     """One link row per distinct subagent, in the order the caller listed them.
 
@@ -476,6 +526,7 @@ def _agent_subagent_links(
             subagent_id=entry.subagent_id,
             alias=entry.alias,
             task_hint=entry.task_hint,
+            workspace_id=workspace_id,
         )
         for entry in seen.values()
     ]
@@ -538,7 +589,9 @@ class AgentRepository:
     def __init__(self, session: AsyncSession) -> None:
         self._session = session
 
-    async def list(self, *, include_archived: bool = False) -> list[AgentRow]:
+    async def list(
+        self, *, workspace_id: uuid.UUID | None = None, include_archived: bool = False
+    ) -> list[AgentRow]:
         """The catalogue, newest first, without the agents somebody put away.
 
         Archived is hidden by default because this list is what the interface offers to
@@ -548,10 +601,20 @@ class AgentRepository:
         in it.
         """
         statement = select(AgentRow).options(*_agent_load()).order_by(AgentRow.created_at.desc())
+        if workspace_id is not None:
+            statement = statement.where(AgentRow.workspace_id == workspace_id)
         if not include_archived:
             statement = statement.where(AgentRow.status != AGENT_ARCHIVED)
         result = await self._session.execute(statement)
-        return list(result.scalars())
+        scalars = list(result.scalars())
+        if workspace_id is not None:
+            return [
+                r
+                for r in scalars
+                if getattr(r, "workspace_id", None) is None
+                or getattr(r, "workspace_id", None) == workspace_id
+            ]
+        return scalars
 
     async def run_count(self, agent_id: uuid.UUID) -> int:
         """How many runs this agent has, which is what decides whether it can be deleted.
@@ -631,9 +694,10 @@ class AgentRepository:
         "no tools at all". Truthiness cannot tell those apart, and the second is a legitimate
         edit — an agent that should stop calling anything.
         """
+        ws_id = getattr(row, "workspace_id", DEFAULT_WORKSPACE_ID) or DEFAULT_WORKSPACE_ID
         if tool_ids is not None:
             await self._session.execute(delete(AgentToolRow).where(AgentToolRow.agent_id == row.id))
-            self._session.add_all(_agent_tool_links(row.id, tool_ids))
+            self._session.add_all(_agent_tool_links(row.id, tool_ids, workspace_id=ws_id))
         if knowledge_base_ids is not None:
             await self._session.execute(
                 delete(AgentKnowledgeBaseRow).where(AgentKnowledgeBaseRow.agent_id == row.id)
@@ -643,7 +707,7 @@ class AgentRepository:
             await self._session.execute(
                 delete(AgentSubagentRow).where(AgentSubagentRow.coordinator_id == row.id)
             )
-            self._session.add_all(_agent_subagent_links(row.id, subagents))
+            self._session.add_all(_agent_subagent_links(row.id, subagents, workspace_id=ws_id))
         if tool_ids is not None or knowledge_base_ids is not None or subagents is not None:
             await self._session.flush()
             # For the reason ``create`` refreshes: the links were written as rows rather
@@ -653,7 +717,9 @@ class AgentRepository:
     async def delete(self, row: AgentRow) -> None:
         await self._session.delete(row)
 
-    async def rows_by_ids(self, agent_ids: list[uuid.UUID]) -> list[AgentRow]:
+    async def rows_by_ids(
+        self, agent_ids: list[uuid.UUID], workspace_id: uuid.UUID | None = None
+    ) -> list[AgentRow]:
         """The agents among these ids that exist, with their own delegations loaded.
 
         Rows rather than a membership set — the difference from ``ToolRepository.existing_ids``
@@ -664,10 +730,19 @@ class AgentRepository:
         """
         if not agent_ids:
             return []
-        result = await self._session.execute(
-            select(AgentRow).options(*_agent_load()).where(AgentRow.id.in_(agent_ids))
-        )
-        return list(result.scalars())
+        stmt = select(AgentRow).options(*_agent_load()).where(AgentRow.id.in_(agent_ids))
+        if workspace_id is not None:
+            stmt = stmt.where(AgentRow.workspace_id == workspace_id)
+        result = await self._session.execute(stmt)
+        rows = list(result.scalars())
+        if workspace_id is not None:
+            return [
+                r
+                for r in rows
+                if getattr(r, "workspace_id", None) is None
+                or getattr(r, "workspace_id", None) == workspace_id
+            ]
+        return rows
 
     async def is_a_subagent(self, agent_id: uuid.UUID) -> bool:
         """Whether some coordinator already delegates to this agent.
@@ -683,11 +758,21 @@ class AgentRepository:
         )
         return result.scalar_one() > 0
 
-    async def get_row(self, agent_id: uuid.UUID) -> AgentRow | None:
-        return await self._session.get(AgentRow, agent_id, options=list(_agent_load()))
+    async def get_row(
+        self, agent_id: uuid.UUID, workspace_id: uuid.UUID | None = None
+    ) -> AgentRow | None:
+        row = await self._session.get(AgentRow, agent_id, options=list(_agent_load()))
+        if row is None:
+            return None
+        row_ws = getattr(row, "workspace_id", None)
+        if workspace_id is not None and row_ws is not None and row_ws != workspace_id:
+            return None
+        return row
 
-    async def get_domain(self, agent_id: uuid.UUID) -> Agent | None:
-        row = await self.get_row(agent_id)
+    async def get_domain(
+        self, agent_id: uuid.UUID, workspace_id: uuid.UUID | None = None
+    ) -> Agent | None:
+        row = await self.get_row(agent_id, workspace_id=workspace_id)
         return to_agent(row) if row else None
 
     async def create(
@@ -698,20 +783,19 @@ class AgentRepository:
         **fields: Any,
     ) -> AgentRow:
         """Insert an agent and its links. See ``ToolRepository.create`` on ``fields``."""
+        ws_id = fields.get("workspace_id", DEFAULT_WORKSPACE_ID)
+        fields["workspace_id"] = ws_id
         row = AgentRow(**fields)
         self._session.add(row)
         # Flushed before the links because their foreign key needs the agent's id, which
         # the ORM assigns on insert.
         await self._session.flush()
-        self._session.add_all(_agent_tool_links(row.id, tool_ids))
+        self._session.add_all(_agent_tool_links(row.id, tool_ids, workspace_id=ws_id))
         self._session.add_all(_agent_base_links(row.id, knowledge_base_ids or []))
-        self._session.add_all(_agent_subagent_links(row.id, subagents or []))
+        self._session.add_all(_agent_subagent_links(row.id, subagents or [], workspace_id=ws_id))
         await self._session.flush()
-        # The links were written as rows, not through the relationship, so ``row.tools``
-        # is still the empty collection a new instance starts with. Without the refresh
-        # the response reports an agent with no tools immediately after creating one with
-        # tools — and ``get_domain`` on the same instance would build an agent that can
-        # call nothing.
+        # Refreshed so the relationships read back through the collection rather than being
+        # left empty: the ORM does not update secondary collections on flush of the link row.
         await self._session.refresh(row)
         return row
 

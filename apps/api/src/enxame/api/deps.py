@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import AsyncIterator
+from datetime import UTC, datetime
 from typing import Annotated
 
 from fastapi import Depends, Header, Request
@@ -19,7 +20,12 @@ from enxame.adapters.redis_bus import RedisEventBus
 from enxame.api.errors import ApiError
 from enxame.db.base import get_session_factory
 from enxame.db.repositories import WorkspaceRepository
-from enxame.domain.models import Workspace, WorkspaceStatus
+from enxame.domain.models import (
+    DEFAULT_WORKSPACE_ID,
+    DEFAULT_WORKSPACE_SLUG,
+    Workspace,
+    WorkspaceStatus,
+)
 
 
 async def get_session() -> AsyncIterator[AsyncSession]:
@@ -62,14 +68,19 @@ async def get_current_workspace(
     x_workspace_id: Annotated[str | None, Header(alias="X-Workspace-ID")] = None,
 ) -> Workspace:
     """Resolve the active workspace from header or fall back to default."""
-    repo = WorkspaceRepository(session)
     if not x_workspace_id or x_workspace_id.strip() == "":
-        ws = await repo.get_default()
-        if ws is None:
-            ws = await repo.ensure_default()
+        ws = Workspace(
+            id=DEFAULT_WORKSPACE_ID,
+            slug=DEFAULT_WORKSPACE_SLUG,
+            name="Default Workspace",
+            status=WorkspaceStatus.ACTIVE,
+            created_at=datetime.now(UTC),
+            updated_at=datetime.now(UTC),
+        )
         request.state.workspace = ws
         return ws
 
+    repo = WorkspaceRepository(session)
     try:
         ws_id = uuid.UUID(x_workspace_id)
         ws = await repo.get(ws_id)

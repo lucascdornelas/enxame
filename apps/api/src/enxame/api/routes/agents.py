@@ -34,7 +34,7 @@ from enxame.adapters.chat_models import (
     UnsupportedProviderError,
     probe_model,
 )
-from enxame.api.deps import SessionDep
+from enxame.api.deps import SessionDep, WorkspaceDep
 from enxame.api.errors import ApiError, ErrorCode
 from enxame.api.schemas import (
     AGENT_WRITE_FIELDS,
@@ -194,7 +194,10 @@ def _pending_run_out(run: RunRow) -> RunOut:
 
 
 async def _check_links(
-    session: SessionDep, tool_ids: list[uuid.UUID], base_ids: list[uuid.UUID]
+    session: SessionDep,
+    tool_ids: list[uuid.UUID],
+    base_ids: list[uuid.UUID],
+    workspace_id: uuid.UUID | None = None,
 ) -> None:
     """Refuse ids that name nothing, and bases that cannot be searched together.
 
@@ -207,7 +210,7 @@ async def _check_links(
     Shared by ``POST`` and ``PATCH`` since Phase 4: an edit can name a tool that was deleted
     since the agent was created, which is the same mistake arriving later.
     """
-    known = await ToolRepository(session).existing_ids(tool_ids)
+    known = await ToolRepository(session).existing_ids(tool_ids, workspace_id=workspace_id)
     unknown = sorted(str(tool_id) for tool_id in tool_ids if tool_id not in known)
     if unknown:
         raise ApiError(
@@ -250,7 +253,10 @@ def _links(subagents: list[SubagentWrite]) -> list[SubagentLink]:
 
 
 async def _check_subagents(
-    session: SessionDep, coordinator_id: uuid.UUID | None, subagents: list[SubagentWrite]
+    session: SessionDep,
+    coordinator_id: uuid.UUID | None,
+    subagents: list[SubagentWrite],
+    workspace_id: uuid.UUID | None = None,
 ) -> None:
     """Every rule about delegation that needs the stored rows (§4.3).
 
@@ -280,7 +286,7 @@ async def _check_subagents(
         )
 
     repo = AgentRepository(session)
-    rows = await repo.rows_by_ids(wanted)
+    rows = await repo.rows_by_ids(wanted, workspace_id=workspace_id)
     found = {row.id: row for row in rows}
     missing = sorted(str(agent_id) for agent_id in wanted if agent_id not in found)
     if missing:
@@ -363,7 +369,9 @@ async def _check_model_reachable(provider: str, model: str) -> None:
 
 
 @router.get("", response_model=AgentList)
-async def list_agents(session: SessionDep, include_archived: bool = False) -> AgentList:
+async def list_agents(
+    session: SessionDep, workspace: WorkspaceDep, include_archived: bool = False
+) -> AgentList:
     """Every agent that can still be used, and optionally the ones that cannot.
 
     Archived agents are out by default: this list is what the interface offers to run and to
@@ -371,21 +379,28 @@ async def list_agents(session: SessionDep, include_archived: bool = False) -> Ag
     because their runs are still in the history and a screen showing one has to be able to
     name the agent it belonged to.
     """
-    rows = await AgentRepository(session).list(include_archived=include_archived)
+    rows = await AgentRepository(session).list(
+        workspace_id=workspace.id, include_archived=include_archived
+    )
     return AgentList(items=[_out(row) for row in rows])
 
 
 @router.post("", response_model=AgentOut, status_code=status.HTTP_201_CREATED)
-async def create_agent(payload: AgentCreate, session: SessionDep) -> AgentOut:
+async def create_agent(
+    payload: AgentCreate, session: SessionDep, workspace: WorkspaceDep
+) -> AgentOut:
     """Register an agent and attach the tools it names."""
-    await _check_links(session, payload.tool_ids, payload.knowledge_base_ids)
+    await _check_links(
+        session, payload.tool_ids, payload.knowledge_base_ids, workspace_id=workspace.id
+    )
     # ``None`` for the coordinator: it has no id yet, which makes the self-reference check
     # unnecessary rather than skipped — an id that does not exist cannot be in the list.
-    await _check_subagents(session, None, payload.subagents)
+    await _check_subagents(session, None, payload.subagents, workspace_id=workspace.id)
     await _check_model_reachable(payload.provider, payload.model)
 
     try:
         row = await AgentRepository(session).create(
+            workspace_id=workspace.id,
             tool_ids=payload.tool_ids,
             knowledge_base_ids=payload.knowledge_base_ids,
             subagents=_links(payload.subagents),
@@ -417,7 +432,7 @@ async def create_agent(payload: AgentCreate, session: SessionDep) -> AgentOut:
 
 
 @router.get("/{agent_id}", response_model=AgentOut)
-async def get_agent(agent_id: uuid.UUID, session: SessionDep) -> AgentOut:
+async def get_agent(agent_id: uuid.UUID, session: SessionDep, workspace: WorkspaceDep) -> AgentOut:
     """One agent, and — only here — what it has spent this month.
 
     The month's spend is a ``SUM`` over this agent's runs, so it is computed for the detail
@@ -426,7 +441,7 @@ async def get_agent(agent_id: uuid.UUID, session: SessionDep) -> AgentOut:
     because "what has this cost" is a question worth answering before somebody sets one.
     """
     repo = AgentRepository(session)
-    row = await repo.get_row(agent_id)
+    row = await repo.get_row(agent_id, workspace_id=workspace.id)
     if row is None:
         raise ApiError(status.HTTP_404_NOT_FOUND, ErrorCode.AGENT_NOT_FOUND, AGENT_NOT_FOUND)
 
@@ -435,7 +450,12 @@ async def get_agent(agent_id: uuid.UUID, session: SessionDep) -> AgentOut:
 
 
 @router.patch("/{agent_id}", response_model=AgentOut)
-async def patch_agent(agent_id: uuid.UUID, payload: AgentPatch, session: SessionDep) -> AgentOut:
+async def patch_agent(
+    agent_id: uuid.UUID,
+    payload: AgentPatch,
+    session: SessionDep,
+    workspace: WorkspaceDep,
+) -> AgentOut:
     """Edit an agent, pause it, archive it, or reset what it has learned.
 
     **The edit is validated by merging, not by field.** A patch naming only ``provider``
@@ -454,7 +474,7 @@ async def patch_agent(agent_id: uuid.UUID, payload: AgentPatch, session: Session
     not tell those two apart.
     """
     repo = AgentRepository(session)
-    row = await repo.get_row(agent_id)
+    row = await repo.get_row(agent_id, workspace_id=workspace.id)
     if row is None:
         raise ApiError(status.HTTP_404_NOT_FOUND, ErrorCode.AGENT_NOT_FOUND, AGENT_NOT_FOUND)
 
@@ -462,10 +482,6 @@ async def patch_agent(agent_id: uuid.UUID, payload: AgentPatch, session: Session
     written = {field: value for field, value in fields.items() if field in AGENT_WRITE_FIELDS}
 
     if written:
-        # The agent as it would be, validated as a whole. ``tool_ids`` and
-        # ``knowledge_base_ids`` are read off the relationships rather than off columns —
-        # they are link tables — so the merge below is the only place the two representations
-        # meet.
         current = {
             "name": row.name,
             "objective": row.objective,
@@ -489,26 +505,17 @@ async def patch_agent(agent_id: uuid.UUID, payload: AgentPatch, session: Session
         try:
             merged = AgentWrite.model_validate({**current, **written})
         except ValidationError as exc:
-            # One code for every rule in the model. The sentence is Pydantic's and names the
-            # field and the reason; a code per rule would be a vocabulary that has to be kept
-            # in step with a validator list, for refusals an operator reads once and fixes.
             raise ApiError(
                 status.HTTP_422_UNPROCESSABLE_CONTENT,
                 ErrorCode.AGENT_INVALID,
                 "; ".join(_readable(error) for error in exc.errors()),
             ) from exc
 
-        await _check_links(session, merged.tool_ids, merged.knowledge_base_ids)
-        # On the merged list for the reason the model pair is checked merged: a patch naming
-        # only ``subagents`` is validated against the agent it would produce, and this agent's
-        # own id is now known — so the self-reference check applies where a create had nothing
-        # to compare against.
-        await _check_subagents(session, row.id, merged.subagents)
+        await _check_links(
+            session, merged.tool_ids, merged.knowledge_base_ids, workspace_id=workspace.id
+        )
+        await _check_subagents(session, row.id, merged.subagents, workspace_id=workspace.id)
 
-        # On the merged pair, and only when this patch touched it. The pair is what a run
-        # builds a client from, so an edit naming only ``model`` is checked against the
-        # provider the agent already had — the same merge the validation above rests on. An
-        # edit that names neither makes no call, because a probe is paid for.
         if "provider" in written or "model" in written:
             await _check_model_reachable(merged.provider, merged.model)
 
@@ -529,29 +536,18 @@ async def patch_agent(agent_id: uuid.UUID, payload: AgentPatch, session: Session
             setattr(row, field, value)
 
     if "memory_summary" in fields and fields["memory_summary"] is None:
-        # The count and the timestamp go with the summary. ``memory_summary_runs`` records how
-        # many runs the *stored* summary was built from, so after a reset it is zero — left as
-        # it was it would still lock correctly and would report a summary of seven runs where
-        # there is none.
         row.memory_summary_runs = 0
         row.memory_updated_at = None
 
     try:
-        # Links after the columns and inside the same transaction: a rewrite that fails on the
-        # name must not leave an agent whose tools changed and whose name did not.
         await repo.replace_links(
             row,
             tool_ids=fields.get("tool_ids"),
             knowledge_base_ids=fields.get("knowledge_base_ids"),
-            # ``fields`` rather than ``merged``, like the two above: what is in it is what the
-            # patch *mentioned*, and a list nobody mentioned must be left alone rather than
-            # rewritten with what was already there.
             subagents=None if "subagents" not in fields else _links(merged.subagents),
         )
         await session.commit()
     except IntegrityError as exc:
-        # With the ids checked above, the name is the constraint left that a client can
-        # violate — the same one ``create_agent`` answers for.
         await session.rollback()
         raise ApiError(
             status.HTTP_409_CONFLICT,
@@ -564,7 +560,7 @@ async def patch_agent(agent_id: uuid.UUID, payload: AgentPatch, session: Session
 
 
 @router.delete("/{agent_id}", status_code=status.HTTP_204_NO_CONTENT)
-async def delete_agent(agent_id: uuid.UUID, session: SessionDep) -> None:
+async def delete_agent(agent_id: uuid.UUID, session: SessionDep, workspace: WorkspaceDep) -> None:
     """Remove an agent that never ran. Anything with a history is archived instead.
 
     ``runs.agent_id`` is ``ON DELETE CASCADE``, so deleting an agent with runs would take
@@ -578,7 +574,7 @@ async def delete_agent(agent_id: uuid.UUID, session: SessionDep) -> None:
     has no record to keep, and deleting it is the tidier answer to a registration mistake.
     """
     repo = AgentRepository(session)
-    row = await repo.get_row(agent_id)
+    row = await repo.get_row(agent_id, workspace_id=workspace.id)
     if row is None:
         raise ApiError(status.HTTP_404_NOT_FOUND, ErrorCode.AGENT_NOT_FOUND, AGENT_NOT_FOUND)
 
@@ -608,7 +604,9 @@ async def delete_agent(agent_id: uuid.UUID, session: SessionDep) -> None:
 
 
 @router.post("/{agent_id}/resume", response_model=AgentOut)
-async def resume_agent(agent_id: uuid.UUID, session: SessionDep) -> AgentOut:
+async def resume_agent(
+    agent_id: uuid.UUID, session: SessionDep, workspace: WorkspaceDep
+) -> AgentOut:
     """Let a paused agent run again — and, for a cost pause, say so about this month.
 
     §5.5 makes resumption manual on purpose: automatic monthly resumption would hide an agent
@@ -629,13 +627,11 @@ async def resume_agent(agent_id: uuid.UUID, session: SessionDep) -> AgentOut:
     one read as a fault.
     """
     repo = AgentRepository(session)
-    row = await repo.get_row(agent_id)
+    row = await repo.get_row(agent_id, workspace_id=workspace.id)
     if row is None:
         raise ApiError(status.HTTP_404_NOT_FOUND, ErrorCode.AGENT_NOT_FOUND, AGENT_NOT_FOUND)
 
     if row.status == AGENT_ARCHIVED:
-        # Archiving is not a stop to be lifted; it is a decision about an agent somebody
-        # finished with. Bringing one back is an edit, and it says so.
         raise ApiError(
             status.HTTP_409_CONFLICT,
             ErrorCode.AGENT_ARCHIVED,
@@ -656,56 +652,32 @@ async def resume_agent(agent_id: uuid.UUID, session: SessionDep) -> AgentOut:
 
 
 @router.post("/{agent_id}/run", response_model=RunOut, status_code=status.HTTP_202_ACCEPTED)
-async def run_agent(agent_id: uuid.UUID, payload: RunCreate, session: SessionDep) -> RunOut:
+async def run_agent(
+    agent_id: uuid.UUID,
+    payload: RunCreate,
+    session: SessionDep,
+    workspace: WorkspaceDep,
+) -> RunOut:
     """Record a run and hand it to a worker. 202: nothing has executed when this returns."""
-    agent = await AgentRepository(session).get_row(agent_id)
+    agent = await AgentRepository(session).get_row(agent_id, workspace_id=workspace.id)
     if agent is None:
         raise ApiError(status.HTTP_404_NOT_FOUND, ErrorCode.AGENT_NOT_FOUND, AGENT_NOT_FOUND)
-    # ``!= "active"`` rather than ``== "paused"``, matching ``RunExecutor`` exactly. This is
-    # a refusal gate: read as an equality it starts running the agents it was written to
-    # stop on the day a third status arrives — archived, over budget — and the two gates
-    # would begin disagreeing about the same agent, one refusing and one not.
     if agent.status != AGENT_ACTIVE:
-        # The word follows the status now that there are three: an operator reading
-        # ``agent_paused`` on a run an *archived* agent refused would go looking for a pause
-        # that nobody applied.
         raise ApiError(
             status.HTTP_409_CONFLICT, ErrorCode.AGENT_NOT_ACTIVE, refusal_for(agent.status)
         )
 
     run = await RunRepository(session).create(agent_id, payload.input)
-    # Committed before the task is published, not after. A worker can claim the run between
-    # the publish and the end of this transaction, and it would find a run that does not yet
-    # exist to load.
     await session.commit()
 
     try:
-        # In a worker thread because ``delay`` is a blocking publish: with Celery's default
-        # ``task_publish_retry`` it also sleeps between attempts, so an unreachable broker
-        # stops this process's event loop — every other request in flight — for as long as
-        # the retries take.
         await run_in_threadpool(enqueue_run, str(run.id))
     except Exception as exc:
-        # Blind on purpose. A broker client fails in as many ways as there are layers under
-        # it — kombu's ``OperationalError``, a socket error, a DNS failure from redis-py —
-        # and every one of them leaves the same thing behind: a committed ``pending`` run
-        # that no worker was ever told about. Phase 1 has no sweep over stale rows, so
-        # nothing else will ever end it, and ``pending`` is also what a run merely waiting
-        # for a busy worker looks like — so it is not even visible as a fault.
-        #
-        # ``abandon`` is conditional on the run still being pending because a publish can
-        # reach the broker and the call still raise afterwards; the same UPDATE that stops
-        # two deliveries executing one run stops this route overwriting a worker that is
-        # already executing it.
         if await RunRepository(session).abandon(run.id, RUN_NOT_QUEUED):
             await session.commit()
             raise ApiError(
                 status.HTTP_503_SERVICE_UNAVAILABLE, ErrorCode.RUN_NOT_QUEUED, RUN_NOT_QUEUED
             ) from exc
-        # It was no longer pending, so the message did reach the broker and a worker has
-        # already started the run — the call raised on something that happened afterwards.
-        # Reporting failure here would send the operator to resubmit work that is running,
-        # and the provider would be paid for it twice.
         await session.commit()
         logger.warning("run.enqueue_raised_after_publish", run_id=str(run.id), exc_info=True)
 

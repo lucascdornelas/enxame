@@ -24,6 +24,7 @@ from sqlalchemy.dialects.postgresql import ARRAY, JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from enxame.db.base import Base
+from enxame.domain.models import DEFAULT_WORKSPACE_ID
 
 
 def _uuid() -> uuid.UUID:
@@ -45,10 +46,18 @@ class WorkspaceRow(Base):
 
 class ToolRow(Base):
     __tablename__ = "tools"
+    __table_args__ = (UniqueConstraint("workspace_id", "name", name="uq_tools_workspace_name"),)
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=_uuid)
+    workspace_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("workspaces.id", ondelete="CASCADE"),
+        nullable=False,
+        default=lambda: DEFAULT_WORKSPACE_ID,
+        index=True,
+    )
     kind: Mapped[str] = mapped_column(String(32), nullable=False)
-    name: Mapped[str] = mapped_column(String(64), nullable=False, unique=True)
+    name: Mapped[str] = mapped_column(String(64), nullable=False)
     description: Mapped[str] = mapped_column(Text, nullable=False)
     input_schema: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
     config: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
@@ -61,9 +70,17 @@ class ToolRow(Base):
 
 class AgentRow(Base):
     __tablename__ = "agents"
+    __table_args__ = (UniqueConstraint("workspace_id", "name", name="uq_agents_workspace_name"),)
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=_uuid)
-    name: Mapped[str] = mapped_column(String(128), nullable=False, unique=True)
+    workspace_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("workspaces.id", ondelete="CASCADE"),
+        nullable=False,
+        default=lambda: DEFAULT_WORKSPACE_ID,
+        index=True,
+    )
+    name: Mapped[str] = mapped_column(String(128), nullable=False)
     objective: Mapped[str] = mapped_column(Text, nullable=False)
     guidance: Mapped[str | None] = mapped_column(Text)
     # Python-side defaults, so this needs no migration and rewrites no stored row: they only
@@ -134,6 +151,13 @@ class AgentToolRow(Base):
     tool_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True), ForeignKey("tools.id", ondelete="RESTRICT"), primary_key=True
     )
+    workspace_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("workspaces.id", ondelete="CASCADE"),
+        nullable=False,
+        default=lambda: DEFAULT_WORKSPACE_ID,
+        index=True,
+    )
 
 
 class AgentSubagentRow(Base):
@@ -156,6 +180,13 @@ class AgentSubagentRow(Base):
     )
     subagent_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True), ForeignKey("agents.id", ondelete="RESTRICT"), primary_key=True
+    )
+    workspace_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("workspaces.id", ondelete="CASCADE"),
+        nullable=False,
+        default=lambda: DEFAULT_WORKSPACE_ID,
+        index=True,
     )
     alias: Mapped[str] = mapped_column(Text, nullable=False)
     task_hint: Mapped[str] = mapped_column(Text, nullable=False)

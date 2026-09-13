@@ -18,7 +18,7 @@ from pydantic import ValidationError
 from sqlalchemy.exc import IntegrityError
 
 from enxame.adapters.tool_dispatch import build_dispatcher
-from enxame.api.deps import SessionDep
+from enxame.api.deps import SessionDep, WorkspaceDep
 from enxame.api.errors import ApiError, ErrorCode
 from enxame.api.schemas import (
     TOOL_WRITE_FIELDS,
@@ -67,7 +67,7 @@ def _out(row: ToolRow) -> ToolOut:
 
 
 @router.get("", response_model=ToolList)
-async def list_tools(session: SessionDep) -> ToolList:
+async def list_tools(session: SessionDep, workspace: WorkspaceDep) -> ToolList:
     """Every registered tool, newest first and unpaginated.
 
     Uncapped where ``RunRepository.list`` caps at 50, and deliberately: runs accumulate on
@@ -75,15 +75,16 @@ async def list_tools(session: SessionDep) -> ToolList:
     registers something. A cap without a cursor would silently hide the oldest tools from
     the page an operator uses to find them.
     """
-    rows = await ToolRepository(session).list()
+    rows = await ToolRepository(session).list(workspace_id=workspace.id)
     return ToolList(items=[_out(row) for row in rows])
 
 
 @router.post("", response_model=ToolOut, status_code=status.HTTP_201_CREATED)
-async def create_tool(payload: ToolCreate, session: SessionDep) -> ToolOut:
+async def create_tool(payload: ToolCreate, session: SessionDep, workspace: WorkspaceDep) -> ToolOut:
     """Register a tool. ``payload.config`` arrives already parsed by its kind's model."""
     try:
         row = await ToolRepository(session).create(
+            workspace_id=workspace.id,
             kind=str(payload.kind),
             name=payload.name,
             description=payload.description,
@@ -93,7 +94,7 @@ async def create_tool(payload: ToolCreate, session: SessionDep) -> ToolOut:
         )
         await session.commit()
     except IntegrityError as exc:
-        # The only unique constraint on the table is the name, and the name is the handle
+        # The only unique constraint on the table is (workspace_id, name), and the name is the handle
         # an agent's tool list is written against — so a collision is a client error to
         # correct, not a failure to report.
         await session.rollback()
@@ -107,7 +108,9 @@ async def create_tool(payload: ToolCreate, session: SessionDep) -> ToolOut:
 
 
 @router.patch("/{tool_id}", response_model=ToolOut)
-async def patch_tool(tool_id: uuid.UUID, payload: ToolPatch, session: SessionDep) -> ToolOut:
+async def patch_tool(
+    tool_id: uuid.UUID, payload: ToolPatch, session: SessionDep, workspace: WorkspaceDep
+) -> ToolOut:
     """Edit a registration, or switch the tool off.
 
     **Validated by merging, not by field.** A body naming only ``config`` has to be parsed by
@@ -125,7 +128,7 @@ async def patch_tool(tool_id: uuid.UUID, payload: ToolPatch, session: SessionDep
     switch ``to_agent`` reads to drop a tool before any agent's model is bound.
     """
     repo = ToolRepository(session)
-    row = await repo.get(tool_id)
+    row = await repo.get(tool_id, workspace_id=workspace.id)
     if row is None:
         raise ApiError(status.HTTP_404_NOT_FOUND, ErrorCode.TOOL_NOT_FOUND, TOOL_NOT_FOUND)
 
@@ -164,8 +167,7 @@ async def patch_tool(tool_id: uuid.UUID, payload: ToolPatch, session: SessionDep
     try:
         await session.commit()
     except IntegrityError as exc:
-        # The name is the table's only unique column, and it is the handle every agent's
-        # tool list is written against.
+        # The name is unique per workspace.
         await session.rollback()
         raise ApiError(
             status.HTTP_409_CONFLICT,
@@ -177,9 +179,9 @@ async def patch_tool(tool_id: uuid.UUID, payload: ToolPatch, session: SessionDep
 
 
 @router.delete("/{tool_id}", status_code=status.HTTP_204_NO_CONTENT)
-async def delete_tool(tool_id: uuid.UUID, session: SessionDep) -> None:
+async def delete_tool(tool_id: uuid.UUID, session: SessionDep, workspace: WorkspaceDep) -> None:
     repo = ToolRepository(session)
-    row = await repo.get(tool_id)
+    row = await repo.get(tool_id, workspace_id=workspace.id)
     if row is None:
         raise ApiError(status.HTTP_404_NOT_FOUND, ErrorCode.TOOL_NOT_FOUND, TOOL_NOT_FOUND)
     try:
@@ -199,19 +201,10 @@ async def test_tool(
     tool_id: uuid.UUID,
     payload: ToolTestRequest,
     session: SessionDep,
+    workspace: WorkspaceDep,
 ) -> ToolTestResponse:
-    """Run the tool on its own. This is the main path for debugging a registration.
-
-    A failed call is a 200 carrying ``is_error``, not an HTTP failure: the dispatcher's
-    contract is that it reports rather than raises, and the operator asked what happens
-    when this tool is called — "it answers 500" is the answer, not an error in answering.
-
-    The context is the empty one, and this is the only caller entitled to it: there is no
-    run here. A ``transform`` tested through this route can therefore only be given inline
-    data — ``source_step`` has no history to point into — and it says so rather than
-    resolving against some other run's steps.
-    """
-    row = await ToolRepository(session).get(tool_id)
+    """Run the tool on its own. This is the main path for debugging a registration."""
+    row = await ToolRepository(session).get(tool_id, workspace_id=workspace.id)
     if row is None:
         raise ApiError(status.HTTP_404_NOT_FOUND, ErrorCode.TOOL_NOT_FOUND, TOOL_NOT_FOUND)
 
