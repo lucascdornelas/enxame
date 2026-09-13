@@ -46,6 +46,7 @@ from enxame.domain.models import (
     RunStatus,
     ToolKind,
     TriggerType,
+    WorkspaceStatus,
     validate_cron_expression,
     validate_input_schema,
     validate_timezone,
@@ -1174,3 +1175,17 @@ class TopologyOut(BaseModel):
 
     nodes: list[TopologyNode]
     edges: list[TopologyEdge]
+
+
+class WorkspaceCreate(BaseModel):
+    name: str = Field(min_length=1, max_length=128)
+    slug: str = Field(min_length=1, max_length=64, pattern=r"^[a-z0-9-]+$")
+
+
+class WorkspaceResponse(BaseModel):
+    id: uuid.UUID
+    slug: str
+    name: str
+    status: WorkspaceStatus = WorkspaceStatus.ACTIVE
+    created_at: datetime
+    updated_at: datetime

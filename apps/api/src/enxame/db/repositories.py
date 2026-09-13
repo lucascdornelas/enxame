@@ -48,10 +48,13 @@ from enxame.db.models import (
     RunStepRow,
     ToolRow,
     TriggerRow,
+    WorkspaceRow,
 )
 from enxame.domain.events import AgentEvent
 from enxame.domain.models import (
     AGENT_ARCHIVED,
+    DEFAULT_WORKSPACE_ID,
+    DEFAULT_WORKSPACE_SLUG,
     WORKER_LOST,
     Agent,
     DocumentStatus,
@@ -63,6 +66,8 @@ from enxame.domain.models import (
     ToolKind,
     Trigger,
     TriggerType,
+    Workspace,
+    WorkspaceStatus,
 )
 from enxame.domain.pricing import cost_of
 
@@ -103,6 +108,77 @@ class RunPage:
 
     rows: list[RunRow]
     has_more: bool
+
+
+def to_workspace(row: WorkspaceRow) -> Workspace:
+    return Workspace(
+        id=row.id,
+        slug=row.slug,
+        name=row.name,
+        status=WorkspaceStatus(row.status),
+        created_at=row.created_at,
+        updated_at=row.updated_at,
+    )
+
+
+class WorkspaceRepository:
+    def __init__(self, session: AsyncSession) -> None:
+        self._session = session
+
+    async def create(
+        self,
+        slug: str,
+        name: str,
+        status: WorkspaceStatus | str = WorkspaceStatus.ACTIVE,
+        workspace_id: uuid.UUID | None = None,
+    ) -> Workspace:
+        status_str = status.value if isinstance(status, WorkspaceStatus) else status
+        row = WorkspaceRow(
+            id=workspace_id or uuid.uuid4(),
+            slug=slug,
+            name=name,
+            status=status_str,
+        )
+        self._session.add(row)
+        await self._session.flush()
+        return to_workspace(row)
+
+    async def get(self, workspace_id: uuid.UUID) -> Workspace | None:
+        row = await self._session.get(WorkspaceRow, workspace_id)
+        return to_workspace(row) if row is not None else None
+
+    async def get_by_slug(self, slug: str) -> Workspace | None:
+        stmt = select(WorkspaceRow).where(WorkspaceRow.slug == slug)
+        res = await self._session.execute(stmt)
+        row = res.scalars().first()
+        return to_workspace(row) if row is not None else None
+
+    async def list(
+        self, status: WorkspaceStatus | str | None = WorkspaceStatus.ACTIVE
+    ) -> list[Workspace]:
+        stmt = select(WorkspaceRow)
+        if status is not None:
+            status_str = status.value if isinstance(status, WorkspaceStatus) else status
+            stmt = stmt.where(WorkspaceRow.status == status_str)
+        stmt = stmt.order_by(WorkspaceRow.created_at.asc())
+        res = await self._session.execute(stmt)
+        return [to_workspace(r) for r in res.scalars().all()]
+
+    async def get_default(self) -> Workspace | None:
+        ws = await self.get(DEFAULT_WORKSPACE_ID)
+        if ws is not None:
+            return ws
+        return await self.get_by_slug(DEFAULT_WORKSPACE_SLUG)
+
+    async def ensure_default(self) -> Workspace:
+        ws = await self.get_default()
+        if ws is not None:
+            return ws
+        return await self.create(
+            slug=DEFAULT_WORKSPACE_SLUG,
+            name="Default Workspace",
+            workspace_id=DEFAULT_WORKSPACE_ID,
+        )
 
 
 def to_tool(row: ToolRow) -> Tool:

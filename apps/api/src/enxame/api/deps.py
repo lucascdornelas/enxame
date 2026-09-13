@@ -8,14 +8,18 @@ request, and neither failure is visible until the pool is empty.
 
 from __future__ import annotations
 
+import uuid
 from collections.abc import AsyncIterator
 from typing import Annotated
 
-from fastapi import Depends
+from fastapi import Depends, Header, Request
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from enxame.adapters.redis_bus import RedisEventBus
+from enxame.api.errors import ApiError
 from enxame.db.base import get_session_factory
+from enxame.db.repositories import WorkspaceRepository
+from enxame.domain.models import Workspace, WorkspaceStatus
 
 
 async def get_session() -> AsyncIterator[AsyncSession]:
@@ -50,3 +54,42 @@ async def get_bus() -> AsyncIterator[RedisEventBus]:
 # is the spelling FastAPI documents for saying the same thing once.
 SessionDep = Annotated[AsyncSession, Depends(get_session)]
 BusDep = Annotated[RedisEventBus, Depends(get_bus)]
+
+
+async def get_current_workspace(
+    request: Request,
+    session: SessionDep,
+    x_workspace_id: Annotated[str | None, Header(alias="X-Workspace-ID")] = None,
+) -> Workspace:
+    """Resolve the active workspace from header or fall back to default."""
+    repo = WorkspaceRepository(session)
+    if not x_workspace_id or x_workspace_id.strip() == "":
+        ws = await repo.get_default()
+        if ws is None:
+            ws = await repo.ensure_default()
+        request.state.workspace = ws
+        return ws
+
+    try:
+        ws_id = uuid.UUID(x_workspace_id)
+        ws = await repo.get(ws_id)
+    except ValueError:
+        ws = await repo.get_by_slug(x_workspace_id)
+
+    if ws is None:
+        raise ApiError(
+            status_code=404,
+            message=f"Workspace '{x_workspace_id}' not found",
+            code="workspace_not_found",
+        )
+    if ws.status == WorkspaceStatus.SUSPENDED:
+        raise ApiError(
+            status_code=403,
+            message=f"Workspace '{ws.slug}' is suspended",
+            code="workspace_suspended",
+        )
+    request.state.workspace = ws
+    return ws
+
+
+WorkspaceDep = Annotated[Workspace, Depends(get_current_workspace)]

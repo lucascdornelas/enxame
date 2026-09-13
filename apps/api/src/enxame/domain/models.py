@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import secrets
+import uuid
 from collections.abc import Sequence
 from datetime import datetime
 from enum import StrEnum
@@ -10,6 +11,23 @@ from zoneinfo import ZoneInfo
 import jmespath
 from croniter import croniter
 from pydantic import BaseModel, Field, field_validator, model_validator
+
+DEFAULT_WORKSPACE_ID = uuid.UUID("00000000-0000-0000-0000-000000000001")
+DEFAULT_WORKSPACE_SLUG = "default"
+
+
+class WorkspaceStatus(StrEnum):
+    ACTIVE = "active"
+    SUSPENDED = "suspended"
+
+
+class Workspace(BaseModel):
+    id: uuid.UUID
+    slug: str
+    name: str
+    status: WorkspaceStatus = WorkspaceStatus.ACTIVE
+    created_at: datetime
+    updated_at: datetime
 
 
 class ToolKind(StrEnum):
