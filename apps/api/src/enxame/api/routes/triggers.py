@@ -32,7 +32,7 @@ from fastapi import APIRouter, status
 from fastapi.concurrency import run_in_threadpool
 from sqlalchemy.exc import IntegrityError
 
-from enxame.api.deps import SessionDep
+from enxame.api.deps import SessionDep, WorkspaceDep
 from enxame.api.errors import ApiError, ErrorCode
 from enxame.api.routes.agents import AGENT_NOT_ACTIVE, AGENT_NOT_FOUND, enqueue_run
 from enxame.api.schemas import (
@@ -102,32 +102,28 @@ def _first_run_at(payload: TriggerCreate) -> datetime | None:
 
 
 @router.get("", response_model=TriggerList)
-async def list_triggers(session: SessionDep, agent_id: uuid.UUID | None = None) -> TriggerList:
-    """Every trigger, newest first, optionally only one agent's. Uncapped, like the tools.
-
-    Triggers only appear when a human registers one, so this list grows at human speed —
-    unlike runs, where the cap exists. A cap without a cursor here would hide the oldest
-    trigger from the page an operator uses to find it.
-    """
-    rows = await TriggerRepository(session).list(agent_id)
+async def list_triggers(
+    session: SessionDep, workspace: WorkspaceDep, agent_id: uuid.UUID | None = None
+) -> TriggerList:
+    """Every trigger, newest first, optionally only one agent's. Uncapped, like the tools."""
+    rows = await TriggerRepository(session).list(agent_id, workspace_id=workspace.id)
     return TriggerList(items=[_out(row) for row in rows])
 
 
 @router.post("", response_model=TriggerCreated, status_code=status.HTTP_201_CREATED)
-async def create_trigger(payload: TriggerCreate, session: SessionDep) -> TriggerCreated:
+async def create_trigger(
+    payload: TriggerCreate, session: SessionDep, workspace: WorkspaceDep
+) -> TriggerCreated:
     """Register a trigger. A webhook gets its token here, and this is the only time it is shown."""
     repo = TriggerRepository(session)
     agents = AgentRepository(session)
-    if await agents.get_row(payload.agent_id) is None:
-        # Checked rather than left to the foreign key: an ``IntegrityError`` does not carry
-        # which constraint refused in any form this layer can read, so the handler below
-        # would answer with the wrong sentence.
+    if await agents.get_row(payload.agent_id, workspace_id=workspace.id) is None:
         raise ApiError(
             status.HTTP_422_UNPROCESSABLE_CONTENT, ErrorCode.AGENT_NOT_FOUND, AGENT_NOT_FOUND
         )
     if (
         payload.source_agent_id is not None
-        and await agents.get_row(payload.source_agent_id) is None
+        and await agents.get_row(payload.source_agent_id, workspace_id=workspace.id) is None
     ):
         raise ApiError(
             status.HTTP_422_UNPROCESSABLE_CONTENT,
@@ -144,13 +140,11 @@ async def create_trigger(payload: TriggerCreate, session: SessionDep) -> Trigger
     token = new_webhook_token() if payload.type is TriggerType.WEBHOOK else None
     on_status = payload.on_status
     if payload.type is TriggerType.AGENT_COMPLETION and on_status is None:
-        # The default the design states (§4.4). Applied here rather than as a column default
-        # so that the stored row says what it does: a reader of the table should not have to
-        # know which nulls mean "succeeded" and which mean "not applicable".
         on_status = [RunStatus.SUCCEEDED]
 
     try:
         row = await repo.create(
+            workspace_id=workspace.id,
             name=payload.name,
             type=str(payload.type),
             agent_id=payload.agent_id,
@@ -178,8 +172,10 @@ async def create_trigger(payload: TriggerCreate, session: SessionDep) -> Trigger
 
 
 @router.get("/{trigger_id}", response_model=TriggerOut)
-async def get_trigger(trigger_id: uuid.UUID, session: SessionDep) -> TriggerOut:
-    row = await TriggerRepository(session).get(trigger_id)
+async def get_trigger(
+    trigger_id: uuid.UUID, session: SessionDep, workspace: WorkspaceDep
+) -> TriggerOut:
+    row = await TriggerRepository(session).get(trigger_id, workspace_id=workspace.id)
     if row is None:
         raise ApiError(status.HTTP_404_NOT_FOUND, ErrorCode.TRIGGER_NOT_FOUND, TRIGGER_NOT_FOUND)
     return _out(row)
@@ -187,11 +183,14 @@ async def get_trigger(trigger_id: uuid.UUID, session: SessionDep) -> TriggerOut:
 
 @router.patch("/{trigger_id}", response_model=TriggerOut)
 async def patch_trigger(
-    trigger_id: uuid.UUID, payload: TriggerPatch, session: SessionDep
+    trigger_id: uuid.UUID,
+    payload: TriggerPatch,
+    session: SessionDep,
+    workspace: WorkspaceDep,
 ) -> TriggerOut:
     """Change what may be changed. Absent fields are left alone; ``null`` clears one."""
     repo = TriggerRepository(session)
-    row = await repo.get(trigger_id)
+    row = await repo.get(trigger_id, workspace_id=workspace.id)
     if row is None:
         raise ApiError(status.HTTP_404_NOT_FOUND, ErrorCode.TRIGGER_NOT_FOUND, TRIGGER_NOT_FOUND)
 
@@ -220,7 +219,9 @@ async def patch_trigger(
 
 
 @router.delete("/{trigger_id}", status_code=status.HTTP_204_NO_CONTENT)
-async def delete_trigger(trigger_id: uuid.UUID, session: SessionDep) -> None:
+async def delete_trigger(
+    trigger_id: uuid.UUID, session: SessionDep, workspace: WorkspaceDep
+) -> None:
     """Remove a trigger. The runs it produced stay, with ``trigger_id`` set to null.
 
     ``ON DELETE SET NULL`` rather than ``CASCADE`` (see the migration): deleting a trigger
@@ -228,7 +229,7 @@ async def delete_trigger(trigger_id: uuid.UUID, session: SessionDep) -> None:
     deleting things to make it stop.
     """
     repo = TriggerRepository(session)
-    row = await repo.get(trigger_id)
+    row = await repo.get(trigger_id, workspace_id=workspace.id)
     if row is None:
         raise ApiError(status.HTTP_404_NOT_FOUND, ErrorCode.TRIGGER_NOT_FOUND, TRIGGER_NOT_FOUND)
     await repo.delete(row)
@@ -237,7 +238,10 @@ async def delete_trigger(trigger_id: uuid.UUID, session: SessionDep) -> None:
 
 @router.post("/{trigger_id}/fire", status_code=status.HTTP_202_ACCEPTED)
 async def fire_trigger(
-    trigger_id: uuid.UUID, payload: TriggerFire, session: SessionDep
+    trigger_id: uuid.UUID,
+    payload: TriggerFire,
+    session: SessionDep,
+    workspace: WorkspaceDep,
 ) -> dict[str, str]:
     """Fire a trigger now, with a payload of the operator's choosing (F2.3).
 
@@ -248,7 +252,7 @@ async def fire_trigger(
     No idempotency key. This is a human pressing a button and meaning it; deduplicating two
     presses onto one run would make "run it again" impossible.
     """
-    row = await TriggerRepository(session).get(trigger_id)
+    row = await TriggerRepository(session).get(trigger_id, workspace_id=workspace.id)
     if row is None:
         raise ApiError(status.HTTP_404_NOT_FOUND, ErrorCode.TRIGGER_NOT_FOUND, TRIGGER_NOT_FOUND)
 
@@ -269,19 +273,12 @@ async def fire_trigger(
 
 
 @router.post("/{trigger_id}/token", response_model=TriggerTokenOut)
-async def regenerate_token(trigger_id: uuid.UUID, session: SessionDep) -> TriggerTokenOut:
-    """Issue a new token and invalidate the old one.
-
-    The mitigation the design's decision requires. Putting the credential in the URL (§4.4)
-    means it travels through access logs, reverse proxies, browser history and ``Referer``
-    headers — so a leak is a question of when, and a secret that cannot be rotated stops
-    being a secret the first time it happens.
-
-    Destructive by design: every sender configured with the old URL starts receiving 404s
-    the moment this returns. That is the point of it.
-    """
+async def regenerate_token(
+    trigger_id: uuid.UUID, session: SessionDep, workspace: WorkspaceDep
+) -> TriggerTokenOut:
+    """Issue a new token and invalidate the old one."""
     repo = TriggerRepository(session)
-    row = await repo.get(trigger_id)
+    row = await repo.get(trigger_id, workspace_id=workspace.id)
     if row is None:
         raise ApiError(status.HTTP_404_NOT_FOUND, ErrorCode.TRIGGER_NOT_FOUND, TRIGGER_NOT_FOUND)
     if row.type != str(TriggerType.WEBHOOK):

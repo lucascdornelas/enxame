@@ -59,7 +59,7 @@ from fastapi.concurrency import run_in_threadpool
 from sqlalchemy.ext.asyncio import AsyncSession
 from sse_starlette.sse import EventSourceResponse
 
-from enxame.api.deps import BusDep, SessionDep
+from enxame.api.deps import BusDep, SessionDep, WorkspaceDep
 from enxame.api.errors import ApiError, ErrorCode
 from enxame.api.pagination import decode_cursor, encode_cursor
 from enxame.api.schemas import RunList, RunOut, RunStatusOut, RunStepOut
@@ -318,6 +318,7 @@ async def run_event_stream(
 @router.get("", response_model=RunList)
 async def list_runs(
     session: SessionDep,
+    workspace: WorkspaceDep,
     agent_id: uuid.UUID | None = None,
     cursor: str | None = None,
     limit: int = Query(default=RUN_LIST_LIMIT, ge=1, le=MAX_RUN_PAGE),
@@ -349,7 +350,9 @@ async def list_runs(
                 "cursor is not one this API issued",
             )
 
-    page = await RunRepository(session).list(agent_id, after, limit)
+    page = await RunRepository(session).list(
+        agent_id=agent_id, after=after, limit=limit, workspace_id=workspace.id
+    )
     return RunList(
         items=[_out(row) for row in page.rows],
         # From the last row of *this* page, so the next request resumes at the row after it.
@@ -363,7 +366,7 @@ async def list_runs(
 
 
 @router.get("/{run_id}", response_model=RunOut)
-async def get_run(run_id: uuid.UUID, session: SessionDep) -> RunOut:
+async def get_run(run_id: uuid.UUID, session: SessionDep, workspace: WorkspaceDep) -> RunOut:
     """One run and every step it recorded.
 
     Uncapped, and that is a decision rather than an oversight. This is the timeline an
@@ -375,7 +378,7 @@ async def get_run(run_id: uuid.UUID, session: SessionDep) -> RunOut:
     stops being true it is the payload that needs a limit, not the count.
     """
     repo = RunRepository(session)
-    row = await repo.get(run_id)
+    row = await repo.get(run_id, workspace_id=workspace.id)
     if row is None:
         raise ApiError(status.HTTP_404_NOT_FOUND, ErrorCode.RUN_NOT_FOUND, RUN_NOT_FOUND)
     return _out(row, [_step_out(step) for step in await repo.list_steps(run_id)])
@@ -399,7 +402,7 @@ def revoke_task(task_id: str) -> None:
 
 
 @router.post("/{run_id}/cancel", response_model=RunOut)
-async def cancel_run(run_id: uuid.UUID, session: SessionDep) -> RunOut:
+async def cancel_run(run_id: uuid.UUID, session: SessionDep, workspace: WorkspaceDep) -> RunOut:
     """Stop a run that has not finished (§6.1).
 
     **The row moves first, then the worker is told.** The transition is conditional on the
@@ -418,7 +421,7 @@ async def cancel_run(run_id: uuid.UUID, session: SessionDep) -> RunOut:
     handle to look up and no window where a run exists without one.
     """
     repo = RunRepository(session)
-    row = await repo.get(run_id)
+    row = await repo.get(run_id, workspace_id=workspace.id)
     if row is None:
         raise ApiError(status.HTTP_404_NOT_FOUND, ErrorCode.RUN_NOT_FOUND, RUN_NOT_FOUND)
 

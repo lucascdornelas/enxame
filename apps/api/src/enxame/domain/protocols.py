@@ -38,6 +38,7 @@ class ToolContext:
     """
 
     run_id: str | None = None
+    workspace_id: str | None = None
 
 
 @runtime_checkable

@@ -244,7 +244,7 @@ async def test_add_step_appends_the_event_and_commits_it() -> None:
 
     await store.add_step(str(RUN_ID), sample_event())
 
-    assert session.calls == ["scalars", "commit"]
+    assert session.calls == ["get", "scalars", "commit"]
 
 
 async def test_add_step_answers_the_ordinal_and_the_key_the_insert_assigned() -> None:

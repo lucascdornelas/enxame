@@ -405,7 +405,7 @@ class LangGraphRuntime:
             agent,
             model,
             self._dispatcher,
-            ToolContext(run_id=self._run_id),
+            ToolContext(run_id=self._run_id, workspace_id=str(agent.workspace_id)),
             searcher=self._searcher,
             # Only a coordinator is handed one, and handing it ``self`` is what makes a
             # delegation a nested traversal of this runtime rather than a second object with

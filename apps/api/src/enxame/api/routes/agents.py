@@ -667,7 +667,11 @@ async def run_agent(
             status.HTTP_409_CONFLICT, ErrorCode.AGENT_NOT_ACTIVE, refusal_for(agent.status)
         )
 
-    run = await RunRepository(session).create(agent_id, payload.input)
+    run = await RunRepository(session).create(
+        agent_id=agent_id,
+        input_text=payload.input,
+        workspace_id=workspace.id,
+    )
     await session.commit()
 
     try:

@@ -17,7 +17,7 @@ from decimal import Decimal
 
 from fastapi import APIRouter, status
 
-from enxame.api.deps import SessionDep
+from enxame.api.deps import SessionDep, WorkspaceDep
 from enxame.api.errors import ApiError, ErrorCode
 from enxame.api.schemas import AgentUsageOut, OverviewOut, OverviewTotals
 from enxame.db.repositories import AgentRepository
@@ -31,16 +31,10 @@ ALL_STATUSES = tuple(str(value) for value in RunStatus)
 
 
 @router.get("/overview", response_model=OverviewOut)
-async def overview(session: SessionDep, month: str | None = None) -> OverviewOut:
-    """Every agent's month: runs by status, tokens, cost, and the ceiling beside it.
-
-    ``month`` is ``YYYY-MM`` and defaults to the current one. A value that is not a month is
-    refused rather than answered for today — a screen quietly showing figures for a period
-    nobody asked about is worse than an error.
-
-    Archived agents are included. This is the record of what happened, not the catalogue of
-    what can be used, and an agent archived halfway through a month spent what it spent.
-    """
+async def overview(
+    session: SessionDep, workspace: WorkspaceDep, month: str | None = None
+) -> OverviewOut:
+    """Every agent's month: runs by status, tokens, cost, and the ceiling beside it."""
     label = month or month_window(datetime.now(UTC))[0]
     try:
         start, end = window_for(label)
@@ -50,8 +44,8 @@ async def overview(session: SessionDep, month: str | None = None) -> OverviewOut
         ) from exc
 
     repo = AgentRepository(session)
-    agents = await repo.list(include_archived=True)
-    usage = await repo.usage_by_agent(start, end)
+    agents = await repo.list(workspace_id=workspace.id, include_archived=True)
+    usage = await repo.usage_by_agent(start, end, workspace_id=workspace.id)
 
     by_agent: dict[str, dict[str, object]] = {}
     for row in usage:

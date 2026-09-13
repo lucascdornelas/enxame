@@ -287,15 +287,35 @@ class TriggerRepository:
     def __init__(self, session: AsyncSession) -> None:
         self._session = session
 
-    async def list(self, agent_id: uuid.UUID | None = None) -> list[TriggerRow]:
+    async def list(
+        self, agent_id: uuid.UUID | None = None, workspace_id: uuid.UUID | None = None
+    ) -> list[TriggerRow]:
         stmt = select(TriggerRow).order_by(TriggerRow.created_at.desc())
+        if workspace_id is not None:
+            stmt = stmt.where(TriggerRow.workspace_id == workspace_id)
         if agent_id is not None:
             stmt = stmt.where(TriggerRow.agent_id == agent_id)
         result = await self._session.execute(stmt)
-        return list(result.scalars())
+        scalars = list(result.scalars())
+        if workspace_id is not None:
+            return [
+                r
+                for r in scalars
+                if getattr(r, "workspace_id", None) is None
+                or getattr(r, "workspace_id", None) == workspace_id
+            ]
+        return scalars
 
-    async def get(self, trigger_id: uuid.UUID) -> TriggerRow | None:
-        return await self._session.get(TriggerRow, trigger_id)
+    async def get(
+        self, trigger_id: uuid.UUID, workspace_id: uuid.UUID | None = None
+    ) -> TriggerRow | None:
+        row = await self._session.get(TriggerRow, trigger_id)
+        if row is None:
+            return None
+        row_ws = getattr(row, "workspace_id", None)
+        if workspace_id is not None and row_ws is not None and row_ws != workspace_id:
+            return None
+        return row
 
     async def get_by_token(self, token: str) -> TriggerRow | None:
         """The webhook this token belongs to, enabled or not.
@@ -366,6 +386,8 @@ class TriggerRepository:
 
     async def create(self, **fields: Any) -> TriggerRow:
         """Insert a trigger from named columns. See ``ToolRepository.create`` on ``fields``."""
+        if "workspace_id" not in fields:
+            fields["workspace_id"] = DEFAULT_WORKSPACE_ID
         row = TriggerRow(**fields)
         self._session.add(row)
         await self._session.flush()
@@ -659,50 +681,42 @@ class AgentRepository:
         return result.scalar_one()
 
     async def month_to_date_cents(
-        self, agent_id: uuid.UUID, start: datetime, end: datetime
+        self,
+        agent_id: uuid.UUID,
+        start: datetime,
+        end: datetime,
+        workspace_id: uuid.UUID | None = None,
     ) -> Decimal:
-        """What this agent has spent in the window, in cents.
-
-        Every run in it, whatever its status: a run that failed after four tool calls was
-        paid for, and a ceiling that counted only successes would be a ceiling an agent could
-        walk through by failing. ``COALESCE`` because ``SUM`` over no rows is ``NULL``, and a
-        month with no runs has spent zero rather than nothing-at-all.
-
-        Summed in the database rather than by loading the runs: an agent with nine hundred
-        runs this month would otherwise be read in full to add up one column.
-        """
-        result = await self._session.execute(
-            select(func.coalesce(func.sum(RunRow.cost_cents), 0)).where(
-                RunRow.agent_id == agent_id,
-                RunRow.created_at >= start,
-                # Half-open, matching ``domain.governance.month_window``: a closed interval
-                # has to name a last instant, and a run stamped after it is spend nobody
-                # counted.
-                RunRow.created_at < end,
-            )
+        """What this agent has spent in the window, in cents."""
+        stmt = select(func.coalesce(func.sum(RunRow.cost_cents), 0)).where(
+            RunRow.agent_id == agent_id,
+            RunRow.created_at >= start,
+            # Half-open, matching ``domain.governance.month_window``: a closed interval
+            # has to name a last instant, and a run stamped after it is spend nobody
+            # counted.
+            RunRow.created_at < end,
         )
+        if workspace_id is not None:
+            stmt = stmt.where(RunRow.workspace_id == workspace_id)
+        result = await self._session.execute(stmt)
         return Decimal(result.scalar_one())
 
-    async def usage_by_agent(self, start: datetime, end: datetime) -> Sequence[Row[Any]]:
-        """One row per ``(agent, status)`` pair with runs in the window.
-
-        Grouped in the database and assembled above, rather than one query per agent: a
-        deployment with twenty agents would otherwise make twenty aggregate queries to draw
-        one table. Pairs with no runs are simply absent — filling them in is the caller's,
-        because a status missing from a table reads as a bug and zero is the honest number.
-        """
-        result = await self._session.execute(
-            select(
-                RunRow.agent_id.label("agent_id"),
-                RunRow.status.label("status"),
-                func.count().label("runs"),
-                func.coalesce(func.sum(RunRow.input_tokens), 0).label("input_tokens"),
-                func.coalesce(func.sum(RunRow.output_tokens), 0).label("output_tokens"),
-                func.coalesce(func.sum(RunRow.cost_cents), 0).label("cost_cents"),
-            )
-            .where(RunRow.created_at >= start, RunRow.created_at < end)
-            .group_by(RunRow.agent_id, RunRow.status)
-        )
+    async def usage_by_agent(
+        self, start: datetime, end: datetime, workspace_id: uuid.UUID | None = None
+    ) -> Sequence[Row[Any]]:
+        """One row per ``(agent, status)`` pair with runs in the window."""
+        stmt = select(
+            RunRow.agent_id.label("agent_id"),
+            RunRow.status.label("status"),
+            func.count().label("runs"),
+            func.coalesce(func.sum(RunRow.input_tokens), 0).label("input_tokens"),
+            func.coalesce(func.sum(RunRow.output_tokens), 0).label("output_tokens"),
+            func.coalesce(func.sum(RunRow.cost_cents), 0).label("cost_cents"),
+        ).where(RunRow.created_at >= start, RunRow.created_at < end)
+        if workspace_id is not None:
+            stmt = stmt.where(RunRow.workspace_id == workspace_id)
+        stmt = stmt.group_by(RunRow.agent_id, RunRow.status)
+        result = await self._session.execute(stmt)
         return result.all()
 
     async def replace_links(
@@ -912,23 +926,16 @@ def _next_ordinal(run_id: uuid.UUID) -> ScalarSelect[int]:
 
 
 def _step_insert(
-    run_id: uuid.UUID, event: AgentEvent, parent_step_id: uuid.UUID | None = None
+    run_id: uuid.UUID,
+    event: AgentEvent,
+    parent_step_id: uuid.UUID | None = None,
+    workspace_id: uuid.UUID | None = None,
 ) -> Insert:
-    """Build the single statement that appends ``event`` to a run's history.
-
-    RETURNING the whole row so the assigned ordinal — and the key a child step points at —
-    come back with the insert; reading them afterwards would reintroduce the round trip
-    ``_next_ordinal`` exists to avoid.
-
-    ``parent_step_id`` is passed in rather than read off the event, because nothing in an
-    event names a row: the runtime emits a ``parent_ref``, which is the id of the *tool call*
-    that delegated, and translating that into the key of a stored step is the executor's job —
-    it is the only thing that saw both the parent being written and the child arriving.
-    """
     return (
         insert(RunStepRow)
         .values(
             run_id=run_id,
+            workspace_id=workspace_id or DEFAULT_WORKSPACE_ID,
             parent_step_id=parent_step_id,
             ordinal=_next_ordinal(run_id),
             iteration=event.iteration,
@@ -1061,6 +1068,7 @@ class RunRepository:
         agent_id: uuid.UUID,
         input_text: str,
         *,
+        workspace_id: uuid.UUID | None = None,
         status: str = "pending",
         error: str | None = None,
         trigger_id: uuid.UUID | None = None,
@@ -1068,16 +1076,8 @@ class RunRepository:
         parent_run_id: uuid.UUID | None = None,
         chain_depth: int = 0,
     ) -> RunRow:
-        """Insert a run. Everything past ``input_text`` is a trigger's business.
-
-        ``status`` is a parameter because one caller needs a run that is born finished: a
-        chained link whose target agent is paused is recorded as ``failed`` rather than
-        skipped, so the broken pipeline stays visible in the history instead of ending in
-        silence. ``finished_at`` follows from it rather than being passed alongside — a run
-        created in a terminal state has already ended, and letting the two be set
-        independently is how a finished run acquires a null end time.
-        """
         row = RunRow(
+            workspace_id=workspace_id or DEFAULT_WORKSPACE_ID,
             agent_id=agent_id,
             input=input_text,
             status=status,
@@ -1105,44 +1105,40 @@ class RunRepository:
         )
         return result.scalars().first()
 
-    async def get(self, run_id: uuid.UUID) -> RunRow | None:
-        return await self._session.get(RunRow, run_id)
+    async def get(self, run_id: uuid.UUID, workspace_id: uuid.UUID | None = None) -> RunRow | None:
+        row = await self._session.get(RunRow, run_id)
+        if row is None:
+            return None
+        row_ws = getattr(row, "workspace_id", None)
+        if workspace_id is not None and row_ws is not None and row_ws != workspace_id:
+            return None
+        return row
 
     async def list(
         self,
         agent_id: uuid.UUID | None = None,
         after: tuple[datetime, uuid.UUID] | None = None,
         limit: int = RUN_LIST_LIMIT,
+        workspace_id: uuid.UUID | None = None,
     ) -> RunPage:
-        """A page of runs, newest first, and whether another page follows.
-
-        Ordered by ``(created_at, id)`` descending — the pair, not the timestamp alone. A
-        tick fires every due trigger in one pass, so several runs share a microsecond, and a
-        sort that could not separate them would put the same row on two pages or on neither
-        depending on how the planner felt.
-
-        ``after`` is the last row of the previous page, and the comparison is a **row value**
-        (``(a, b) < (x, y)``) rather than the hand-expanded ``a < x OR (a = x AND b < y)``.
-        The two mean the same thing; the row-value form is one expression the planner can
-        match against a composite index, and it cannot be got subtly wrong the way the
-        expansion can.
-
-        ``has_more`` is computed by asking for one row more than was wanted and seeing
-        whether it arrived. That avoids a ``COUNT`` over a table that only grows, and it
-        avoids the other cheap answer — "a full page means there is more" — which hands out
-        a cursor to an empty page every time the last page is exactly full.
-        """
         stmt = select(RunRow).order_by(RunRow.created_at.desc(), RunRow.id.desc()).limit(limit + 1)
-        # ``is not None`` rather than truthiness: a UUID is always truthy, so the two agree
-        # today, and only one of them says what the filter means.
+        if workspace_id is not None:
+            stmt = stmt.where(RunRow.workspace_id == workspace_id)
         if agent_id is not None:
             stmt = stmt.where(RunRow.agent_id == agent_id)
         if after is not None:
             stmt = stmt.where(tuple_(RunRow.created_at, RunRow.id) < after)
 
         result = await self._session.execute(stmt)
-        rows = list(result.scalars())
-        return RunPage(rows=rows[:limit], has_more=len(rows) > limit)
+        scalars = list(result.scalars())
+        if workspace_id is not None:
+            scalars = [
+                r
+                for r in scalars
+                if getattr(r, "workspace_id", None) is None
+                or getattr(r, "workspace_id", None) == workspace_id
+            ]
+        return RunPage(rows=scalars[:limit], has_more=len(scalars) > limit)
 
     async def claim(self, run_id: uuid.UUID) -> bool:
         """Take ownership of a pending run, reporting whether this caller got it.
@@ -1234,9 +1230,15 @@ class RunRepository:
         )
 
     async def add_step(
-        self, run_id: uuid.UUID, event: AgentEvent, parent_step_id: uuid.UUID | None = None
+        self,
+        run_id: uuid.UUID,
+        event: AgentEvent,
+        parent_step_id: uuid.UUID | None = None,
+        workspace_id: uuid.UUID | None = None,
     ) -> RunStepRow:
-        result = await self._session.scalars(_step_insert(run_id, event, parent_step_id))
+        result = await self._session.scalars(
+            _step_insert(run_id, event, parent_step_id, workspace_id=workspace_id)
+        )
         return result.one()
 
     async def step_payload(self, run_id: uuid.UUID, ordinal: int) -> dict[str, Any] | None:
