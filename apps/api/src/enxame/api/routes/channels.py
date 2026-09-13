@@ -19,12 +19,24 @@ router = APIRouter(prefix="/channels", tags=["channels"])
 
 
 def _mask_credentials(creds: dict[str, Any]) -> dict[str, Any]:
+    """Every credential a channel holds, replaced by a placeholder on the way out.
+
+    A denylist rather than an allowlist of safe fields, which is the weaker shape and worth
+    knowing about: a credential added to ``CHANNEL_CREDENTIALS_MAP`` without being added here
+    is served in cleartext. ``test_api_channels`` pins each name, so the failure is at least
+    a test away rather than a leak away.
+    """
     masked = dict(creds)
     for secret_key in (
         "access_token",
         "api_token",
+        # The Meta app secret and Telegram's shared token authenticate *inbound* webhooks
+        # rather than outbound calls, which is exactly why they are easy to forget here and
+        # exactly why leaking one is worse: it lets anybody forge a delivery.
+        "app_secret",
         "bot_token",
         "client_secret",
+        "secret_token",
         "webhook_signing_secret",
         "verify_token",
     ):

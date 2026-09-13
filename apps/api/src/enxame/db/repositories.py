@@ -33,6 +33,7 @@ from sqlalchemy import (
     tuple_,
     update,
 )
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -47,6 +48,8 @@ from enxame.db.models import (
     KnowledgeBaseRow,
     RunRow,
     RunStepRow,
+    ThreadMessageRow,
+    ThreadRow,
     ToolRow,
     TriggerRow,
     WorkspaceRow,
@@ -65,8 +68,13 @@ from enxame.domain.models import (
     DocumentStatus,
     Hit,
     KnowledgeBaseRef,
+    MessageDirection,
+    MessageRole,
     RunStatus,
     Subagent,
+    Thread,
+    ThreadMessage,
+    ThreadStatus,
     Tool,
     ToolKind,
     Trigger,
@@ -276,6 +284,36 @@ def to_channel(row: ChannelRow) -> Channel:
     )
 
 
+def to_thread(row: ThreadRow) -> Thread:
+    return Thread(
+        id=row.id,
+        workspace_id=row.workspace_id,
+        channel_id=row.channel_id,
+        external_contact_id=row.external_contact_id,
+        contact_metadata=row.contact_metadata or {},
+        status=ThreadStatus(row.status),
+        last_message_at=row.last_message_at,
+        created_at=row.created_at,
+        updated_at=row.updated_at,
+    )
+
+
+def to_thread_message(row: ThreadMessageRow) -> ThreadMessage:
+    return ThreadMessage(
+        id=row.id,
+        thread_id=row.thread_id,
+        workspace_id=row.workspace_id,
+        channel_id=row.channel_id,
+        direction=MessageDirection(row.direction),
+        external_message_id=row.external_message_id,
+        role=MessageRole(row.role),
+        content=row.content,
+        media_urls=row.media_urls or [],
+        run_id=row.run_id,
+        created_at=row.created_at,
+    )
+
+
 def to_trigger(row: TriggerRow) -> Trigger:
     """A stored trigger as the domain sees it.
 
@@ -334,6 +372,177 @@ class ChannelRepository:
 
     async def delete(self, row: ChannelRow) -> None:
         await self._session.delete(row)
+
+
+class ThreadRepository:
+    """Conversations with external contacts, and the turns inside them.
+
+    Two uniqueness rules define this repository, and both are enforced by the database
+    rather than by a read before the write: one thread per ``(channel, contact)``, one
+    message per ``(channel, external_message_id)``. A ``SELECT`` first would be check-then-act
+    and would lose the race against a simultaneous redelivery — which is the case
+    deduplication exists for, not an edge of it. Both methods below therefore insert into a
+    ``SAVEPOINT``, let the constraint decide, and re-read on conflict. Same verdict-from-the-
+    index discipline as ``services.trigger_firing``.
+
+    The savepoint is what makes the recovery possible at all. PostgreSQL fails every further
+    statement in an aborted transaction, so without ``begin_nested`` the conflict would poison
+    the caller's whole unit of work — including the ``INSERT`` of the thread this message
+    belongs to, which may be uncommitted in the same transaction.
+    """
+
+    def __init__(self, session: AsyncSession) -> None:
+        self._session = session
+
+    async def get_or_create(
+        self,
+        *,
+        channel_id: uuid.UUID,
+        external_contact_id: str,
+        workspace_id: uuid.UUID,
+        contact_metadata: dict[str, Any] | None = None,
+    ) -> ThreadRow:
+        """The contact's thread on this channel, created if this is their first message.
+
+        ``contact_metadata`` is merged rather than replaced: each vendor sends whichever
+        fields it has to hand on a given delivery, so overwriting would let a payload that
+        omits the display name erase one an earlier payload supplied.
+        """
+        row = await self._find_thread(channel_id, external_contact_id)
+        if row is not None:
+            return self._merge_metadata(row, contact_metadata)
+
+        row = ThreadRow(
+            workspace_id=workspace_id,
+            channel_id=channel_id,
+            external_contact_id=external_contact_id,
+            contact_metadata=contact_metadata or {},
+            status=str(ThreadStatus.OPEN),
+            last_message_at=datetime.now(UTC),
+        )
+        try:
+            async with self._session.begin_nested():
+                self._session.add(row)
+                await self._session.flush()
+        except IntegrityError:
+            # Somebody else created this contact's thread between the read and the insert.
+            # Their row is as good as the one we wanted.
+            existing = await self._find_thread(channel_id, external_contact_id)
+            if existing is None:
+                raise
+            return self._merge_metadata(existing, contact_metadata)
+        return row
+
+    async def _find_thread(
+        self, channel_id: uuid.UUID, external_contact_id: str
+    ) -> ThreadRow | None:
+        result = await self._session.execute(
+            select(ThreadRow).where(
+                ThreadRow.channel_id == channel_id,
+                ThreadRow.external_contact_id == external_contact_id,
+            )
+        )
+        return result.scalars().first()
+
+    @staticmethod
+    def _merge_metadata(row: ThreadRow, contact_metadata: dict[str, Any] | None) -> ThreadRow:
+        if contact_metadata:
+            # ``updated_at`` is left to the column's ``onupdate=func.now()``: the database's
+            # clock is the one every other timestamp on this row comes from, and mixing in
+            # the API host's would make the two drift.
+            row.contact_metadata = {**(row.contact_metadata or {}), **contact_metadata}
+        return row
+
+    async def get(
+        self, thread_id: uuid.UUID, workspace_id: uuid.UUID | None = None
+    ) -> ThreadRow | None:
+        row = await self._session.get(ThreadRow, thread_id)
+        if row is None:
+            return None
+        if workspace_id is not None and row.workspace_id != workspace_id:
+            return None
+        return row
+
+    async def add_message(
+        self,
+        *,
+        thread_id: uuid.UUID,
+        workspace_id: uuid.UUID,
+        channel_id: uuid.UUID,
+        direction: MessageDirection | str,
+        external_message_id: str,
+        role: MessageRole | str,
+        content: str,
+        media_urls: list[str] | None = None,
+        run_id: uuid.UUID | None = None,
+    ) -> tuple[ThreadMessageRow, bool]:
+        """Record a turn. Returns the row and whether this call is what created it.
+
+        ``False`` means the constraint refused the insert because the turn was already
+        recorded — a redelivery. The caller needs the distinction because a duplicate must
+        not be queued a second time, which is the entire point of the deduplication key.
+
+        ``direction`` accepts the enum or the stored string so a caller reading a row back
+        does not have to convert twice; the column holds the string either way.
+        """
+        dir_str = direction.value if isinstance(direction, MessageDirection) else str(direction)
+        message = ThreadMessageRow(
+            thread_id=thread_id,
+            workspace_id=workspace_id,
+            channel_id=channel_id,
+            direction=dir_str,
+            external_message_id=external_message_id,
+            role=str(role),
+            content=content,
+            media_urls=media_urls or [],
+            run_id=run_id,
+        )
+        try:
+            async with self._session.begin_nested():
+                self._session.add(message)
+                await self._session.flush()
+        except IntegrityError:
+            existing = await self.find_message(channel_id, external_message_id)
+            if existing is None:
+                # The conflicting row was deleted between the insert and this read. Raised
+                # rather than papered over: answering with no row at all would be a null the
+                # caller never anticipated.
+                raise
+            return existing, False
+
+        # Written from Python's clock because no server-side default can know it: the column
+        # records when the turn arrived, not when the row was touched.
+        thread = await self._session.get(ThreadRow, thread_id)
+        if thread is not None:
+            thread.last_message_at = datetime.now(UTC)
+
+        await self._session.flush()
+        return message, True
+
+    async def find_message(
+        self, channel_id: uuid.UUID, external_message_id: str
+    ) -> ThreadMessageRow | None:
+        stmt = select(ThreadMessageRow).where(
+            ThreadMessageRow.channel_id == channel_id,
+            ThreadMessageRow.external_message_id == external_message_id,
+        )
+        result = await self._session.execute(stmt)
+        return result.scalars().first()
+
+    async def list_messages(self, thread_id: uuid.UUID, limit: int = 50) -> list[ThreadMessageRow]:
+        """The thread's turns oldest-first, which is the order a prompt needs them in.
+
+        The ceiling is a cost control as much as a page size: this list becomes an agent's
+        context, and an unbounded conversation would be an unbounded bill.
+        """
+        stmt = (
+            select(ThreadMessageRow)
+            .where(ThreadMessageRow.thread_id == thread_id)
+            .order_by(ThreadMessageRow.created_at.asc())
+            .limit(limit)
+        )
+        result = await self._session.execute(stmt)
+        return list(result.scalars())
 
 
 class TriggerRepository:

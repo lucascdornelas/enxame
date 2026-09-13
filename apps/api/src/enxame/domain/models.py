@@ -51,6 +51,11 @@ class WhatsAppCredentials(BaseModel):
     phone_number_id: str
     access_token: str
     verify_token: str
+    # The Meta app secret, which signs ``X-Hub-Signature-256``. Optional only because a
+    # channel can be registered before the secret is to hand; a channel without it accepts
+    # deliveries it cannot authenticate, and ``verify_token`` guards nothing but the
+    # handshake.
+    app_secret: str | None = None
 
 
 class TelegramCredentials(BaseModel):
@@ -89,6 +94,55 @@ class Channel(BaseModel):
     status: ChannelStatus = ChannelStatus.ACTIVE
     created_at: datetime
     updated_at: datetime
+
+
+class ThreadStatus(StrEnum):
+    OPEN = "open"
+    CLOSED = "closed"
+
+
+class MessageDirection(StrEnum):
+    INBOUND = "inbound"
+    OUTBOUND = "outbound"
+
+
+class MessageRole(StrEnum):
+    """Who spoke. Distinct from ``MessageDirection``, which is only which way it travelled.
+
+    The two agree today and will not always: an outbound message is ``assistant`` when the
+    agent wrote it and ``system`` when the platform did — a handover notice, a rate-limit
+    apology — and both leave by the same door.
+    """
+
+    USER = "user"
+    ASSISTANT = "assistant"
+    SYSTEM = "system"
+
+
+class Thread(BaseModel):
+    id: uuid.UUID
+    workspace_id: uuid.UUID
+    channel_id: uuid.UUID
+    external_contact_id: str
+    contact_metadata: dict[str, Any] = Field(default_factory=dict)
+    status: ThreadStatus = ThreadStatus.OPEN
+    last_message_at: datetime
+    created_at: datetime
+    updated_at: datetime
+
+
+class ThreadMessage(BaseModel):
+    id: uuid.UUID
+    thread_id: uuid.UUID
+    workspace_id: uuid.UUID
+    channel_id: uuid.UUID
+    direction: MessageDirection
+    external_message_id: str
+    role: MessageRole
+    content: str
+    media_urls: list[str] = Field(default_factory=list)
+    run_id: uuid.UUID | None = None
+    created_at: datetime
 
 
 class ToolKind(StrEnum):

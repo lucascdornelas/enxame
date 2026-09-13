@@ -69,6 +69,12 @@ TASK_MODULES = [
 # ``tests/unit/test_ingestion_task.py`` pins the two spellings together.
 INGEST_TASK_NAME = "enxame.ingest_document"
 
+# The turn a webhook delivery hands to a worker, named by string for the same reason — and
+# for one more: the ingress publishes it, and the ingress must not import the task module.
+# Loading the agent runtime into the web process would put a webhook's 5-second SLA behind
+# LangGraph's import time.
+PROCESS_CHANNEL_MESSAGE_TASK = "enxame.process_channel_message"
+
 # How often the beat publishes ``tick``. The tick's own work is bounded by what is due, so
 # this is the resolution of every schedule in the system: a cron expression naming a minute
 # fires within a minute of it, and nothing finer than that is expressible.

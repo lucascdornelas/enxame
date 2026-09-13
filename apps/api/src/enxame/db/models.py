@@ -262,7 +262,6 @@ class ChannelRow(Base):
         ForeignKey("workspaces.id", ondelete="CASCADE"),
         nullable=False,
         default=lambda: DEFAULT_WORKSPACE_ID,
-        index=True,
     )
     name: Mapped[str] = mapped_column(String(128), nullable=False)
     type: Mapped[str] = mapped_column(String(32), nullable=False)
@@ -280,6 +279,100 @@ class ChannelRow(Base):
     __table_args__ = (
         Index("ix_channels_workspace_type", "workspace_id", "type"),
         Index("ix_channels_workspace_id", "workspace_id", "id"),
+    )
+
+
+class ThreadRow(Base):
+    """A persistent conversation session with an external contact in a channel.
+
+    ``workspace_id`` is carried here as well as on ``channels`` rather than joined for: every
+    tenant-scoped query in the platform filters on it directly, and a thread that has to reach
+    through its channel to prove which tenant it belongs to is one join away from an isolation
+    bug on the day somebody forgets it.
+    """
+
+    __tablename__ = "threads"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=_uuid)
+    workspace_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("workspaces.id", ondelete="CASCADE"),
+        nullable=False,
+        default=lambda: DEFAULT_WORKSPACE_ID,
+        index=True,
+    )
+    # No index of its own: ``uq_threads_channel_contact`` leads with ``channel_id``, and
+    # PostgreSQL serves a lookup on a composite index's leading column from that index. A
+    # second B-tree would be written on every inbound turn and read by nothing.
+    channel_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("channels.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    external_contact_id: Mapped[str] = mapped_column(String(128), nullable=False, index=True)
+    contact_metadata: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, default=dict)
+    status: Mapped[str] = mapped_column(String(16), nullable=False, default="open")
+    last_message_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
+    )
+
+    # No index on ``workspace_id`` alone here: ``index=True`` on the column already declares
+    # ``ix_threads_workspace_id``, and repeating the name in ``__table_args__`` builds two
+    # ``Index`` objects that collide the moment anything emits DDL from the metadata.
+    __table_args__ = (
+        UniqueConstraint("channel_id", "external_contact_id", name="uq_threads_channel_contact"),
+    )
+
+
+class ThreadMessageRow(Base):
+    """An individual inbound or outbound message within a thread.
+
+    ``run_id`` is ``SET NULL`` where ``thread_id`` and ``channel_id`` are ``CASCADE``, and the
+    asymmetry is the point: deleting a channel deletes the conversations that only existed
+    inside it, but deleting a run must not delete what the contact said — the message is the
+    record of the conversation and the run is only what the platform did about it.
+    """
+
+    __tablename__ = "thread_messages"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=_uuid)
+    # Covered by ``ix_thread_messages_thread_created``, which leads with this column.
+    thread_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("threads.id", ondelete="CASCADE"), nullable=False
+    )
+    workspace_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("workspaces.id", ondelete="CASCADE"),
+        nullable=False,
+        default=lambda: DEFAULT_WORKSPACE_ID,
+        index=True,
+    )
+    # Covered by ``uq_thread_messages_channel_message``, which leads with this column — and
+    # that constraint is the deduplication key, so it is on the hottest write path there is.
+    channel_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("channels.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    direction: Mapped[str] = mapped_column(String(16), nullable=False)
+    external_message_id: Mapped[str] = mapped_column(String(256), nullable=False)
+    role: Mapped[str] = mapped_column(String(32), nullable=False)
+    content: Mapped[str] = mapped_column(Text, nullable=False)
+    media_urls: Mapped[list[str]] = mapped_column(ARRAY(Text), nullable=False, default=list)
+    run_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("runs.id", ondelete="SET NULL")
+    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+    __table_args__ = (
+        UniqueConstraint(
+            "channel_id", "external_message_id", name="uq_thread_messages_channel_message"
+        ),
+        Index("ix_thread_messages_thread_created", "thread_id", "created_at"),
     )
 
 

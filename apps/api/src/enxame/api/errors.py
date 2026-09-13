@@ -142,6 +142,15 @@ class ErrorCode(StrEnum):
     WEBHOOK_NOT_FOUND = "webhook_not_found"
     WEBHOOK_BODY_TOO_LARGE = "webhook_body_too_large"
     WEBHOOK_BODY_NOT_JSON = "webhook_body_not_json"
+    # A channel delivery whose signature does not match what the channel's own secret
+    # produces over the raw body. Answered with 401: the delivery is unauthenticated, not
+    # malformed, and a sender retrying it will get the same answer until it is signed.
+    WEBHOOK_SIGNATURE_INVALID = "webhook_signature_invalid"
+    # The Meta subscription handshake, refused. Distinct from the code above because the
+    # handshake carries no body and therefore no signature — an operator grepping for a
+    # signature fault after a failed subscription would be chasing something that cannot
+    # exist. 403 rather than 401: there is no credential to re-send, only a token to correct.
+    WEBHOOK_VERIFY_TOKEN_INVALID = "webhook_verify_token_invalid"
 
 
 class ApiError(Exception):
