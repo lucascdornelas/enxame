@@ -62,10 +62,17 @@ from sse_starlette.sse import EventSourceResponse
 from enxame.api.deps import BusDep, SessionDep, WorkspaceDep
 from enxame.api.errors import ApiError, ErrorCode
 from enxame.api.pagination import decode_cursor, encode_cursor
-from enxame.api.schemas import RunList, RunOut, RunStatusOut, RunStepOut
+from enxame.api.schemas import (
+    RunFeedbackCreate,
+    RunFeedbackOut,
+    RunList,
+    RunOut,
+    RunStatusOut,
+    RunStepOut,
+)
 from enxame.db.base import get_session_factory
-from enxame.db.models import RunRow, RunStepRow
-from enxame.db.repositories import RUN_LIST_LIMIT, RunRepository
+from enxame.db.models import RunFeedbackRow, RunRow, RunStepRow
+from enxame.db.repositories import RUN_LIST_LIMIT, RunFeedbackRepository, RunRepository
 from enxame.domain.events import AgentEvent
 from enxame.domain.models import RunStatus
 from enxame.domain.protocols import EventBus
@@ -465,3 +472,63 @@ async def stream_run(
     return EventSourceResponse(
         run_event_stream(run_id, bus, after=_resume_from(last_event_id)), ping=PING_SECONDS
     )
+
+
+def _feedback_out(row: RunFeedbackRow) -> RunFeedbackOut:
+    return RunFeedbackOut(
+        id=str(row.id),
+        workspace_id=str(row.workspace_id),
+        run_id=str(row.run_id),
+        rating=row.rating,  # type: ignore[arg-type]
+        corrected_output=row.corrected_output,
+        operator_notes=row.operator_notes,
+        created_at=row.created_at,
+        updated_at=row.updated_at,
+    )
+
+
+@router.post("/{run_id}/feedback", response_model=RunFeedbackOut)
+async def submit_feedback(
+    run_id: uuid.UUID,
+    body: RunFeedbackCreate,
+    session: SessionDep,
+    workspace: WorkspaceDep,
+) -> RunFeedbackOut:
+    """Record or update human-in-the-loop feedback and corrections for a run."""
+    run = await RunRepository(session).get(run_id, workspace_id=workspace.id)
+    if run is None:
+        raise ApiError(status.HTTP_404_NOT_FOUND, ErrorCode.RUN_NOT_FOUND, RUN_NOT_FOUND)
+
+    repo = RunFeedbackRepository(session)
+    row = await repo.upsert(
+        run_id=run_id,
+        workspace_id=workspace.id,
+        rating=body.rating,
+        corrected_output=body.corrected_output,
+        operator_notes=body.operator_notes,
+    )
+    await session.commit()
+    await session.refresh(row)
+    return _feedback_out(row)
+
+
+@router.get("/{run_id}/feedback", response_model=RunFeedbackOut)
+async def get_feedback(
+    run_id: uuid.UUID,
+    session: SessionDep,
+    workspace: WorkspaceDep,
+) -> RunFeedbackOut:
+    """Read the evaluation recorded for a run."""
+    run = await RunRepository(session).get(run_id, workspace_id=workspace.id)
+    if run is None:
+        raise ApiError(status.HTTP_404_NOT_FOUND, ErrorCode.RUN_NOT_FOUND, RUN_NOT_FOUND)
+
+    row = await RunFeedbackRepository(session).get_by_run_id(
+        run_id=run_id, workspace_id=workspace.id
+    )
+    if row is None:
+        raise ApiError(
+            status.HTTP_404_NOT_FOUND, ErrorCode.FEEDBACK_NOT_FOUND, "feedback not found"
+        )
+
+    return _feedback_out(row)
