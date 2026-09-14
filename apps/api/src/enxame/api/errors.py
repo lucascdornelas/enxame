@@ -92,6 +92,7 @@ class ErrorCode(StrEnum):
     # --- runs ---------------------------------------------------------------------
     RUN_NOT_FOUND = "run_not_found"
     RUN_NOT_QUEUED = "run_not_queued"
+    FEEDBACK_NOT_FOUND = "feedback_not_found"
     CURSOR_INVALID = "cursor_invalid"
     # A ``month`` parameter that is not ``YYYY-MM``. Refused rather than answered for the
     # current month: a screen quietly showing a period nobody asked about is worse than an
@@ -151,6 +152,10 @@ class ErrorCode(StrEnum):
     # signature fault after a failed subscription would be chasing something that cannot
     # exist. 403 rather than 401: there is no credential to re-send, only a token to correct.
     WEBHOOK_VERIFY_TOKEN_INVALID = "webhook_verify_token_invalid"
+
+    # --- contacts / memory --------------------------------------------------------
+    MEMORY_NOT_FOUND = "memory_not_found"
+    MEMORY_INVALID = "memory_invalid"
 
 
 class ApiError(Exception):

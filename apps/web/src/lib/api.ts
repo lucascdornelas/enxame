@@ -445,6 +445,56 @@ export type RunPage = {
   next_cursor: string | null;
 };
 
+export type RunFeedbackRating = "positive" | "negative";
+
+export type RunFeedback = {
+  id: string;
+  workspace_id: string;
+  run_id: string;
+  rating: RunFeedbackRating;
+  corrected_output: string | null;
+  operator_notes: string | null;
+  created_at: string;
+  updated_at: string;
+};
+
+export type RunFeedbackCreate = {
+  rating: RunFeedbackRating;
+  corrected_output?: string | null;
+  operator_notes?: string | null;
+};
+
+export type ContactMemoryCategory = "preference" | "context" | "constraint";
+
+export type ContactMemory = {
+  id: string;
+  workspace_id: string;
+  external_contact_id: string;
+  channel_id: string | null;
+  fact: string;
+  category: ContactMemoryCategory;
+  source_run_id: string | null;
+  created_at: string;
+  updated_at: string;
+};
+
+export type ContactMemoryCreate = {
+  fact: string;
+  category: ContactMemoryCategory;
+  channel_id?: string | null;
+  source_run_id?: string | null;
+};
+
+export type ContactMemoryUpdate = {
+  fact?: string;
+  category?: ContactMemoryCategory;
+};
+
+export type ContactPurgeOut = {
+  purged_count: number;
+  external_contact_id: string;
+};
+
 /**
  * A knowledge base, including the embedding model its vectors were written by.
  *
@@ -783,6 +833,12 @@ export const api = {
     return request<RunPage>(`/runs${suffix}`);
   },
   getRun: (id: string) => request<Run>(`/runs/${id}`),
+  getRunFeedback: (runId: string) => request<RunFeedback>(`/runs/${runId}/feedback`),
+  submitRunFeedback: (runId: string, body: RunFeedbackCreate) =>
+    request<RunFeedback>(`/runs/${runId}/feedback`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
 
   listKnowledgeBases: () =>
     request<{ items: KnowledgeBase[] }>("/knowledge-bases").then((r) => r.items),
@@ -847,6 +903,42 @@ export const api = {
   searchKnowledgeBase: (baseId: string, query: string) =>
     request<SearchResult>(
       `/knowledge-bases/${baseId}/search?query=${encodeURIComponent(query)}`,
+    ),
+
+  listContactMemories: (contactId: string, category?: ContactMemoryCategory) => {
+    const query = new URLSearchParams();
+    if (category) query.set("category", category);
+    const suffix = query.size > 0 ? `?${query}` : "";
+    return request<{ items: ContactMemory[] }>(
+      `/contacts/${encodeURIComponent(contactId)}/memories${suffix}`,
+    ).then((r) => r.items);
+  },
+  createContactMemory: (contactId: string, body: ContactMemoryCreate) =>
+    request<ContactMemory>(`/contacts/${encodeURIComponent(contactId)}/memories`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  updateContactMemory: (contactId: string, memoryId: string, body: ContactMemoryUpdate) =>
+    request<ContactMemory>(
+      `/contacts/${encodeURIComponent(contactId)}/memories/${encodeURIComponent(memoryId)}`,
+      {
+        method: "PATCH",
+        body: JSON.stringify(body),
+      },
+    ),
+  deleteContactMemory: (contactId: string, memoryId: string) =>
+    request<void>(
+      `/contacts/${encodeURIComponent(contactId)}/memories/${encodeURIComponent(memoryId)}`,
+      {
+        method: "DELETE",
+      },
+    ),
+  purgeContactMemories: (contactId: string) =>
+    request<ContactPurgeOut>(
+      `/contacts/${encodeURIComponent(contactId)}/memories`,
+      {
+        method: "DELETE",
+      },
     ),
 
   /**

@@ -45,7 +45,9 @@ from enxame.domain.models import (
     ChannelMode,
     ChannelStatus,
     ChannelType,
+    ContactMemoryCategory,
     Hit,
+    RunFeedbackRating,
     RunStatus,
     ToolKind,
     TriggerType,
@@ -992,6 +994,27 @@ class RunStatusOut(BaseModel):
     iterations: int
 
 
+class RunFeedbackCreate(BaseModel):
+    """Human-in-the-loop evaluation and optional correction payload."""
+
+    rating: RunFeedbackRating
+    corrected_output: str | None = None
+    operator_notes: str | None = None
+
+
+class RunFeedbackOut(BaseModel):
+    """Evaluation, corrected output, and audit notes recorded for a run."""
+
+    id: str
+    workspace_id: str
+    run_id: str
+    rating: RunFeedbackRating
+    corrected_output: str | None = None
+    operator_notes: str | None = None
+    created_at: datetime
+    updated_at: datetime
+
+
 class KnowledgeBaseCreate(BaseModel):
     """A new base, and the one thing a client may not send: the dimension.
 
@@ -1216,3 +1239,62 @@ class ChannelOut(BaseModel):
 
 class ChannelList(BaseModel):
     items: list[ChannelOut]
+
+
+class ContactMemoryCreate(BaseModel):
+    fact: str
+    category: ContactMemoryCategory
+    channel_id: uuid.UUID | None = None
+    source_run_id: uuid.UUID | None = None
+
+    @field_validator("fact")
+    @classmethod
+    def validate_fact(cls, v: str) -> str:
+        stripped = v.strip()
+        if not stripped:
+            raise ValueError("fact cannot be blank")
+        return stripped
+
+
+class ContactMemoryUpdate(BaseModel):
+    fact: str | None = None
+    category: ContactMemoryCategory | None = None
+
+    @field_validator("fact")
+    @classmethod
+    def validate_fact(cls, v: str | None) -> str | None:
+        if v is not None:
+            stripped = v.strip()
+            if not stripped:
+                raise ValueError("fact cannot be blank")
+            return stripped
+        return None
+
+    @model_validator(mode="after")
+    def validate_has_updates(self) -> ContactMemoryUpdate:
+        if self.fact is None and self.category is None:
+            raise ValueError("at least one of fact or category must be provided")
+        return self
+
+
+class ContactMemoryOut(BaseModel):
+    id: str
+    workspace_id: str
+    external_contact_id: str
+    channel_id: str | None = None
+    fact: str
+    category: ContactMemoryCategory
+    source_run_id: str | None = None
+    created_at: datetime
+    updated_at: datetime
+
+
+class ContactMemoryList(BaseModel):
+    items: list[ContactMemoryOut]
+    next_cursor: str | None = None
+    has_more: bool = False
+
+
+class ContactPurgeOut(BaseModel):
+    purged_count: int
+    external_contact_id: str

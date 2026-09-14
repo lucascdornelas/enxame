@@ -9,6 +9,7 @@ from pgvector.sqlalchemy import Vector
 from sqlalchemy import (
     BigInteger,
     Boolean,
+    CheckConstraint,
     DateTime,
     ForeignKey,
     Index,
@@ -376,6 +377,37 @@ class ThreadMessageRow(Base):
     )
 
 
+class ContactMemoryRow(Base):
+    """A retained fact or preference about an external contact within a workspace."""
+
+    __tablename__ = "contact_memories"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=_uuid)
+    workspace_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("workspaces.id", ondelete="CASCADE"),
+        nullable=False,
+        default=lambda: DEFAULT_WORKSPACE_ID,
+    )
+    external_contact_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    channel_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("channels.id", ondelete="SET NULL"), nullable=True
+    )
+    fact: Mapped[str] = mapped_column(Text, nullable=False)
+    category: Mapped[str] = mapped_column(String(32), nullable=False)
+    source_run_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("runs.id", ondelete="SET NULL"), nullable=True
+    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
+    )
+
+    __table_args__ = (
+        Index("ix_contact_memories_workspace_contact", "workspace_id", "external_contact_id"),
+    )
+
+
 class RunRow(Base):
     __tablename__ = "runs"
 
@@ -603,3 +635,36 @@ class RunStepRow(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
     __table_args__ = (UniqueConstraint("run_id", "ordinal", name="uq_run_steps_ordinal"),)
+
+
+class RunFeedbackRow(Base):
+    """Human-in-the-loop evaluation and correction of an agent run."""
+
+    __tablename__ = "run_feedbacks"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=_uuid)
+    workspace_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("workspaces.id", ondelete="CASCADE"),
+        nullable=False,
+        default=lambda: DEFAULT_WORKSPACE_ID,
+        index=True,
+    )
+    run_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("runs.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    rating: Mapped[str] = mapped_column(String(16), nullable=False)
+    corrected_output: Mapped[str | None] = mapped_column(Text)
+    operator_notes: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
+    )
+
+    __table_args__ = (
+        UniqueConstraint("run_id", name="uq_run_feedbacks_run_id"),
+        CheckConstraint("rating IN ('positive', 'negative')", name="ck_run_feedbacks_rating"),
+    )

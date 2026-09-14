@@ -260,6 +260,54 @@ describe("requests", () => {
       hits: [{ document: "r.md", score: 0.8, excerpt: "x" }],
     });
   });
+
+  test("getRunFeedback queries the run feedback endpoint", async () => {
+    const feedback = {
+      id: "fb-1",
+      workspace_id: "ws-1",
+      run_id: "run-1",
+      rating: "positive",
+      corrected_output: "Good output",
+      operator_notes: "Checked",
+      created_at: "2026-09-13T12:00:00Z",
+      updated_at: "2026-09-13T12:00:00Z",
+    };
+    const spy = respondWith(json(feedback));
+
+    const res = await api.getRunFeedback("run-1");
+    expect(res).toEqual(feedback);
+    expect(spy.mock.calls[0][0]).toBe("http://localhost:8000/api/v1/runs/run-1/feedback");
+  });
+
+  test("submitRunFeedback posts the feedback body", async () => {
+    const feedback = {
+      id: "fb-1",
+      workspace_id: "ws-1",
+      run_id: "run-1",
+      rating: "positive",
+      corrected_output: "Ideal response",
+      operator_notes: "Notes",
+      created_at: "2026-09-13T12:00:00Z",
+      updated_at: "2026-09-13T12:00:00Z",
+    };
+    const spy = respondWith(json(feedback));
+
+    const res = await api.submitRunFeedback("run-1", {
+      rating: "positive",
+      corrected_output: "Ideal response",
+      operator_notes: "Notes",
+    });
+
+    expect(res).toEqual(feedback);
+    const [url, init] = spy.mock.calls[0];
+    expect(url).toBe("http://localhost:8000/api/v1/runs/run-1/feedback");
+    expect(init?.method).toBe("POST");
+    expect(JSON.parse(init?.body as string)).toEqual({
+      rating: "positive",
+      corrected_output: "Ideal response",
+      operator_notes: "Notes",
+    });
+  });
 });
 
 describe("failures", () => {
@@ -344,6 +392,63 @@ describe("failures", () => {
     const error = await refusal(api.listTools());
 
     expect(error.code).toBeUndefined();
+  });
+});
+
+describe("contact memories", () => {
+  test("listContactMemories sends contact id and query params", async () => {
+    const spy = respondWith(json({ items: [] }));
+    await api.listContactMemories("user/123", "preference");
+
+    expect(spy.mock.calls[0][0]).toBe(
+      "http://localhost:8000/api/v1/contacts/user%2F123/memories?category=preference",
+    );
+  });
+
+  test("createContactMemory posts body to contact memories", async () => {
+    const spy = respondWith(json({ id: "mem-1" }, 201));
+    await api.createContactMemory("user-1", {
+      fact: "Prefers morning calls",
+      category: "preference",
+    });
+
+    const [url, init] = spy.mock.calls[0];
+    expect(url).toBe("http://localhost:8000/api/v1/contacts/user-1/memories");
+    expect(init?.method).toBe("POST");
+    expect(init?.body).toBe(
+      JSON.stringify({ fact: "Prefers morning calls", category: "preference" }),
+    );
+  });
+
+  test("updateContactMemory patches body", async () => {
+    const spy = respondWith(json({ id: "mem-1" }));
+    await api.updateContactMemory("user-1", "mem-1", {
+      fact: "Prefers evening calls",
+    });
+
+    const [url, init] = spy.mock.calls[0];
+    expect(url).toBe("http://localhost:8000/api/v1/contacts/user-1/memories/mem-1");
+    expect(init?.method).toBe("PATCH");
+    expect(init?.body).toBe(JSON.stringify({ fact: "Prefers evening calls" }));
+  });
+
+  test("deleteContactMemory sends DELETE", async () => {
+    const spy = respondWith(new Response(null, { status: 204 }));
+    await api.deleteContactMemory("user-1", "mem-1");
+
+    const [url, init] = spy.mock.calls[0];
+    expect(url).toBe("http://localhost:8000/api/v1/contacts/user-1/memories/mem-1");
+    expect(init?.method).toBe("DELETE");
+  });
+
+  test("purgeContactMemories sends DELETE and returns purged count", async () => {
+    const spy = respondWith(json({ purged_count: 5, external_contact_id: "user-1" }));
+    const result = await api.purgeContactMemories("user-1");
+
+    const [url, init] = spy.mock.calls[0];
+    expect(url).toBe("http://localhost:8000/api/v1/contacts/user-1/memories");
+    expect(init?.method).toBe("DELETE");
+    expect(result).toEqual({ purged_count: 5, external_contact_id: "user-1" });
   });
 });
 

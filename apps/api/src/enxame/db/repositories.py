@@ -44,8 +44,10 @@ from enxame.db.models import (
     AgentSubagentRow,
     AgentToolRow,
     ChannelRow,
+    ContactMemoryRow,
     DocumentRow,
     KnowledgeBaseRow,
+    RunFeedbackRow,
     RunRow,
     RunStepRow,
     ThreadMessageRow,
@@ -65,11 +67,14 @@ from enxame.domain.models import (
     ChannelMode,
     ChannelStatus,
     ChannelType,
+    ContactMemory,
+    ContactMemoryCategory,
     DocumentStatus,
     Hit,
     KnowledgeBaseRef,
     MessageDirection,
     MessageRole,
+    RunFeedbackRating,
     RunStatus,
     Subagent,
     Thread,
@@ -120,6 +125,14 @@ class RunPage:
     """
 
     rows: list[RunRow]
+    has_more: bool
+
+
+@dataclass(frozen=True, slots=True)
+class ContactMemoryPage:
+    """One page of contact memories, and whether another follows."""
+
+    rows: list[ContactMemoryRow]
     has_more: bool
 
 
@@ -311,6 +324,20 @@ def to_thread_message(row: ThreadMessageRow) -> ThreadMessage:
         media_urls=row.media_urls or [],
         run_id=row.run_id,
         created_at=row.created_at,
+    )
+
+
+def to_contact_memory(row: ContactMemoryRow) -> ContactMemory:
+    return ContactMemory(
+        id=row.id,
+        workspace_id=row.workspace_id,
+        external_contact_id=row.external_contact_id,
+        channel_id=row.channel_id,
+        fact=row.fact,
+        category=ContactMemoryCategory(row.category),
+        source_run_id=row.source_run_id,
+        created_at=row.created_at,
+        updated_at=row.updated_at,
     )
 
 
@@ -1781,3 +1808,152 @@ class ChunkRepository:
             Hit(document=row.filename, score=float(row.score), excerpt=row.content)
             for row in result
         ]
+
+
+class RunFeedbackRepository:
+    """Persistence for human-in-the-loop run evaluations and corrections."""
+
+    def __init__(self, session: AsyncSession) -> None:
+        self._session = session
+
+    async def get_by_run_id(
+        self, run_id: uuid.UUID, workspace_id: uuid.UUID | None = None
+    ) -> RunFeedbackRow | None:
+        stmt = select(RunFeedbackRow).where(RunFeedbackRow.run_id == run_id)
+        if workspace_id is not None:
+            stmt = stmt.where(RunFeedbackRow.workspace_id == workspace_id)
+        result = await self._session.execute(stmt)
+        return result.scalars().first()
+
+    async def upsert(
+        self,
+        run_id: uuid.UUID,
+        workspace_id: uuid.UUID,
+        rating: RunFeedbackRating | str,
+        corrected_output: str | None = None,
+        operator_notes: str | None = None,
+    ) -> RunFeedbackRow:
+        row = await self.get_by_run_id(run_id, workspace_id=workspace_id)
+        if row is not None:
+            row.rating = str(rating)
+            if corrected_output is not None:
+                row.corrected_output = corrected_output
+            if operator_notes is not None:
+                row.operator_notes = operator_notes
+            row.updated_at = datetime.now(UTC)
+        else:
+            row = RunFeedbackRow(
+                workspace_id=workspace_id,
+                run_id=run_id,
+                rating=str(rating),
+                corrected_output=corrected_output,
+                operator_notes=operator_notes,
+            )
+            self._session.add(row)
+        await self._session.flush()
+        return row
+
+
+class ContactMemoryRepository:
+    """Data access for contact-level long-term memories and LGPD purge."""
+
+    def __init__(self, session: AsyncSession) -> None:
+        self._session = session
+
+    async def create(self, **fields: Any) -> ContactMemoryRow:
+        if "workspace_id" not in fields:
+            fields["workspace_id"] = DEFAULT_WORKSPACE_ID
+        row = ContactMemoryRow(**fields)
+        self._session.add(row)
+        await self._session.flush()
+        return row
+
+    async def get(
+        self,
+        memory_id: uuid.UUID,
+        workspace_id: uuid.UUID | None = None,
+        external_contact_id: str | None = None,
+    ) -> ContactMemoryRow | None:
+        row = await self._session.get(ContactMemoryRow, memory_id)
+        if row is None:
+            return None
+        if workspace_id is not None and row.workspace_id != workspace_id:
+            return None
+        if external_contact_id is not None and row.external_contact_id != external_contact_id:
+            return None
+        return row
+
+    def _list_statement(
+        self,
+        workspace_id: uuid.UUID,
+        external_contact_id: str,
+        category: str | None = None,
+        after: tuple[datetime, uuid.UUID] | None = None,
+        limit: int = 50,
+    ) -> Any:
+        stmt = (
+            select(ContactMemoryRow)
+            .where(
+                ContactMemoryRow.workspace_id == workspace_id,
+                ContactMemoryRow.external_contact_id == external_contact_id,
+            )
+            .order_by(ContactMemoryRow.created_at.desc(), ContactMemoryRow.id.desc())
+            .limit(limit + 1)
+        )
+        if category is not None:
+            stmt = stmt.where(ContactMemoryRow.category == category)
+        if after is not None:
+            stmt = stmt.where(tuple_(ContactMemoryRow.created_at, ContactMemoryRow.id) < after)
+        return stmt
+
+    async def list(
+        self,
+        external_contact_id: str,
+        workspace_id: uuid.UUID,
+        category: str | None = None,
+        after: tuple[datetime, uuid.UUID] | None = None,
+        limit: int = 50,
+    ) -> ContactMemoryPage:
+        stmt = self._list_statement(
+            workspace_id=workspace_id,
+            external_contact_id=external_contact_id,
+            category=category,
+            after=after,
+            limit=limit,
+        )
+        result = await self._session.execute(stmt)
+        scalars = list(result.scalars())
+        return ContactMemoryPage(rows=scalars[:limit], has_more=len(scalars) > limit)
+
+    async def update(
+        self,
+        row: ContactMemoryRow,
+        *,
+        fact: str | None = None,
+        category: str | None = None,
+    ) -> ContactMemoryRow:
+        if fact is not None:
+            row.fact = fact
+        if category is not None:
+            row.category = category
+        row.updated_at = datetime.now(UTC)
+        await self._session.flush()
+        return row
+
+    async def delete(self, row: ContactMemoryRow) -> None:
+        await self._session.delete(row)
+        await self._session.flush()
+
+    def _purge_statement(self, workspace_id: uuid.UUID, external_contact_id: str) -> Any:
+        return delete(ContactMemoryRow).where(
+            ContactMemoryRow.workspace_id == workspace_id,
+            ContactMemoryRow.external_contact_id == external_contact_id,
+        )
+
+    async def delete_all_for_contact(
+        self, workspace_id: uuid.UUID, external_contact_id: str
+    ) -> int:
+        stmt = self._purge_statement(workspace_id, external_contact_id)
+        result = await self._session.execute(stmt)
+        await self._session.flush()
+        return result.rowcount

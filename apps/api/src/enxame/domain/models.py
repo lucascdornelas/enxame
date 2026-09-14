@@ -146,6 +146,24 @@ class ThreadMessage(BaseModel):
     created_at: datetime
 
 
+class ContactMemoryCategory(StrEnum):
+    PREFERENCE = "preference"
+    CONTEXT = "context"
+    CONSTRAINT = "constraint"
+
+
+class ContactMemory(BaseModel):
+    id: uuid.UUID
+    workspace_id: uuid.UUID
+    external_contact_id: str
+    channel_id: uuid.UUID | None = None
+    fact: str
+    category: ContactMemoryCategory
+    source_run_id: uuid.UUID | None = None
+    created_at: datetime
+    updated_at: datetime
+
+
 class ToolKind(StrEnum):
     HTTP = "http"
     TRANSFORM = "transform"
@@ -807,3 +825,21 @@ class Trigger(BaseModel):
         elif self.type is TriggerType.AGENT_COMPLETION and not self.source_agent_id:
             raise ValueError("source_agent_id is required for type=agent_completion")
         return self
+
+
+class RunFeedbackRating(StrEnum):
+    POSITIVE = "positive"
+    NEGATIVE = "negative"
+
+
+class RunFeedback(BaseModel):
+    """Evaluation and correction of an agent run recorded by a human operator."""
+
+    id: uuid.UUID
+    workspace_id: uuid.UUID
+    run_id: uuid.UUID
+    rating: RunFeedbackRating
+    corrected_output: str | None = None
+    operator_notes: str | None = None
+    created_at: datetime
+    updated_at: datetime

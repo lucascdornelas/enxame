@@ -141,8 +141,11 @@ def test_the_routes_are_published_under_the_versioned_prefix(api: ModuleType) ->
         "/api/v1/agents/{agent_id}/resume",
         "/api/v1/runs",
         "/api/v1/runs/{run_id}",
+        "/api/v1/runs/{run_id}/feedback",
         "/api/v1/runs/{run_id}/events",
         "/api/v1/runs/{run_id}/cancel",
+        "/api/v1/contacts/{contact_id}/memories",
+        "/api/v1/contacts/{contact_id}/memories/{memory_id}",
         "/api/v1/providers",
         "/api/v1/providers/{provider}/probe",
         "/api/v1/triggers",
@@ -178,8 +181,15 @@ def test_the_routes_are_published_under_the_versioned_prefix(api: ModuleType) ->
     assert set(paths["/api/v1/agents/{agent_id}/resume"]) == {"post"}
     assert set(paths["/api/v1/runs"]) == {"get"}
     assert set(paths["/api/v1/runs/{run_id}"]) == {"get"}
+    assert set(paths["/api/v1/runs/{run_id}/feedback"]) == {"get", "post"}
     assert set(paths["/api/v1/runs/{run_id}/events"]) == {"get"}
     assert set(paths["/api/v1/runs/{run_id}/cancel"]) == {"post"}
+    assert set(paths["/api/v1/contacts/{contact_id}/memories"]) == {"get", "post", "delete"}
+    assert set(paths["/api/v1/contacts/{contact_id}/memories/{memory_id}"]) == {
+        "patch",
+        "put",
+        "delete",
+    }
     assert set(paths["/api/v1/providers"]) == {"get"}
     assert set(paths["/api/v1/providers/{provider}/probe"]) == {"post"}
     assert set(paths["/api/v1/triggers"]) == {"get", "post"}
