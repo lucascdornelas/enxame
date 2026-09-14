@@ -34,6 +34,7 @@ from enxame.domain.events import AgentEvent
 from enxame.domain.models import (
     DEFAULT_WORKSPACE_ID,
     DEFAULT_WORKSPACE_SLUG,
+    ChannelMode,
     ChannelType,
 )
 from enxame.tasks.channels import _process_channel_message
@@ -213,7 +214,9 @@ class FakeResult:
 
 
 def make_setup(
-    session: FakePipelineSession, channel_type: ChannelType
+    session: FakePipelineSession,
+    channel_type: ChannelType,
+    mode: ChannelMode = ChannelMode.AUTONOMOUS,
 ) -> tuple[ChannelRow, AgentRow, ThreadRow]:
     agent_id = uuid.uuid4()
     agent_row = AgentRow(
@@ -232,14 +235,23 @@ def make_setup(
     session.agents[agent_id] = agent_row
 
     creds: dict[str, Any]
+    contact_id: str
     if channel_type == ChannelType.WHATSAPP:
         creds = {
             "phone_number_id": PHONE_ID,
             "access_token": META_TOKEN,
             "verify_token": "ver",
         }
-    else:
+        contact_id = "5511999998888"
+    elif channel_type == ChannelType.TELEGRAM:
         creds = {"bot_token": BOT_TOKEN}
+        contact_id = "55511122"
+    elif channel_type == ChannelType.ZENDESK:
+        creds = {"subdomain": "acme", "email": "ops@acme.com", "api_token": "zen-token"}
+        contact_id = "35436"
+    else:  # INTERCOM
+        creds = {"access_token": "intercom-token"}
+        contact_id = "conv_123"
 
     channel_id = uuid.uuid4()
     channel_row = ChannelRow(
@@ -247,6 +259,7 @@ def make_setup(
         workspace_id=DEFAULT_WORKSPACE_ID,
         name="Customer Channel",
         type=str(channel_type),
+        mode=str(mode),
         credentials=creds,
         agent_id=agent_id,
         status="active",
@@ -260,7 +273,7 @@ def make_setup(
         id=thread_id,
         workspace_id=DEFAULT_WORKSPACE_ID,
         channel_id=channel_id,
-        external_contact_id="5511999998888" if channel_type == ChannelType.WHATSAPP else "55511122",
+        external_contact_id=contact_id,
         contact_metadata={"name": "Lucas"},
         status="open",
         last_message_at=NOW,
@@ -596,3 +609,197 @@ async def test_whatsapp_refuses_when_24h_window_expired_in_pipeline() -> None:
     assert outbound[0].content == "Resposta tardia."
     # But network delivery to WhatsApp was blocked due to 24h window
     assert not wa_route.called
+
+
+@pytest.mark.asyncio
+@respx.mock
+async def test_zendesk_pipeline_pilot_mode_creates_internal_note() -> None:
+    session = FakePipelineSession()
+    channel, _agent, thread = make_setup(
+        session, ChannelType.ZENDESK, mode=ChannelMode.DRAFT_INTERNAL_NOTE
+    )
+
+    zen_route = respx.post("https://acme.zendesk.com/api/v2/tickets/35436/comments.json").respond(
+        status_code=200,
+        json={"comment": {"id": 9901}},
+    )
+
+    inbound = ThreadMessageRow(
+        id=uuid.uuid4(),
+        thread_id=thread.id,
+        workspace_id=DEFAULT_WORKSPACE_ID,
+        channel_id=channel.id,
+        direction="inbound",
+        external_message_id="35436:1",
+        role="user",
+        content="Preciso de ajuda com reembolso",
+        created_at=NOW,
+    )
+    session.messages[inbound.id] = inbound
+
+    model = FakeChatModel(responses=[AIMessage(content="Rascunho: sugerir reembolso de 50%.")])
+    runtime = LangGraphRuntime(chat_model=model, dispatcher=StubDispatcher())
+
+    @asynccontextmanager
+    async def factory() -> AsyncIterator[FakePipelineSession]:
+        yield session
+
+    await _process_channel_message(
+        str(inbound.id),
+        session_factory=factory,
+        runtime=runtime,
+        bus=FakePipelineBus(),
+    )
+
+    assert zen_route.called
+    req = zen_route.calls.last.request
+    body = req.read().decode()
+    # In pilot mode (draft_internal_note), public must be false
+    assert '"public":false' in body
+    assert '"tags":["enxame_agent"]' in body
+    assert "Rascunho: sugerir reembolso de 50%." in body
+
+    outbound = [m for m in session.messages.values() if m.direction == "outbound"]
+    assert len(outbound) == 1
+    assert outbound[0].content == "Rascunho: sugerir reembolso de 50%."
+    assert outbound[0].external_message_id == "9901"
+
+
+@pytest.mark.asyncio
+@respx.mock
+async def test_zendesk_pipeline_autonomous_mode_creates_public_comment() -> None:
+    session = FakePipelineSession()
+    channel, _agent, thread = make_setup(session, ChannelType.ZENDESK, mode=ChannelMode.AUTONOMOUS)
+
+    zen_route = respx.post("https://acme.zendesk.com/api/v2/tickets/35436/comments.json").respond(
+        status_code=200,
+        json={"comment": {"id": 9902}},
+    )
+
+    inbound = ThreadMessageRow(
+        id=uuid.uuid4(),
+        thread_id=thread.id,
+        workspace_id=DEFAULT_WORKSPACE_ID,
+        channel_id=channel.id,
+        direction="inbound",
+        external_message_id="35436:2",
+        role="user",
+        content="Olá",
+        created_at=NOW,
+    )
+    session.messages[inbound.id] = inbound
+
+    model = FakeChatModel(responses=[AIMessage(content="Olá, como posso ajudar?")])
+    runtime = LangGraphRuntime(chat_model=model, dispatcher=StubDispatcher())
+
+    @asynccontextmanager
+    async def factory() -> AsyncIterator[FakePipelineSession]:
+        yield session
+
+    await _process_channel_message(
+        str(inbound.id),
+        session_factory=factory,
+        runtime=runtime,
+        bus=FakePipelineBus(),
+    )
+
+    assert zen_route.called
+    req = zen_route.calls.last.request
+    body = req.read().decode()
+    assert '"public":true' in body
+
+
+@pytest.mark.asyncio
+@respx.mock
+async def test_intercom_pipeline_pilot_mode_creates_note() -> None:
+    session = FakePipelineSession()
+    channel, _agent, thread = make_setup(
+        session, ChannelType.INTERCOM, mode=ChannelMode.DRAFT_INTERNAL_NOTE
+    )
+
+    intercom_route = respx.post("https://api.intercom.io/conversations/conv_123/reply").respond(
+        status_code=200,
+        json={"id": "note_444"},
+    )
+
+    inbound = ThreadMessageRow(
+        id=uuid.uuid4(),
+        thread_id=thread.id,
+        workspace_id=DEFAULT_WORKSPACE_ID,
+        channel_id=channel.id,
+        direction="inbound",
+        external_message_id="notif_1",
+        role="user",
+        content="Dúvida técnica",
+        created_at=NOW,
+    )
+    session.messages[inbound.id] = inbound
+
+    model = FakeChatModel(responses=[AIMessage(content="Nota: verificar logs do cliente.")])
+    runtime = LangGraphRuntime(chat_model=model, dispatcher=StubDispatcher())
+
+    @asynccontextmanager
+    async def factory() -> AsyncIterator[FakePipelineSession]:
+        yield session
+
+    await _process_channel_message(
+        str(inbound.id),
+        session_factory=factory,
+        runtime=runtime,
+        bus=FakePipelineBus(),
+    )
+
+    assert intercom_route.called
+    req = intercom_route.calls.last.request
+    body = req.read().decode()
+    assert '"message_type":"note"' in body
+    assert "Nota: verificar logs do cliente." in body
+
+    outbound = [m for m in session.messages.values() if m.direction == "outbound"]
+    assert len(outbound) == 1
+    assert outbound[0].content == "Nota: verificar logs do cliente."
+    assert outbound[0].external_message_id == "note_444"
+
+
+@pytest.mark.asyncio
+@respx.mock
+async def test_intercom_pipeline_autonomous_mode_creates_comment() -> None:
+    session = FakePipelineSession()
+    channel, _agent, thread = make_setup(session, ChannelType.INTERCOM, mode=ChannelMode.AUTONOMOUS)
+
+    intercom_route = respx.post("https://api.intercom.io/conversations/conv_123/reply").respond(
+        status_code=200,
+        json={"id": "comment_445"},
+    )
+
+    inbound = ThreadMessageRow(
+        id=uuid.uuid4(),
+        thread_id=thread.id,
+        workspace_id=DEFAULT_WORKSPACE_ID,
+        channel_id=channel.id,
+        direction="inbound",
+        external_message_id="notif_2",
+        role="user",
+        content="Bom dia",
+        created_at=NOW,
+    )
+    session.messages[inbound.id] = inbound
+
+    model = FakeChatModel(responses=[AIMessage(content="Bom dia! Tudo bem?")])
+    runtime = LangGraphRuntime(chat_model=model, dispatcher=StubDispatcher())
+
+    @asynccontextmanager
+    async def factory() -> AsyncIterator[FakePipelineSession]:
+        yield session
+
+    await _process_channel_message(
+        str(inbound.id),
+        session_factory=factory,
+        runtime=runtime,
+        bus=FakePipelineBus(),
+    )
+
+    assert intercom_route.called
+    req = intercom_route.calls.last.request
+    body = req.read().decode()
+    assert '"message_type":"comment"' in body

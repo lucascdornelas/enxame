@@ -1,15 +1,19 @@
 """External messaging egress: sending outbound agent turns to channel providers.
 
-WhatsApp Cloud API and Telegram Bot API delivery adapters. Each adapter encapsulates the
-vendor's calling convention, payload envelope, authentication and quirks:
+WhatsApp Cloud API, Telegram Bot API, Zendesk Support API, and Intercom API adapters:
 - WhatsApp Cloud API: Bearer token auth, 24-hour customer service window enforcement for
   free-form text, wamid extraction from the response.
 - Telegram Bot API: bot token in the URL path, markdown parsing with automatic plain-text
   fallback if Telegram's entity parser rejects malformed markdown formatting.
+- Zendesk Support API: HTTP Basic Auth with API token, support for ``draft_internal_note``
+  (``public: False``) and ``autonomous`` (``public: True``), and ``enxame_agent`` tag tracking.
+- Intercom API v2.16: Bearer token auth, alternating between ``message_type: "note"``
+  (internal note) and ``message_type: "comment"`` (public response).
 """
 
 from __future__ import annotations
 
+from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -17,7 +21,7 @@ import httpx
 import structlog
 
 from enxame.db.models import ChannelRow
-from enxame.domain.models import Channel, ChannelType
+from enxame.domain.models import Channel, ChannelMode, ChannelType
 
 logger = structlog.get_logger(__name__)
 
@@ -31,6 +35,17 @@ class ChannelDeliveryError(Exception):
 
 class WhatsAppWindowExpiredError(ChannelDeliveryError):
     """Raised when attempting to send a free-form message outside Meta's 24-hour window."""
+
+
+async def _with_client(
+    client: httpx.AsyncClient | None,
+    fn: Callable[[httpx.AsyncClient], Awaitable[str]],
+) -> str:
+    """Execute an HTTP operation using an injected or newly created client."""
+    if client is not None:
+        return await fn(client)
+    async with httpx.AsyncClient(timeout=DEFAULT_HTTP_TIMEOUT) as local:
+        return await fn(local)
 
 
 def is_within_whatsapp_window(
@@ -113,10 +128,7 @@ async def send_whatsapp_message(
         logger.info("whatsapp_egress.sent", recipient=recipient, message_id=msg_id)
         return str(msg_id)
 
-    if client is not None:
-        return await _send(client)
-    async with httpx.AsyncClient(timeout=DEFAULT_HTTP_TIMEOUT) as local_client:
-        return await _send(local_client)
+    return await _with_client(client, _send)
 
 
 async def send_telegram_message(
@@ -177,10 +189,139 @@ async def send_telegram_message(
         logger.info("telegram_egress.sent", chat_id=chat_id, message_id=msg_id)
         return msg_id
 
-    if client is not None:
-        return await _send(client)
-    async with httpx.AsyncClient(timeout=DEFAULT_HTTP_TIMEOUT) as local_client:
-        return await _send(local_client)
+    return await _with_client(client, _send)
+
+
+async def send_zendesk_comment(
+    *,
+    credentials: dict[str, Any],
+    ticket_id: str,
+    text: str,
+    mode: ChannelMode = ChannelMode.AUTONOMOUS,
+    client: httpx.AsyncClient | None = None,
+    api_url: str | None = None,
+) -> str:
+    """Dispatch a comment to a Zendesk ticket via Zendesk Support API.
+
+    Supports pilot mode (``draft_internal_note`` -> ``public: False``) and autonomous mode
+    (``public: True``). Marks tickets with ``enxame_agent`` tag to prevent auto-reply loops
+    on webhooks triggered by the agent's own turns.
+    """
+    subdomain = credentials.get("subdomain")
+    email = credentials.get("email")
+    api_token = credentials.get("api_token")
+    if not subdomain or not email or not api_token:
+        raise ChannelDeliveryError("Zendesk credentials missing subdomain, email, or api_token")
+
+    base = api_url or f"https://{subdomain}.zendesk.com/api/v2/tickets/{ticket_id}/comments.json"
+    is_public = mode == ChannelMode.AUTONOMOUS
+    payload = {
+        "comment": {
+            "body": text,
+            "public": is_public,
+        },
+        "tags": ["enxame_agent"],
+    }
+
+    async def _send(c: httpx.AsyncClient) -> str:
+        try:
+            response = await c.post(
+                base,
+                json=payload,
+                auth=(f"{email}/token", api_token),
+            )
+        except httpx.HTTPError as exc:
+            logger.error("zendesk_egress.network_error", ticket_id=ticket_id, error=str(exc))
+            raise ChannelDeliveryError(f"Zendesk network failure: {exc}") from exc
+
+        if response.status_code >= 400:
+            logger.error(
+                "zendesk_egress.rejected",
+                status_code=response.status_code,
+                body=response.text,
+            )
+            raise ChannelDeliveryError(
+                f"Zendesk delivery failed (status {response.status_code}): {response.text}"
+            )
+
+        data = response.json()
+        comment = data.get("comment") or (data.get("ticket") or {}).get("comment") or {}
+        msg_id = str(comment.get("id") or data.get("id") or "")
+        logger.info(
+            "zendesk_egress.sent",
+            ticket_id=ticket_id,
+            comment_id=msg_id,
+            public=is_public,
+        )
+        return msg_id
+
+    return await _with_client(client, _send)
+
+
+async def send_intercom_reply(
+    *,
+    credentials: dict[str, Any],
+    conversation_id: str,
+    text: str,
+    mode: ChannelMode = ChannelMode.AUTONOMOUS,
+    client: httpx.AsyncClient | None = None,
+    api_url: str | None = None,
+) -> str:
+    """Dispatch a reply to an Intercom conversation via Intercom API v2.16.
+
+    Switches message type between ``note`` (internal note for pilot mode) and ``comment``
+    (public response for autonomous mode).
+    """
+    access_token = credentials.get("access_token")
+    if not access_token:
+        raise ChannelDeliveryError("Intercom credentials missing access_token")
+
+    base = api_url or f"https://api.intercom.io/conversations/{conversation_id}/reply"
+    message_type = "note" if mode == ChannelMode.DRAFT_INTERNAL_NOTE else "comment"
+    payload = {
+        "message_type": message_type,
+        "type": "admin",
+        "body": text,
+    }
+    headers = {
+        "Authorization": f"Bearer {access_token}",
+        "Intercom-Version": "2.16",
+        "Content-Type": "application/json",
+    }
+
+    async def _send(c: httpx.AsyncClient) -> str:
+        try:
+            response = await c.post(base, json=payload, headers=headers)
+        except httpx.HTTPError as exc:
+            logger.error(
+                "intercom_egress.network_error",
+                conversation_id=conversation_id,
+                error=str(exc),
+            )
+            raise ChannelDeliveryError(f"Intercom network failure: {exc}") from exc
+
+        if response.status_code >= 400:
+            logger.error(
+                "intercom_egress.rejected",
+                status_code=response.status_code,
+                body=response.text,
+            )
+            raise ChannelDeliveryError(
+                f"Intercom delivery failed (status {response.status_code}): {response.text}"
+            )
+
+        data = response.json()
+        parts = (data.get("conversation_parts") or {}).get("conversation_parts") or []
+        msg_id = str((parts[0] if parts else {}).get("id") or data.get("id") or "")
+        logger.info(
+            "intercom_egress.sent",
+            conversation_id=conversation_id,
+            message_id=msg_id,
+            type=message_type,
+        )
+        return msg_id
+
+    return await _with_client(client, _send)
 
 
 async def dispatch_channel_message(
@@ -190,11 +331,19 @@ async def dispatch_channel_message(
     text: str,
     last_inbound_at: datetime | None = None,
     now: datetime | None = None,
+    mode: ChannelMode | None = None,
     client: httpx.AsyncClient | None = None,
 ) -> str:
     """Route outbound delivery to the appropriate adapter based on channel type."""
     channel_type = ChannelType(channel.type)
     credentials = channel.credentials or {}
+    mode_val: ChannelMode
+    if mode is not None:
+        mode_val = mode
+    elif hasattr(channel, "mode") and channel.mode:
+        mode_val = ChannelMode(channel.mode) if isinstance(channel.mode, str) else channel.mode
+    else:
+        mode_val = ChannelMode.AUTONOMOUS
 
     if channel_type is ChannelType.WHATSAPP:
         return await send_whatsapp_message(
@@ -210,6 +359,22 @@ async def dispatch_channel_message(
             credentials=credentials,
             chat_id=recipient,
             text=text,
+            client=client,
+        )
+    if channel_type is ChannelType.ZENDESK:
+        return await send_zendesk_comment(
+            credentials=credentials,
+            ticket_id=recipient,
+            text=text,
+            mode=mode_val,
+            client=client,
+        )
+    if channel_type is ChannelType.INTERCOM:
+        return await send_intercom_reply(
+            credentials=credentials,
+            conversation_id=recipient,
+            text=text,
+            mode=mode_val,
             client=client,
         )
     raise ChannelDeliveryError(f"egress not implemented for channel type {channel_type.value}")

@@ -10,13 +10,15 @@ import pytest
 import respx
 
 from enxame.db.models import ChannelRow
-from enxame.domain.models import ChannelType
+from enxame.domain.models import ChannelMode, ChannelType
 from enxame.services.channel_egress import (
     ChannelDeliveryError,
     WhatsAppWindowExpiredError,
     dispatch_channel_message,
+    send_intercom_reply,
     send_telegram_message,
     send_whatsapp_message,
+    send_zendesk_comment,
 )
 
 NOW = datetime(2026, 9, 13, 12, 0, 0, tzinfo=UTC)
@@ -199,3 +201,180 @@ async def test_dispatch_channel_message() -> None:
         now=NOW,
     )
     assert msg_id == "wamid.DISPATCH1"
+
+
+@pytest.mark.asyncio
+@respx.mock
+async def test_zendesk_send_comment_autonomous_mode() -> None:
+    creds = {
+        "subdomain": "acme",
+        "email": "agent@acme.com",
+        "api_token": "zen-token",
+    }
+
+    route = respx.post("https://acme.zendesk.com/api/v2/tickets/35436/comments.json").respond(
+        status_code=200,
+        json={"comment": {"id": 8801, "body": "Olá!", "public": True}},
+    )
+
+    msg_id = await send_zendesk_comment(
+        credentials=creds,
+        ticket_id="35436",
+        text="Olá!",
+        mode=ChannelMode.AUTONOMOUS,
+    )
+
+    assert msg_id == "8801"
+    assert route.called
+    req = route.calls.last.request
+    assert "Basic " in req.headers["Authorization"]
+    body = req.read().decode()
+    assert '"public":true' in body
+    assert '"tags":["enxame_agent"]' in body
+
+
+@pytest.mark.asyncio
+@respx.mock
+async def test_zendesk_send_comment_draft_internal_note_mode() -> None:
+    creds = {
+        "subdomain": "acme",
+        "email": "agent@acme.com",
+        "api_token": "zen-token",
+    }
+
+    route = respx.post("https://acme.zendesk.com/api/v2/tickets/35436/comments.json").respond(
+        status_code=200,
+        json={"comment": {"id": 8802, "body": "Nota interna de teste", "public": False}},
+    )
+
+    msg_id = await send_zendesk_comment(
+        credentials=creds,
+        ticket_id="35436",
+        text="Nota interna de teste",
+        mode=ChannelMode.DRAFT_INTERNAL_NOTE,
+    )
+
+    assert msg_id == "8802"
+    assert route.called
+    req = route.calls.last.request
+    body = req.read().decode()
+    assert '"public":false' in body
+    assert '"tags":["enxame_agent"]' in body
+
+
+@pytest.mark.asyncio
+@respx.mock
+async def test_zendesk_handles_error() -> None:
+    creds = {
+        "subdomain": "acme",
+        "email": "agent@acme.com",
+        "api_token": "wrong-token",
+    }
+
+    respx.post("https://acme.zendesk.com/api/v2/tickets/35436/comments.json").respond(
+        status_code=401,
+        json={"error": "Couldn't authenticate you"},
+    )
+
+    with pytest.raises(ChannelDeliveryError) as exc_info:
+        await send_zendesk_comment(
+            credentials=creds,
+            ticket_id="35436",
+            text="Oi",
+        )
+    assert "Zendesk delivery failed" in str(exc_info.value)
+
+
+@pytest.mark.asyncio
+@respx.mock
+async def test_intercom_reply_autonomous_mode() -> None:
+    creds = {"access_token": "intercom-token-123"}
+
+    route = respx.post("https://api.intercom.io/conversations/conv_999/reply").respond(
+        status_code=200,
+        json={"id": "part_555", "type": "conversation"},
+    )
+
+    msg_id = await send_intercom_reply(
+        credentials=creds,
+        conversation_id="conv_999",
+        text="Resposta pública no Intercom",
+        mode=ChannelMode.AUTONOMOUS,
+    )
+
+    assert msg_id == "part_555"
+    assert route.called
+    req = route.calls.last.request
+    assert req.headers["Authorization"] == "Bearer intercom-token-123"
+    assert req.headers["Intercom-Version"] == "2.16"
+    body = req.read().decode()
+    assert '"message_type":"comment"' in body
+    assert '"type":"admin"' in body
+
+
+@pytest.mark.asyncio
+@respx.mock
+async def test_intercom_reply_draft_internal_note_mode() -> None:
+    creds = {"access_token": "intercom-token-123"}
+
+    route = respx.post("https://api.intercom.io/conversations/conv_999/reply").respond(
+        status_code=200,
+        json={"id": "part_556", "type": "conversation"},
+    )
+
+    msg_id = await send_intercom_reply(
+        credentials=creds,
+        conversation_id="conv_999",
+        text="Nota interna no Intercom",
+        mode=ChannelMode.DRAFT_INTERNAL_NOTE,
+    )
+
+    assert msg_id == "part_556"
+    assert route.called
+    req = route.calls.last.request
+    body = req.read().decode()
+    assert '"message_type":"note"' in body
+
+
+@pytest.mark.asyncio
+@respx.mock
+async def test_dispatch_channel_message_routes_zendesk_and_intercom() -> None:
+    channel_zen = ChannelRow(
+        id=uuid.uuid4(),
+        workspace_id=uuid.uuid4(),
+        name="Zendesk Channel",
+        type=str(ChannelType.ZENDESK),
+        mode=str(ChannelMode.DRAFT_INTERNAL_NOTE),
+        credentials={"subdomain": "acme", "email": "a@a.com", "api_token": "t"},
+        status="active",
+    )
+    respx.post("https://acme.zendesk.com/api/v2/tickets/100/comments.json").respond(
+        status_code=200,
+        json={"comment": {"id": 1001}},
+    )
+    zen_id = await dispatch_channel_message(
+        channel=channel_zen,
+        recipient="100",
+        text="Rascunho",
+    )
+    assert zen_id == "1001"
+
+    channel_intercom = ChannelRow(
+        id=uuid.uuid4(),
+        workspace_id=uuid.uuid4(),
+        name="Intercom Channel",
+        type=str(ChannelType.INTERCOM),
+        mode=str(ChannelMode.AUTONOMOUS),
+        credentials={"access_token": "tok"},
+        status="active",
+    )
+    respx.post("https://api.intercom.io/conversations/200/reply").respond(
+        status_code=200,
+        json={"id": "reply_2001"},
+    )
+    intercom_id = await dispatch_channel_message(
+        channel=channel_intercom,
+        recipient="200",
+        text="Resposta pública",
+    )
+    assert intercom_id == "reply_2001"
