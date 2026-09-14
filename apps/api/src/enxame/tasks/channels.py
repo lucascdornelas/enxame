@@ -38,6 +38,7 @@ from enxame.db.repositories import AgentRepository, ThreadRepository
 from enxame.domain.models import (
     AGENT_ACTIVE,
     ChannelStatus,
+    ChannelType,
     MessageDirection,
     MessageRole,
 )
@@ -208,10 +209,16 @@ async def _process_channel_message(
             await session.commit()
 
             # 8. Dispatch outbound turn to channel
+            recipient_id = thread.external_contact_id
+            if channel.type == str(ChannelType.INTERCOM):
+                recipient_id = (thread.contact_metadata or {}).get(
+                    "conversation_id"
+                ) or recipient_id
+
             try:
                 external_id = await dispatch_channel_message(
                     channel=channel,
-                    recipient=thread.external_contact_id,
+                    recipient=recipient_id,
                     text=output_text,
                     last_inbound_at=inbound_msg.created_at,
                     client=http_client,
@@ -224,14 +231,14 @@ async def _process_channel_message(
                 logger.warning(
                     "channel_message.whatsapp_window_expired",
                     channel_id=str(channel.id),
-                    recipient=thread.external_contact_id,
+                    recipient=recipient_id,
                     error=str(exc),
                 )
             except Exception as exc:
                 logger.exception(
                     "channel_message.dispatch_failed",
                     channel_id=str(channel.id),
-                    recipient=thread.external_contact_id,
+                    recipient=recipient_id,
                     error=str(exc),
                 )
                 raise

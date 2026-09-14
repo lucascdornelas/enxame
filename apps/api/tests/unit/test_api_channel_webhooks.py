@@ -548,6 +548,40 @@ async def test_zendesk_signature_covers_the_timestamp(
     assert message.content == "Ainda estou aguardando retorno"
 
 
+@pytest.mark.asyncio
+async def test_zendesk_webhook_with_enxame_agent_tag_is_ignored(
+    http: AsyncClient, fake_session: FakeWebhookSession, published: list[str]
+) -> None:
+    channel = make_channel(
+        fake_session,
+        "zendesk",
+        {
+            "subdomain": "acme",
+            "email": "ops@acme.com",
+            "api_token": "tok",
+            "webhook_signing_secret": ZENDESK_SECRET,
+        },
+    )
+    payload = dict(ZENDESK_PAYLOAD)
+    payload["tags"] = ["enxame_agent", "vip"]
+    body = body_of(payload)
+    timestamp = "2026-09-13T12:00:00Z"
+
+    res = await http.post(
+        f"/api/v1/channels/{channel.id}/webhook",
+        content=body,
+        headers={
+            "X-Zendesk-Webhook-Signature": sign_zendesk(body, timestamp),
+            "X-Zendesk-Webhook-Signature-Timestamp": timestamp,
+            "Content-Type": "application/json",
+        },
+    )
+    assert res.status_code == 200
+    assert res.json()["status"] == "ignored"
+    assert len(fake_session.messages) == 0
+    assert len(published) == 0
+
+
 # --- deduplication ----------------------------------------------------------------------
 
 

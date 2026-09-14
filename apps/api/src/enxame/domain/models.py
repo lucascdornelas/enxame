@@ -73,6 +73,7 @@ class ZendeskCredentials(BaseModel):
 class IntercomCredentials(BaseModel):
     access_token: str
     client_secret: str | None = None
+    admin_id: str | None = None
 
 
 CHANNEL_CREDENTIALS_MAP: dict[ChannelType, type[BaseModel]] = {

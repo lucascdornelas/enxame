@@ -216,10 +216,18 @@ async def send_zendesk_comment(
     base = api_url or f"https://{subdomain}.zendesk.com/api/v2/tickets/{ticket_id}/comments.json"
     is_public = mode == ChannelMode.AUTONOMOUS
     payload = {
+        "ticket": {
+            "comment": {
+                "body": text,
+                "public": is_public,
+            },
+            "additional_tags": ["enxame_agent"],
+        },
         "comment": {
             "body": text,
             "public": is_public,
         },
+        "additional_tags": ["enxame_agent"],
         "tags": ["enxame_agent"],
     }
 
@@ -278,11 +286,14 @@ async def send_intercom_reply(
 
     base = api_url or f"https://api.intercom.io/conversations/{conversation_id}/reply"
     message_type = "note" if mode == ChannelMode.DRAFT_INTERNAL_NOTE else "comment"
+    admin_id = credentials.get("admin_id")
     payload = {
         "message_type": message_type,
         "type": "admin",
         "body": text,
     }
+    if admin_id:
+        payload["admin_id"] = str(admin_id)
     headers = {
         "Authorization": f"Bearer {access_token}",
         "Intercom-Version": "2.16",

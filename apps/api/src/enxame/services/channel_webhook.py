@@ -224,6 +224,14 @@ def _from_zendesk(payload: dict[str, Any]) -> InboundMessage:
     if latest.get("is_public") is False:
         return InboundMessage("", "", "")
 
+    # Tag loop-prevention: if the ticket carries `enxame_agent`, the turn was triggered by
+    # an agent's own previous comment. Dropping it prevents recursive auto-response loops.
+    tags = payload.get("tags") or (payload.get("ticket") or {}).get("tags") or []
+    if isinstance(tags, str):
+        tags = [t.strip() for t in tags.split(",")]
+    if "enxame_agent" in tags:
+        return InboundMessage("", "", "")
+
     return InboundMessage(
         external_contact_id=str(ticket_id or requester.get("id") or ""),
         external_message_id=f"{ticket_id}:{comment_id}" if ticket_id and comment_id else "",
@@ -248,11 +256,13 @@ def _from_intercom(payload: dict[str, Any]) -> InboundMessage:
     source = item.get("source") or {}
     contacts = ((item.get("contacts") or {}).get("contacts")) or []
     contact = contacts[0] if contacts else {}
+    conversation_id = str(item.get("id") or "")
     return InboundMessage(
-        external_contact_id=str(contact.get("id") or ""),
+        external_contact_id=str(contact.get("id") or conversation_id),
         external_message_id=str(payload.get("id") or ""),
         content=str(source.get("body") or ""),
-        contact_metadata={key: contact[key] for key in ("name", "email") if contact.get(key)},
+        contact_metadata=({key: contact[key] for key in ("name", "email") if contact.get(key)})
+        | ({"conversation_id": conversation_id} if conversation_id else {}),
     )
 
 
