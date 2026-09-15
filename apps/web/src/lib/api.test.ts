@@ -574,6 +574,74 @@ describe("contact memories", () => {
     expect(url).toBe("http://localhost:8000/api/v1/blueprints/templates/sdr-qualificacao-agendamento");
     expect(result).toEqual(fakeDetail);
   });
+
+  test("listWorkspaces returns array of workspaces", async () => {
+    const fakeWorkspaces = [
+      { id: "ws-1", slug: "default", name: "Default", status: "active" },
+      { id: "ws-2", slug: "empresa-beta", name: "Empresa Beta", status: "active" },
+    ];
+    const spy = respondWith(json(fakeWorkspaces));
+
+    const result = await api.listWorkspaces();
+
+    const [url] = spy.mock.calls[0];
+    expect(url).toBe("http://localhost:8000/api/v1/workspaces");
+    expect(result).toEqual(fakeWorkspaces);
+  });
+
+  test("createWorkspace posts name and slug", async () => {
+    const created = { id: "ws-new", slug: "novo-tenant", name: "Novo Tenant", status: "active" };
+    const spy = respondWith(json(created));
+
+    const result = await api.createWorkspace({ name: "Novo Tenant", slug: "novo-tenant" });
+
+    const [url, init] = spy.mock.calls[0];
+    expect(url).toBe("http://localhost:8000/api/v1/workspaces");
+    expect(init?.method).toBe("POST");
+    expect(JSON.parse(init?.body as string)).toEqual({ name: "Novo Tenant", slug: "novo-tenant" });
+    expect(result).toEqual(created);
+  });
+
+  test("listChannels unwraps items from channel list response", async () => {
+    const fakeChannels = [
+      { id: "ch-1", name: "WhatsApp Suporte", type: "whatsapp", status: "active", mode: "autonomous" },
+    ];
+    const spy = respondWith(json({ items: fakeChannels }));
+
+    const result = await api.listChannels();
+
+    const [url] = spy.mock.calls[0];
+    expect(url).toBe("http://localhost:8000/api/v1/channels");
+    expect(result).toEqual(fakeChannels);
+  });
+
+  test("createChannel posts channel payload", async () => {
+    const created = { id: "ch-created", name: "Telegram Bot", type: "telegram", status: "active", mode: "autonomous" };
+    const spy = respondWith(json(created));
+
+    const payload = {
+      name: "Telegram Bot",
+      type: "telegram" as const,
+      credentials: { bot_token: "123:abc" },
+    };
+    const result = await api.createChannel(payload);
+
+    const [url, init] = spy.mock.calls[0];
+    expect(url).toBe("http://localhost:8000/api/v1/channels");
+    expect(init?.method).toBe("POST");
+    expect(JSON.parse(init?.body as string)).toEqual(payload);
+    expect(result).toEqual(created);
+  });
+
+  test("deleteChannel sends DELETE to channel resource", async () => {
+    const spy = respondWith(new Response(null, { status: 204 }));
+
+    await api.deleteChannel("ch-to-delete");
+
+    const [url, init] = spy.mock.calls[0];
+    expect(url).toBe("http://localhost:8000/api/v1/channels/ch-to-delete");
+    expect(init?.method).toBe("DELETE");
+  });
 });
 
 describe("run statuses", () => {

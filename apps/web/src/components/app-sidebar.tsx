@@ -18,6 +18,7 @@ import { cn } from "@/lib/utils";
 import { ThemeSwitcher } from "@/theme/switcher";
 import type { Theme } from "@/theme/theme";
 
+import { WorkspaceSwitcher } from "@/components/workspace-switcher";
 import { isRouteActive, SIDEBAR_GROUPS } from "./app-sidebar-nav";
 
 interface AppSidebarProps {
@@ -63,10 +64,9 @@ export function AppSidebar({ locale, theme, dictionary }: AppSidebarProps) {
           )}
         </div>
 
-        {/* Workspace indicator placeholder (wired up in ticket 03) */}
-        <div className="rounded-lg border border-border/60 bg-muted/40 px-3 py-2 text-xs">
-          <span className="text-[0.68rem] uppercase tracking-wider text-muted-foreground">Workspace</span>
-          <p className="font-mono font-medium text-foreground truncate">default</p>
+        {/* Workspace selector */}
+        <div className="px-1">
+          <WorkspaceSwitcher />
         </div>
 
         {/* Navigation items grouped by domain */}

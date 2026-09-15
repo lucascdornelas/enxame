@@ -201,6 +201,44 @@ describe("what comes back", () => {
       'attachment; filename="blueprint-default.yaml"',
     );
   });
+
+  test("injects X-Workspace-ID header from enxame_workspace_id cookie", async () => {
+    const spy = respondWith();
+
+    await GET(
+      new Request("http://localhost:3000/api/agents", {
+        headers: {
+          cookie: "theme=dark; enxame_workspace_id=ws-tenant-123; locale=pt-BR",
+        },
+      }),
+      context("agents"),
+    );
+
+    expect(headerOf(spy, "x-workspace-id")).toBe("ws-tenant-123");
+  });
+
+  test("passes explicit x-workspace-id header when supplied", async () => {
+    const spy = respondWith();
+
+    await GET(
+      new Request("http://localhost:3000/api/tools", {
+        headers: {
+          "x-workspace-id": "ws-explicit-999",
+        },
+      }),
+      context("tools"),
+    );
+
+    expect(headerOf(spy, "x-workspace-id")).toBe("ws-explicit-999");
+  });
+
+  test("omits X-Workspace-ID when no cookie or header is present", async () => {
+    const spy = respondWith();
+
+    await GET(new Request("http://localhost:3000/api/agents"), context("agents"));
+
+    expect(headerOf(spy, "x-workspace-id")).toBeNull();
+  });
 });
 
 function headerOf(spy: ReturnType<typeof respondWith>, name: string): string | null {

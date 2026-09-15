@@ -496,6 +496,53 @@ export type ContactPurgeOut = {
   external_contact_id: string;
 };
 
+export type WorkspaceStatus = "active" | "suspended";
+
+export interface Workspace {
+  id: string;
+  slug: string;
+  name: string;
+  status: WorkspaceStatus;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface WorkspaceCreate {
+  name: string;
+  slug: string;
+}
+
+export type ChannelType = "whatsapp" | "telegram" | "zendesk" | "intercom";
+export type ChannelMode = "autonomous" | "draft_internal_note";
+export type ChannelStatus = "active" | "paused";
+
+export interface Channel {
+  id: string;
+  name: string;
+  type: ChannelType;
+  mode: ChannelMode;
+  agent_id: string | null;
+  credentials: Record<string, unknown>;
+  status: ChannelStatus;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ChannelCreate {
+  name: string;
+  type: ChannelType;
+  mode?: ChannelMode;
+  agent_id?: string | null;
+  credentials: Record<string, unknown>;
+}
+
+export interface ChannelUpdate {
+  name?: string;
+  mode?: ChannelMode;
+  agent_id?: string | null;
+  status?: ChannelStatus;
+}
+
 /**
  * A knowledge base, including the embedding model its vectors were written by.
  *
@@ -1057,4 +1104,28 @@ export const api = {
    */
   getTemplate: (slug: string) =>
     request<TemplateDetail>(`/blueprints/templates/${encodeURIComponent(slug)}`),
+
+  // Workspaces
+  listWorkspaces: () => request<Workspace[]>("/workspaces"),
+  getCurrentWorkspace: () => request<Workspace>("/workspaces/current"),
+  createWorkspace: (body: WorkspaceCreate) =>
+    request<Workspace>("/workspaces", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+
+  // Channels
+  listChannels: () =>
+    request<{ items: Channel[] }>("/channels").then((r) => r.items),
+  getChannel: (id: string) =>
+    request<Channel>(`/channels/${encodeURIComponent(id)}`),
+  createChannel: (body: ChannelCreate) =>
+    request<Channel>("/channels", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  deleteChannel: (id: string) =>
+    request<void>(`/channels/${encodeURIComponent(id)}`, {
+      method: "DELETE",
+    }),
 };
