@@ -55,6 +55,7 @@ def _find_all_env_vars(data: Any) -> set[str]:
 def _replace_env_vars(data: Any, mapping: dict[str, str]) -> Any:
     """Recursively replace all ${VAR} occurrences using the given mapping."""
     if isinstance(data, str):
+
         def replacer(match: re.Match[str]) -> str:
             var_name = match.group(1)
             return mapping.get(var_name, match.group(0))
@@ -62,8 +63,7 @@ def _replace_env_vars(data: Any, mapping: dict[str, str]) -> Any:
         return ENV_VAR_PATTERN.sub(replacer, data)
     elif isinstance(data, dict):
         return {
-            _replace_env_vars(k, mapping): _replace_env_vars(v, mapping)
-            for k, v in data.items()
+            _replace_env_vars(k, mapping): _replace_env_vars(v, mapping) for k, v in data.items()
         }
     elif isinstance(data, list):
         return [_replace_env_vars(item, mapping) for item in data]
@@ -122,9 +122,7 @@ def validate_blueprint_integrity(
 
     for agent in blueprint.agents:
         if existing_agents and agent.name in existing_agents:
-            errors.append(
-                f"Agent name '{agent.name}' already exists in this workspace"
-            )
+            errors.append(f"Agent name '{agent.name}' already exists in this workspace")
 
         for tool_name in agent.tools:
             if tool_name not in available_tools:
@@ -132,15 +130,11 @@ def validate_blueprint_integrity(
 
         for kb_name in agent.knowledge_bases:
             if kb_name not in available_kbs:
-                errors.append(
-                    f"Agent '{agent.name}' references unknown knowledge base '{kb_name}'"
-                )
+                errors.append(f"Agent '{agent.name}' references unknown knowledge base '{kb_name}'")
 
         for delegate in agent.delegates:
             if delegate.agent not in available_agents:
-                errors.append(
-                    f"Agent '{agent.name}' delegates to unknown agent '{delegate.agent}'"
-                )
+                errors.append(f"Agent '{agent.name}' delegates to unknown agent '{delegate.agent}'")
             elif delegate.agent == agent.name:
                 errors.append(f"Agent '{agent.name}' cannot delegate to itself")
             else:
@@ -158,9 +152,7 @@ def validate_blueprint_integrity(
 
         if trigger.type == "agent_completion":
             if not trigger.source_agent:
-                errors.append(
-                    f"Chaining trigger '{trigger.name}' requires a 'source_agent'"
-                )
+                errors.append(f"Chaining trigger '{trigger.name}' requires a 'source_agent'")
             elif trigger.source_agent == trigger.agent:
                 errors.append(
                     f"Chaining trigger '{trigger.name}' cannot chain agent '{trigger.agent}' to itself"
@@ -173,9 +165,7 @@ def validate_blueprint_integrity(
 
     for channel in blueprint.channels:
         if channel.agent and channel.agent not in available_agents:
-            errors.append(
-                f"Channel '{channel.name}' targets unknown agent '{channel.agent}'"
-            )
+            errors.append(f"Channel '{channel.name}' targets unknown agent '{channel.agent}'")
 
     if errors:
         raise BlueprintValidationError(errors)
@@ -265,9 +255,7 @@ async def import_blueprint(
     try:
         async with session.begin_nested():
             # 1. Knowledge Bases
-            kb_id_by_name: dict[str, uuid.UUID] = {
-                k[0].name: k[0].id for k in existing_kbs_rows
-            }
+            kb_id_by_name: dict[str, uuid.UUID] = {k[0].name: k[0].id for k in existing_kbs_rows}
             kbs_created = 0
             for kb in resolved.knowledge_bases:
                 if kb.name in kb_id_by_name:
@@ -288,9 +276,7 @@ async def import_blueprint(
                     kbs_created += 1
 
             # 2. Tools
-            tool_id_by_name: dict[str, uuid.UUID] = {
-                t.name: t.id for t in existing_tools_rows
-            }
+            tool_id_by_name: dict[str, uuid.UUID] = {t.name: t.id for t in existing_tools_rows}
             tools_created = 0
             for tool in resolved.tools:
                 if tool.name in tool_id_by_name:
@@ -312,16 +298,12 @@ async def import_blueprint(
                     tools_created += 1
 
             # 3. Agents (First pass without subagents)
-            agent_id_by_name: dict[str, uuid.UUID] = {
-                a.name: a.id for a in existing_agents_rows
-            }
+            agent_id_by_name: dict[str, uuid.UUID] = {a.name: a.id for a in existing_agents_rows}
             agent_row_by_name: dict[str, Any] = {}
             agents_created = 0
             for agent in resolved.agents:
                 tool_ids = [
-                    tool_id_by_name[t_name]
-                    for t_name in agent.tools
-                    if t_name in tool_id_by_name
+                    tool_id_by_name[t_name] for t_name in agent.tools if t_name in tool_id_by_name
                 ]
                 kb_ids = [
                     kb_id_by_name[k_name]
@@ -375,9 +357,7 @@ async def import_blueprint(
                 if not target_id:
                     continue
                 source_id = (
-                    agent_id_by_name.get(trigger.source_agent)
-                    if trigger.source_agent
-                    else None
+                    agent_id_by_name.get(trigger.source_agent) if trigger.source_agent else None
                 )
                 token = trigger.webhook_token
                 if trigger.type == "webhook" and (not token or "${" in token):
@@ -401,9 +381,7 @@ async def import_blueprint(
             # 6. Channels
             channels_created = 0
             for channel in resolved.channels:
-                target_id = (
-                    agent_id_by_name.get(channel.agent) if channel.agent else None
-                )
+                target_id = agent_id_by_name.get(channel.agent) if channel.agent else None
                 await channel_repo.create(
                     workspace_id=workspace.id,
                     name=channel.name,
@@ -430,4 +408,3 @@ async def import_blueprint(
         channels_created=channels_created,
         agent_ids=agent_id_by_name,
     )
-

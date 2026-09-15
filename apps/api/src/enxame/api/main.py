@@ -40,6 +40,7 @@ from enxame.api.routes import (
     providers,
     runs,
     stats,
+    threads,
     tools,
     topology,
     triggers,
@@ -203,6 +204,7 @@ def create_app() -> FastAPI:
     app.include_router(blueprints.router, prefix=API_PREFIX)
     app.include_router(channels.router, prefix=API_PREFIX)
     app.include_router(contacts.router, prefix=API_PREFIX)
+    app.include_router(threads.router, prefix=API_PREFIX)
     # Under the versioned prefix even though an external sender calls it, unlike ``hooks``.
     # The distinction is who writes the URL down: a hook URL is pasted into an arbitrary
     # sender's configuration by an operator, while a channel's webhook URL is registered with

@@ -1357,3 +1357,40 @@ class TemplateDetailResponse(TemplateSummaryResponse):
     blueprint: Blueprint
     raw_yaml: str
 
+
+class ThreadOut(BaseModel):
+    id: str
+    workspace_id: str
+    channel_id: str
+    external_contact_id: str
+    contact_metadata: dict[str, Any]
+    status: str
+    last_message_at: datetime
+    created_at: datetime
+    updated_at: datetime
+
+
+class ThreadList(BaseModel):
+    items: list[ThreadOut]
+
+
+class ThreadMessageOut(BaseModel):
+    id: str
+    thread_id: str
+    workspace_id: str
+    channel_id: str
+    direction: str
+    external_message_id: str
+    role: str
+    content: str
+    media_urls: list[str] = Field(default_factory=list)
+    run_id: str | None = None
+    created_at: datetime
+
+
+class ThreadMessageList(BaseModel):
+    items: list[ThreadMessageOut]
+
+
+class ThreadStatusUpdate(BaseModel):
+    status: str

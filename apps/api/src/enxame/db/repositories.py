@@ -581,6 +581,35 @@ class ThreadRepository:
         result = await self._session.execute(stmt)
         return list(reversed(list(result.scalars())))
 
+    async def list_threads(
+        self,
+        workspace_id: uuid.UUID,
+        channel_id: uuid.UUID | None = None,
+        status: str | None = None,
+        limit: int = 100,
+    ) -> list[ThreadRow]:
+        stmt = select(ThreadRow).where(ThreadRow.workspace_id == workspace_id)
+        if channel_id is not None:
+            stmt = stmt.where(ThreadRow.channel_id == channel_id)
+        if status is not None:
+            stmt = stmt.where(ThreadRow.status == status)
+        stmt = stmt.order_by(ThreadRow.last_message_at.desc()).limit(limit)
+        result = await self._session.execute(stmt)
+        return list(result.scalars())
+
+    async def update_status(
+        self,
+        thread_id: uuid.UUID,
+        workspace_id: uuid.UUID,
+        status: str,
+    ) -> ThreadRow | None:
+        row = await self.get(thread_id, workspace_id=workspace_id)
+        if row is None:
+            return None
+        row.status = status
+        await self._session.flush()
+        return row
+
 
 class TriggerRepository:
     def __init__(self, session: AsyncSession) -> None:

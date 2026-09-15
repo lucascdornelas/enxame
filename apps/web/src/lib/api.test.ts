@@ -642,6 +642,46 @@ describe("contact memories", () => {
     expect(url).toBe("http://localhost:8000/api/v1/channels/ch-to-delete");
     expect(init?.method).toBe("DELETE");
   });
+
+  test("listThreads unwraps threads with query params", async () => {
+    const fakeThreads = [
+      { id: "th-1", external_contact_id: "user-1", status: "open" },
+    ];
+    const spy = respondWith(json({ items: fakeThreads }));
+
+    const result = await api.listThreads({ channel_id: "ch-1", status: "open" });
+
+    const [url] = spy.mock.calls[0];
+    expect(url).toBe("http://localhost:8000/api/v1/threads?channel_id=ch-1&status=open");
+    expect(result).toEqual(fakeThreads);
+  });
+
+  test("listThreadMessages fetches turns", async () => {
+    const fakeMessages = [
+      { id: "msg-1", direction: "inbound", content: "Olá" },
+      { id: "msg-2", direction: "outbound", content: "Como posso ajudar?" },
+    ];
+    const spy = respondWith(json({ items: fakeMessages }));
+
+    const result = await api.listThreadMessages("th-1", 20);
+
+    const [url] = spy.mock.calls[0];
+    expect(url).toBe("http://localhost:8000/api/v1/threads/th-1/messages?limit=20");
+    expect(result).toEqual(fakeMessages);
+  });
+
+  test("updateThreadStatus sends PATCH with new status", async () => {
+    const updated = { id: "th-1", status: "closed" };
+    const spy = respondWith(json(updated));
+
+    const result = await api.updateThreadStatus("th-1", "closed");
+
+    const [url, init] = spy.mock.calls[0];
+    expect(url).toBe("http://localhost:8000/api/v1/threads/th-1/status");
+    expect(init?.method).toBe("PATCH");
+    expect(JSON.parse(init?.body as string)).toEqual({ status: "closed" });
+    expect(result).toEqual(updated);
+  });
 });
 
 describe("run statuses", () => {

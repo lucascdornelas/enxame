@@ -543,6 +543,36 @@ export interface ChannelUpdate {
   status?: ChannelStatus;
 }
 
+export type ThreadStatus = "open" | "closed";
+export type MessageDirection = "inbound" | "outbound";
+export type MessageRole = "user" | "assistant" | "system";
+
+export interface Thread {
+  id: string;
+  workspace_id: string;
+  channel_id: string;
+  external_contact_id: string;
+  contact_metadata: Record<string, unknown>;
+  status: ThreadStatus;
+  last_message_at: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ThreadMessage {
+  id: string;
+  thread_id: string;
+  workspace_id: string;
+  channel_id: string;
+  direction: MessageDirection;
+  external_message_id: string;
+  role: MessageRole;
+  content: string;
+  media_urls: string[];
+  run_id: string | null;
+  created_at: string;
+}
+
 /**
  * A knowledge base, including the embedding model its vectors were written by.
  *
@@ -1127,5 +1157,26 @@ export const api = {
   deleteChannel: (id: string) =>
     request<void>(`/channels/${encodeURIComponent(id)}`, {
       method: "DELETE",
+    }),
+
+  // Threads & Conversations
+  listThreads: (filters?: { channel_id?: string; status?: string }) => {
+    const params = new URLSearchParams();
+    if (filters?.channel_id) params.set("channel_id", filters.channel_id);
+    if (filters?.status) params.set("status", filters.status);
+    const query = params.toString();
+    return request<{ items: Thread[] }>(
+      query ? `/threads?${query}` : "/threads",
+    ).then((r) => r.items);
+  },
+  getThread: (id: string) => request<Thread>(`/threads/${encodeURIComponent(id)}`),
+  listThreadMessages: (threadId: string, limit = 50) =>
+    request<{ items: ThreadMessage[] }>(
+      `/threads/${encodeURIComponent(threadId)}/messages?limit=${limit}`,
+    ).then((r) => r.items),
+  updateThreadStatus: (threadId: string, status: ThreadStatus) =>
+    request<Thread>(`/threads/${encodeURIComponent(threadId)}/status`, {
+      method: "PATCH",
+      body: JSON.stringify({ status }),
     }),
 };

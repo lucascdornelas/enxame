@@ -94,7 +94,9 @@ def _sanitize_dict_recursively(
         is_secret_key = (
             key_lower in SECRET_CONFIG_KEYS
             or key_lower in SECRET_HEADER_NAMES
-            or any(s in key_lower for s in ("token", "secret", "auth", "api_key", "apikey", "password"))
+            or any(
+                s in key_lower for s in ("token", "secret", "auth", "api_key", "apikey", "password")
+            )
         )
         if isinstance(config_val, str):
             _extract_env_vars(config_val, variables, is_secret=is_secret_key)
@@ -113,9 +115,7 @@ def _sanitize_dict_recursively(
                     secret=True,
                 )
         elif isinstance(config_val, dict):
-            _sanitize_dict_recursively(
-                config_val, f"{prefix}_{config_key.upper()}", variables
-            )
+            _sanitize_dict_recursively(config_val, f"{prefix}_{config_key.upper()}", variables)
         elif isinstance(config_val, list):
             for idx, item in enumerate(config_val):
                 if isinstance(item, dict):
@@ -154,9 +154,8 @@ def sanitize_tool_config(
             if not isinstance(header_val, str):
                 continue
             k_lower = header_key.lower()
-            is_secret_header = (
-                k_lower in SECRET_HEADER_NAMES
-                or any(s in k_lower for s in ("token", "secret", "auth", "key", "password"))
+            is_secret_header = k_lower in SECRET_HEADER_NAMES or any(
+                s in k_lower for s in ("token", "secret", "auth", "key", "password")
             )
 
             _extract_env_vars(header_val, variables, is_secret=is_secret_header)
@@ -262,9 +261,7 @@ async def export_workspace_to_blueprint(
     channels = await channel_repo.list(workspace_id=workspace.id)
 
     variables: dict[str, BlueprintVariable] = {}
-    agent_name_by_id: dict[uuid.UUID, str] = {
-        agent.id: agent.name for agent in agents
-    }
+    agent_name_by_id: dict[uuid.UUID, str] = {agent.id: agent.name for agent in agents}
 
     # 1. Tools
     blueprint_tools: list[BlueprintTool] = []
@@ -303,9 +300,8 @@ async def export_workspace_to_blueprint(
 
         delegates: list[BlueprintDelegate] = []
         for link in getattr(agent, "subagents", []):
-            subagent_name = (
-                getattr(link.subagent, "name", None)
-                or agent_name_by_id.get(link.subagent_id, str(link.subagent_id))
+            subagent_name = getattr(link.subagent, "name", None) or agent_name_by_id.get(
+                link.subagent_id, str(link.subagent_id)
             )
             delegates.append(
                 BlueprintDelegate(
@@ -385,14 +381,10 @@ async def export_workspace_to_blueprint(
     # 5. Channels
     blueprint_channels: list[BlueprintChannel] = []
     for channel in channels:
-        sanitized_creds = sanitize_channel_credentials(
-            channel.name, channel.credentials, variables
-        )
+        sanitized_creds = sanitize_channel_credentials(channel.name, channel.credentials, variables)
         target_agent_name = None
         if channel.agent_id:
-            target_agent_name = agent_name_by_id.get(
-                channel.agent_id, str(channel.agent_id)
-            )
+            target_agent_name = agent_name_by_id.get(channel.agent_id, str(channel.agent_id))
         blueprint_channels.append(
             BlueprintChannel(
                 name=channel.name,

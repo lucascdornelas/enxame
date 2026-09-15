@@ -20,9 +20,7 @@ TEMPLATES_DIR = Path(__file__).parent / "templates"
 
 
 def _strip_accents(text: str) -> str:
-    return "".join(
-        c for c in unicodedata.normalize("NFD", text) if unicodedata.category(c) != "Mn"
-    )
+    return "".join(c for c in unicodedata.normalize("NFD", text) if unicodedata.category(c) != "Mn")
 
 
 class TemplateNotFoundError(ValueError):
@@ -145,15 +143,17 @@ def list_official_templates(
 
         if search_filter:
             searchable = _strip_accents(
-                " ".join([
-                    template.slug,
-                    template.title,
-                    template.summary,
-                    template.category,
-                    " ".join(template.tags),
-                    " ".join(template.required_integrations),
-                    template.roi_highlight or "",
-                ]).lower()
+                " ".join(
+                    [
+                        template.slug,
+                        template.title,
+                        template.summary,
+                        template.category,
+                        " ".join(template.tags),
+                        " ".join(template.required_integrations),
+                        template.roi_highlight or "",
+                    ]
+                ).lower()
             )
             if search_filter not in searchable:
                 continue
