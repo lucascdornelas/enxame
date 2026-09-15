@@ -225,8 +225,15 @@ export function Timeline({
 function StepCard({ step }: { step: RunStep }) {
   const { t } = useI18n();
 
+  const isMemoryCall =
+    step.type === "tool_call" && step.payload.name === "record_contact_memory";
+  const isMemoryResult =
+    step.type === "tool_result" &&
+    typeof step.payload.content === "string" &&
+    step.payload.content.includes('"status": "recorded"');
+
   return (
-    <Card className="py-3">
+    <Card className={`py-3 ${isMemoryCall || isMemoryResult ? "border-purple-500/30 bg-purple-500/[0.03]" : ""}`}>
       <CardContent className="px-4">
         <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
           <span className="font-mono tabular-nums">#{step.ordinal}</span>
@@ -236,6 +243,11 @@ function StepCard({ step }: { step: RunStep }) {
                 API is still legible as `delegation_result`, and a blank is not. */}
             {stepLabel(step.type) === null ? step.type : t(stepLabel(step.type) as MessageKey)}
           </span>
+          {(isMemoryCall || isMemoryResult) && (
+            <span className="rounded bg-purple-500/10 px-1.5 py-0.5 text-[10px] font-medium text-purple-700 dark:text-purple-300">
+              {t("contacts.title")}
+            </span>
+          )}
           {step.duration_ms !== null && (
             <span className="ml-auto font-mono tabular-nums">
               {t("runs.duration", { ms: step.duration_ms })}

@@ -44,6 +44,7 @@ from enxame.domain.models import (
 )
 from enxame.domain.protocols import AgentRuntime, EventBus
 from enxame.services.channel_egress import WhatsAppWindowExpiredError, dispatch_channel_message
+from enxame.services.db_contact_memory_store import DbContactMemoryStore
 from enxame.services.db_knowledge_search import DbChunkSearch
 from enxame.services.db_run_store import DbRunStore
 from enxame.services.db_step_reader import DbStepReader
@@ -168,10 +169,13 @@ async def _process_channel_message(
                     chunks=DbChunkSearch(factory),
                     embedder_for=lambda provider, model: build_embedder(provider, model, settings),
                 )
+                contact_store = DbContactMemoryStore(factory)
                 agent_runtime: AgentRuntime = LangGraphRuntime(
                     dispatcher=dispatcher,
                     searcher=searcher,
                     callbacks=build_callbacks(settings),
+                    contact_memory_writer=contact_store,
+                    contact_memory_store=contact_store,
                 )
             else:
                 agent_runtime = runtime
@@ -185,7 +189,12 @@ async def _process_channel_message(
                     runtime=agent_runtime,
                     soft_time_limit_exceptions=(SoftTimeLimitExceeded,),
                 )
-                await executor.execute(str(run.id), messages=langchain_messages)
+                await executor.execute(
+                    str(run.id),
+                    messages=langchain_messages,
+                    external_contact_id=thread.external_contact_id,
+                    channel_id=channel.id,
+                )
             finally:
                 if bus is None and hasattr(event_bus, "close"):
                     await event_bus.close()

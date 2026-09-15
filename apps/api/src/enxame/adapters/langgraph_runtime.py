@@ -24,6 +24,7 @@ from collections.abc import AsyncIterator, Mapping
 from decimal import Decimal
 from typing import Any
 
+import structlog
 from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, ToolMessage
 from langgraph.graph.state import CompiledStateGraph
@@ -36,6 +37,7 @@ from enxame.domain.models import Agent, Subagent
 from enxame.domain.pricing import cost_of
 from enxame.domain.protocols import ToolContext
 from enxame.graph.builder import IterationLimitExceeded, build_graph
+from enxame.graph.contact_memory_tool import ContactMemoryWriter
 from enxame.graph.delegate_tool import delegate_tool_name, partial_answer
 from enxame.graph.knowledge_tool import SEARCH_TOOL_NAME, KnowledgeSearch
 from enxame.graph.tools import ERROR_PREFIX
@@ -290,25 +292,15 @@ class LangGraphRuntime:
         chat_model: BaseChatModel | None = None,
         searcher: KnowledgeSearch | None = None,
         callbacks: list[Any] | None = None,
+        contact_memory_writer: ContactMemoryWriter | None = None,
+        contact_memory_store: Any | None = None,
     ) -> None:
         self._dispatcher = dispatcher
-        # Tracing, injected rather than resolved here — the same reason
-        # ``RunExecutor.soft_time_limit_exceptions`` is injected. Building it in this
-        # constructor would mean reading ``Settings`` to construct a runtime, so every test
-        # that drives this class with doubles would need a database URL to do it.
-        #
-        # An empty list is exactly "no tracing", which is what a deployment that configured
-        # no Langfuse gets, and it is also what every test gets without asking.
         self._callbacks = callbacks or []
-        # Injected only by tests and by a caller that has already built one; a production
-        # run has no model until it has an agent, since the agent names the provider.
         self._chat_model = chat_model
-        # ``None`` is legitimate: a deployment where nothing was ever configured for
-        # embeddings still runs agents, and an agent with no base never asks. What it must not
-        # do is bind a search tool that cannot answer — see ``build_graph``.
         self._searcher = searcher
-        # Replaced per run in ``stream``; declared here so the attributes exist for the
-        # lifetime of the object rather than from the first run onwards.
+        self._contact_memory_writer = contact_memory_writer
+        self._contact_memory_store = contact_memory_store
         self._translation = _Translation()
         self._children: dict[str, list[AgentEvent]] = {}
         self._run_id = ""
@@ -336,6 +328,8 @@ class LangGraphRuntime:
         run_id: str,
         *,
         messages: list[BaseMessage] | None = None,
+        external_contact_id: str | None = None,
+        channel_id: Any | None = None,
     ) -> AsyncIterator[AgentEvent]:
         """Run the agent's graph for one run, yielding what happened as it happens.
 
@@ -346,11 +340,6 @@ class LangGraphRuntime:
         read the previous run's steps. It *is* kept for the duration of this call, because
         a delegation's sub-graph runs inside it and belongs to the same run.
         """
-        # Replaced per run, not per instance: a runtime outlives one run, and a second run
-        # whose model produces no text would otherwise report the first run's answer as
-        # its own — a plausible sentence attributed to a run that never said it. The same
-        # applies to the buffers: ids are unique per reply in practice, but a map that grew
-        # for the life of the process would be a leak whose only symptom is memory.
         self._run_id = run_id
         self._children = {}
         self._translation = _Translation(
@@ -360,7 +349,22 @@ class LangGraphRuntime:
             children=self._children,
         )
 
-        graph = self._graph_for(agent, runner_needed=bool(agent.subagents))
+        contact_memories = []
+        if external_contact_id and self._contact_memory_store is not None:
+            try:
+                contact_memories = await self._contact_memory_store.list_active_memories(
+                    agent.workspace_id, external_contact_id
+                )
+            except Exception as exc:  # noqa: BLE001
+                structlog.get_logger(__name__).warning("contact_memory.load_failed", error=str(exc))
+
+        graph = self._graph_for(
+            agent,
+            runner_needed=bool(agent.subagents),
+            external_contact_id=external_contact_id,
+            contact_memories=contact_memories,
+            channel_id=channel_id,
+        )
         async for event in self._traverse(
             graph, user_input, self._translation, initial_messages=messages
         ):
@@ -408,7 +412,14 @@ class LangGraphRuntime:
 
     # --- the parts both traversals share -----------------------------------------------
 
-    def _graph_for(self, agent: Agent, runner_needed: bool = False) -> CompiledStateGraph:
+    def _graph_for(
+        self,
+        agent: Agent,
+        runner_needed: bool = False,
+        external_contact_id: str | None = None,
+        contact_memories: list[Any] | None = None,
+        channel_id: Any | None = None,
+    ) -> CompiledStateGraph:
         model = self._chat_model or build_chat_model(agent)
         return build_graph(
             agent,
@@ -416,10 +427,11 @@ class LangGraphRuntime:
             self._dispatcher,
             ToolContext(run_id=self._run_id, workspace_id=str(agent.workspace_id)),
             searcher=self._searcher,
-            # Only a coordinator is handed one, and handing it ``self`` is what makes a
-            # delegation a nested traversal of this runtime rather than a second object with
-            # its own idea of what run it is in.
             runner=self if runner_needed else None,
+            external_contact_id=external_contact_id,
+            contact_memories=contact_memories,
+            contact_memory_writer=self._contact_memory_writer,
+            channel_id=channel_id,
         )
 
     async def _traverse(

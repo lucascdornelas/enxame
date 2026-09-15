@@ -556,6 +556,16 @@ class ThreadRepository:
         result = await self._session.execute(stmt)
         return result.scalars().first()
 
+    async def find_thread_for_run(self, run_id: uuid.UUID) -> ThreadRow | None:
+        """Find the thread associated with a run via inbound or outbound messages."""
+        stmt = (
+            select(ThreadRow)
+            .join(ThreadMessageRow, ThreadMessageRow.thread_id == ThreadRow.id)
+            .where(ThreadMessageRow.run_id == run_id)
+        )
+        result = await self._session.execute(stmt)
+        return result.scalars().first()
+
     async def list_messages(self, thread_id: uuid.UUID, limit: int = 50) -> list[ThreadMessageRow]:
         """The thread's latest turns oldest-first, which is the order a prompt needs them in.
 
@@ -1548,6 +1558,15 @@ class RunRepository:
             )
         )
         return result.scalar_one_or_none()
+
+    async def mark_promoted_to_knowledge(
+        self, run_id: uuid.UUID, promoted_at: datetime | None = None
+    ) -> None:
+        ts = promoted_at or datetime.now(UTC)
+        await self._session.execute(
+            update(RunRow).where(RunRow.id == run_id).values(promoted_to_knowledge_at=ts)
+        )
+        await self._session.flush()
 
     async def list_steps(self, run_id: uuid.UUID, after: int = 0) -> list[RunStepRow]:
         """The run's steps in order, optionally only those past a step already seen.

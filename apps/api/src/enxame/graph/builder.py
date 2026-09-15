@@ -13,6 +13,7 @@ the agent it was built from.
 
 from __future__ import annotations
 
+import uuid
 from typing import Any
 
 from langchain_core.language_models import BaseChatModel
@@ -22,8 +23,13 @@ from langgraph.graph.state import CompiledStateGraph
 from langgraph.prebuilt import ToolNode
 
 from enxame.adapters.tool_dispatch import KindExecutor
-from enxame.domain.models import MAX_DELEGATION_DEPTH, Agent
+from enxame.domain.models import MAX_DELEGATION_DEPTH, Agent, ContactMemory
 from enxame.domain.protocols import ToolContext
+from enxame.graph.contact_memory_tool import (
+    ContactMemoryWriter,
+    build_record_contact_memory_tool,
+    format_contact_memory_prompt_block,
+)
 from enxame.graph.delegate_tool import DelegateRunner, build_delegate_tools
 from enxame.graph.knowledge_tool import KnowledgeSearch, build_knowledge_tool
 from enxame.graph.state import AgentState
@@ -72,6 +78,10 @@ def build_graph(
     *,
     searcher: KnowledgeSearch | None = None,
     runner: DelegateRunner | None = None,
+    external_contact_id: str | None = None,
+    contact_memories: list[ContactMemory] | None = None,
+    contact_memory_writer: ContactMemoryWriter | None = None,
+    channel_id: Any | None = None,
 ) -> CompiledStateGraph:
     """Compile the agent's graph.
 
@@ -88,6 +98,9 @@ def build_graph(
 
     ``runner`` is optional on the same terms and for the same reason, and an agent with no
     subagent never needs one.
+
+    ``external_contact_id``, when provided, binds the ``record_contact_memory`` tool and injects
+    known contact facts into the system prompt.
     """
     _assert_depth(agent)
     structured_tools = build_structured_tools(agent.tools, dispatcher, context)
@@ -98,6 +111,20 @@ def build_graph(
         structured_tools.append(
             build_knowledge_tool(agent.knowledge_bases, searcher, workspace_id=agent.workspace_id)
         )
+    # Bound when an identified external contact is present and a writer is configured.
+    if external_contact_id and contact_memory_writer is not None:
+        source_run_uuid = uuid.UUID(context.run_id) if context.run_id else None
+        ws_uuid = uuid.UUID(context.workspace_id) if context.workspace_id else agent.workspace_id
+        chan_uuid = uuid.UUID(str(channel_id)) if channel_id else None
+        structured_tools.append(
+            build_record_contact_memory_tool(
+                writer=contact_memory_writer,
+                workspace_id=ws_uuid,
+                external_contact_id=external_contact_id,
+                source_run_id=source_run_uuid,
+                channel_id=chan_uuid,
+            )
+        )
     # Last, so that one order is fixed across runs. The list is serialised into the prompt,
     # and a set of tools that reshuffles between two runs of the same agent invalidates the
     # provider's cache of a prefix that did not change — a cost with no symptom beyond the
@@ -106,7 +133,13 @@ def build_graph(
     if agent.subagents and runner is not None:
         structured_tools.extend(build_delegate_tools(agent.subagents, runner))
     model = chat_model.bind_tools(structured_tools) if structured_tools else chat_model
-    system = SystemMessage(content=agent.system_prompt())
+
+    base_prompt = agent.system_prompt()
+    if external_contact_id and contact_memories:
+        contact_block = format_contact_memory_prompt_block(external_contact_id, contact_memories)
+        if contact_block:
+            base_prompt = f"{base_prompt}\n\n{contact_block}"
+    system = SystemMessage(content=base_prompt)
 
     async def call_model(state: AgentState) -> dict[str, Any]:
         iteration = state["iteration"] + 1

@@ -365,7 +365,7 @@ def validate_input_schema(value: dict[str, Any]) -> dict[str, Any]:
 # (§4.2). A stored tool under the same name would be bound alongside it — two tools, one name,
 # and a call that resolves to whichever the library reached first. Refused here, at
 # registration, where the operator can still rename it.
-RESERVED_TOOL_NAMES = frozenset({"search_knowledge_base"})
+RESERVED_TOOL_NAMES = frozenset({"search_knowledge_base", "record_contact_memory"})
 
 # The other synthetic name, and a family rather than one entry: every subagent a coordinator
 # holds becomes ``delegate_to_<alias>`` (§3.5.4). A stored tool taking one of those names would

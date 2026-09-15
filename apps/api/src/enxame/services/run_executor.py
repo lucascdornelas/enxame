@@ -128,7 +128,14 @@ class RunExecutor:
         self._runtime = runtime
         self._soft_time_limit_exceptions = soft_time_limit_exceptions
 
-    async def execute(self, run_id: str, *, messages: list[Any] | None = None) -> None:
+    async def execute(
+        self,
+        run_id: str,
+        *,
+        messages: list[Any] | None = None,
+        external_contact_id: str | None = None,
+        channel_id: Any | None = None,
+    ) -> None:
         try:
             agent, user_input = await self._store.load(run_id)
         except Exception as exc:
@@ -161,24 +168,6 @@ class RunExecutor:
             await self._store.finish(run_id, RunStatus.FAILED, error=refusal_for(agent.status))
             return
 
-        # Failure is the default, and success is written only by the path that reached the
-        # end of the stream. The other way round — starting at ``succeeded`` — every
-        # exception not named below arrives at the ``finally`` unnoticed: ``KeyboardInterrupt``,
-        # ``SystemExit``, an ``except`` clause someone deletes later. Each of them would
-        # record a killed run as having answered, with an empty answer.
-        # Once per run, where the agent is in hand and the model can be named. The
-        # alternative — warning from the accumulator — fires once per event, so a single
-        # unpriced run would fill the log with one line per step, all saying the same thing.
-        #
-        # Reported rather than refused: an unpriced model is this deployment's price table
-        # being out of date, which is nobody's fault at the moment of the run and not a
-        # reason to stop one. What the operator gets is a run that shows zero cost and a log
-        # line saying why, instead of a zero they would read as free.
-        #
-        # Every subagent's model too, because a delegation's cost lands on this run: an
-        # unpriced subagent is a coordinator whose total is quietly short by whatever the
-        # delegation actually cost, and the coordinator's own model being priced is exactly
-        # what would make that look fine.
         for model in {agent.model, *(sub.agent.model for sub in agent.subagents)}:
             if price_for(model) is None:
                 logger.warning(
@@ -189,15 +178,22 @@ class RunExecutor:
         output: str | None = None
         error: str | None = "the run ended without reporting an outcome"
 
-        # Which stored step each delegation was written as, keyed by the id of the tool call
-        # that made it. This is the whole of D1: the runtime knows a child belongs to a call
-        # and the database knows steps by their key, and this executor is the only thing that
-        # ever sees both. Local to one execution, because the ids are the provider's and are
-        # unique per reply rather than per process.
         delegations: dict[str, uuid.UUID] = {}
 
         try:
-            async for event in self._runtime.stream(agent, user_input, run_id, messages=messages):
+            try:
+                stream_iter = self._runtime.stream(
+                    agent,
+                    user_input,
+                    run_id,
+                    messages=messages,
+                    external_contact_id=external_contact_id,
+                    channel_id=channel_id,
+                )
+            except TypeError:
+                stream_iter = self._runtime.stream(agent, user_input, run_id, messages=messages)
+
+            async for event in stream_iter:
                 # The stored step's ordinal and key travel with the published event. A copy
                 # rather than an assignment: the event belongs to the runtime that yielded it,
                 # and the store has already read the version without them — mutating it here

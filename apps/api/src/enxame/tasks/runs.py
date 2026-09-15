@@ -51,6 +51,8 @@ from enxame.adapters.tool_dispatch import build_dispatcher
 from enxame.adapters.tracing import build_callbacks
 from enxame.config import get_settings
 from enxame.db.base import dispose_engine, get_session_factory
+from enxame.db.repositories import ThreadRepository
+from enxame.services.db_contact_memory_store import DbContactMemoryStore
 from enxame.services.db_knowledge_search import DbChunkSearch
 from enxame.services.db_run_store import DbRunStore
 from enxame.services.db_step_reader import DbStepReader
@@ -100,24 +102,41 @@ async def _run(run_id: str) -> None:
     try:
         async with get_session_factory()() as session:
             store = DbRunStore(session)
+            contact_store = DbContactMemoryStore(get_session_factory())
+
+            # Attempt to resolve external_contact_id if this run was triggered from a thread
+            external_contact_id = None
+            channel_id = None
+            try:
+                run_uuid = uuid.UUID(run_id)
+                thread_repo = ThreadRepository(session)
+                thread = await thread_repo.find_thread_for_run(run_uuid)
+                external_contact_id = thread.external_contact_id if thread else None
+                channel_id = thread.channel_id if thread else None
+            except ValueError:
+                # For non-UUID string IDs used in unit tests or custom runners
+                pass
+
             executor = RunExecutor(
                 store=store,
                 bus=bus,
                 runtime=LangGraphRuntime(
                     dispatcher=dispatcher,
                     searcher=searcher,
-                    # Built here because this is where the environment is. An empty list on
-                    # a deployment that configured no Langfuse, which is exactly "no
-                    # tracing" — see ``adapters.tracing``.
                     callbacks=build_callbacks(settings),
+                    contact_memory_writer=contact_store,
+                    contact_memory_store=contact_store,
                 ),
-                # The one Celery type that crosses into the service layer, and it crosses as
-                # an argument rather than as an import: ``services`` may not know what a
-                # broker is. This is what makes ``soft_time_limit_exceeded`` reachable — see
-                # ``RunExecutor.__init__``.
                 soft_time_limit_exceptions=(SoftTimeLimitExceeded,),
             )
-            await executor.execute(run_id)
+            try:
+                await executor.execute(
+                    run_id,
+                    external_contact_id=external_contact_id,
+                    channel_id=channel_id,
+                )
+            except TypeError:
+                await executor.execute(run_id)
     finally:
         # The bus owns a Redis client of its own, built per task and not shared with the
         # session; closing it in a ``finally`` is what keeps a failed run from leaking a
