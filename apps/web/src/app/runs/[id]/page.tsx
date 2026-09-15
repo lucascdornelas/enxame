@@ -11,6 +11,7 @@ import { messages } from "@/i18n/server";
 import { ApiError, api, type Run } from "@/lib/api";
 import { utcStamp } from "@/lib/runs";
 
+import { PromoteRunDialog } from "./promote-run-dialog";
 import { RunFeedbackCard } from "./run-feedback";
 import { Timeline } from "./timeline";
 
@@ -38,6 +39,7 @@ export default async function RunPage(props: PageProps<"/runs/[id]">) {
   }
 
   const initialFeedback = await api.getRunFeedback(id).catch(() => null);
+  const knowledgeBases = await api.listKnowledgeBases().catch(() => []);
 
   return (
     <main className="mx-auto w-full max-w-5xl px-6 py-10">
@@ -102,11 +104,23 @@ export default async function RunPage(props: PageProps<"/runs/[id]">) {
         </Card>
       )}
 
-      <RunFeedbackCard
-        runId={run.id}
-        initialFeedback={initialFeedback}
-        isTerminal={run.status !== "pending" && run.status !== "running"}
-      />
+      <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
+        <RunFeedbackCard
+          runId={run.id}
+          initialFeedback={initialFeedback}
+          isTerminal={run.status !== "pending" && run.status !== "running"}
+        />
+      </div>
+
+      {run.status !== "pending" && run.status !== "running" && (
+        <div className="mt-3 flex justify-end">
+          <PromoteRunDialog
+            run={run}
+            feedback={initialFeedback}
+            knowledgeBases={knowledgeBases}
+          />
+        </div>
+      )}
 
       {/* The steps read here are the whole stored history, so a finished run is complete
           without the stream ever being opened — which is what `initialStatus` decides. */}

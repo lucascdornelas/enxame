@@ -308,6 +308,37 @@ describe("requests", () => {
       operator_notes: "Notes",
     });
   });
+
+  test("promoteRunToKnowledge posts payload to promote endpoint", async () => {
+    const doc = {
+      id: "doc-1",
+      filename: "Case 123.md",
+      content_type: "text/markdown",
+      size_bytes: 150,
+      status: "pending",
+      error: null,
+      chunk_count: 0,
+      source_run_id: "run-1",
+      created_at: "2026-09-14T12:00:00Z",
+    };
+    const spy = respondWith(json(doc, 202));
+
+    const res = await api.promoteRunToKnowledge("run-1", {
+      knowledge_base_id: "kb-1",
+      title: "Case 123",
+      content: "# Question\nHelp\n# Answer\nFixed",
+    });
+
+    expect(res).toEqual(doc);
+    const [url, init] = spy.mock.calls[0];
+    expect(url).toBe("http://localhost:8000/api/v1/runs/run-1/promote-to-knowledge");
+    expect(init?.method).toBe("POST");
+    expect(JSON.parse(init?.body as string)).toEqual({
+      knowledge_base_id: "kb-1",
+      title: "Case 123",
+      content: "# Question\nHelp\n# Answer\nFixed",
+    });
+  });
 });
 
 describe("failures", () => {

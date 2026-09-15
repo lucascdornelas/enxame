@@ -59,22 +59,32 @@ from fastapi.concurrency import run_in_threadpool
 from sqlalchemy.ext.asyncio import AsyncSession
 from sse_starlette.sse import EventSourceResponse
 
+from enxame.adapters.local_storage import LocalStorage
 from enxame.api.deps import BusDep, SessionDep, WorkspaceDep
 from enxame.api.errors import ApiError, ErrorCode
 from enxame.api.pagination import decode_cursor, encode_cursor
 from enxame.api.schemas import (
+    DocumentOut,
     RunFeedbackCreate,
     RunFeedbackOut,
     RunList,
     RunOut,
+    RunPromoteToKnowledgeCreate,
     RunStatusOut,
     RunStepOut,
 )
+from enxame.config import get_settings
 from enxame.db.base import get_session_factory
-from enxame.db.models import RunFeedbackRow, RunRow, RunStepRow
-from enxame.db.repositories import RUN_LIST_LIMIT, RunFeedbackRepository, RunRepository
+from enxame.db.models import DocumentRow, RunFeedbackRow, RunRow, RunStepRow
+from enxame.db.repositories import (
+    RUN_LIST_LIMIT,
+    DocumentRepository,
+    KnowledgeBaseRepository,
+    RunFeedbackRepository,
+    RunRepository,
+)
 from enxame.domain.events import AgentEvent
-from enxame.domain.models import RunStatus
+from enxame.domain.models import DocumentStatus, RunStatus
 from enxame.domain.protocols import EventBus
 
 logger = structlog.get_logger(__name__)
@@ -198,6 +208,7 @@ def _out(row: RunRow, steps: list[RunStepOut] | None = None) -> RunOut:
         # asyncpg hands back a ``Decimal`` for a ``NUMERIC`` column and this publishes it
         # without passing through a type that cannot hold it exactly.
         cost_cents=str(row.cost_cents if row.cost_cents is not None else 0),
+        promoted_to_knowledge_at=row.promoted_to_knowledge_at,
         created_at=row.created_at,
         steps=steps or [],
     )
@@ -532,3 +543,98 @@ async def get_feedback(
         )
 
     return _feedback_out(row)
+
+
+def enqueue_ingestion(document_id: str) -> None:
+    """Queue one document for extraction and indexing.
+
+    Isolated at module level as the single seam a test overrides.
+    """
+    from enxame.tasks.ingestion import ingest_document_task
+
+    ingest_document_task.delay(document_id)
+
+
+def _document_out(row: DocumentRow) -> DocumentOut:
+    return DocumentOut(
+        id=str(row.id),
+        filename=row.filename,
+        content_type=row.content_type,
+        size_bytes=row.size_bytes,
+        status=row.status,
+        error=row.error,
+        chunk_count=row.chunk_count or 0,
+        source_run_id=str(row.source_run_id) if row.source_run_id else None,
+        created_at=row.created_at,
+    )
+
+
+@router.post(
+    "/{run_id}/promote-to-knowledge",
+    response_model=DocumentOut,
+    status_code=status.HTTP_202_ACCEPTED,
+)
+async def promote_to_knowledge(
+    run_id: uuid.UUID,
+    body: RunPromoteToKnowledgeCreate,
+    session: SessionDep,
+    workspace: WorkspaceDep,
+) -> DocumentOut:
+    """Curate and promote an agent run into a knowledge base document."""
+    settings = get_settings()
+
+    run = await RunRepository(session).get(run_id, workspace_id=workspace.id)
+    if run is None:
+        raise ApiError(status.HTTP_404_NOT_FOUND, ErrorCode.RUN_NOT_FOUND, RUN_NOT_FOUND)
+
+    kb = await KnowledgeBaseRepository(session).get(
+        body.knowledge_base_id, workspace_id=workspace.id
+    )
+    if kb is None:
+        raise ApiError(
+            status.HTTP_404_NOT_FOUND, ErrorCode.BASE_NOT_FOUND, "knowledge base not found"
+        )
+
+    documents = DocumentRepository(session)
+    if await documents.count(body.knowledge_base_id) >= settings.documents_per_base:
+        raise ApiError(
+            status.HTTP_409_CONFLICT,
+            ErrorCode.DOCUMENTS_PER_BASE_EXCEEDED,
+            f"this knowledge base already holds {settings.documents_per_base} documents",
+        )
+
+    title = body.title.strip() if body.title and body.title.strip() else f"Case {str(run_id)[:8]}"
+    filename = f"{title}.md"
+    content_bytes = body.content.encode("utf-8")
+
+    storage = LocalStorage(settings.knowledge_storage_root)
+    stored_path = await storage.write(content_bytes, suffix=".md")
+
+    row = await documents.create(
+        workspace_id=workspace.id,
+        knowledge_base_id=body.knowledge_base_id,
+        filename=filename,
+        content_type="text/markdown",
+        size_bytes=len(content_bytes),
+        storage_path=stored_path,
+        status=str(DocumentStatus.PENDING),
+        source_run_id=run_id,
+    )
+
+    await RunRepository(session).mark_promoted_to_knowledge(run_id)
+    await session.commit()
+    document_id = str(row.id)
+
+    try:
+        enqueue_ingestion(document_id)
+    except Exception as exc:
+        logger.exception("knowledge.ingestion_not_queued", document_id=document_id)
+        await DocumentRepository(session).mark_failed(row.id, "ingestion not queued")
+        await session.commit()
+        raise ApiError(
+            status.HTTP_503_SERVICE_UNAVAILABLE,
+            ErrorCode.INGESTION_NOT_QUEUED,
+            "ingestion not queued",
+        ) from exc
+
+    return _document_out(row)

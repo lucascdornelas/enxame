@@ -422,6 +422,7 @@ export type Run = {
   input_tokens: number;
   output_tokens: number;
   cache_read_tokens: number;
+  promoted_to_knowledge_at?: string | null;
   /**
    * What the run cost, in cents, as a decimal string.
    *
@@ -608,7 +609,14 @@ export type KnowledgeDocument = {
   status: string;
   error: string | null;
   chunk_count: number;
+  source_run_id?: string | null;
   created_at: string;
+};
+
+export type RunPromoteToKnowledgeCreate = {
+  knowledge_base_id: string;
+  title?: string | null;
+  content: string;
 };
 
 export type SearchHit = {
@@ -836,6 +844,11 @@ export const api = {
   getRunFeedback: (runId: string) => request<RunFeedback>(`/runs/${runId}/feedback`),
   submitRunFeedback: (runId: string, body: RunFeedbackCreate) =>
     request<RunFeedback>(`/runs/${runId}/feedback`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  promoteRunToKnowledge: (runId: string, body: RunPromoteToKnowledgeCreate) =>
+    request<KnowledgeDocument>(`/runs/${runId}/promote-to-knowledge`, {
       method: "POST",
       body: JSON.stringify(body),
     }),

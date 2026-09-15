@@ -121,6 +121,7 @@ def _document_out(row: DocumentRow) -> DocumentOut:
         status=row.status,
         error=row.error,
         chunk_count=row.chunk_count,
+        source_run_id=str(row.source_run_id) if row.source_run_id else None,
         created_at=row.created_at,
     )
 

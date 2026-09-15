@@ -964,6 +964,7 @@ class RunOut(BaseModel):
     # The interface formats it; it never does arithmetic on it.
     cost_cents: str = "0"
     cache_read_tokens: int = 0
+    promoted_to_knowledge_at: datetime | None = None
     created_at: datetime
     steps: list[RunStepOut] = Field(default_factory=list)
 
@@ -1013,6 +1014,14 @@ class RunFeedbackOut(BaseModel):
     operator_notes: str | None = None
     created_at: datetime
     updated_at: datetime
+
+
+class RunPromoteToKnowledgeCreate(BaseModel):
+    """Payload to curate and promote a run to a knowledge base."""
+
+    knowledge_base_id: uuid.UUID
+    title: str | None = None
+    content: str = Field(min_length=1)
 
 
 class KnowledgeBaseCreate(BaseModel):
@@ -1110,6 +1119,7 @@ class DocumentOut(BaseModel):
     status: str
     error: str | None
     chunk_count: int
+    source_run_id: str | None = None
     created_at: datetime
 
 
