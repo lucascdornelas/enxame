@@ -83,7 +83,7 @@ export function TemplatePreviewDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-3xl max-h-[88vh] overflow-y-auto">
+      <DialogContent size="2xl" className="max-h-[88vh] overflow-y-auto">
         <DialogHeader className="space-y-2">
           <div className="flex flex-wrap items-center gap-2">
             <Badge variant="outline" className="font-normal text-xs">
