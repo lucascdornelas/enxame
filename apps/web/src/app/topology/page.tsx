@@ -4,6 +4,7 @@ import { messages } from "@/i18n/server";
 import { api, type Topology } from "@/lib/api";
 
 import { ExportBlueprintButton } from "./export-blueprint-button";
+import { ImportBlueprintDialog } from "./import-blueprint-dialog";
 import { TopologyGraph } from "./topology-graph";
 
 // The graph reflects whatever is registered at the moment the page loads (spec: no live
@@ -28,7 +29,10 @@ export default async function TopologyPage() {
           <h1 className="text-2xl font-semibold tracking-tight">{say("nav.topology")}</h1>
           <p className="mt-1 text-sm text-muted-foreground">{say("topology.intro")}</p>
         </div>
-        <ExportBlueprintButton />
+        <div className="flex items-center gap-2">
+          <ImportBlueprintDialog />
+          <ExportBlueprintButton />
+        </div>
       </div>
       <div className="mt-8">
         <TopologyGraph topology={topology} />

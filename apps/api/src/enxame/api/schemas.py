@@ -1308,3 +1308,26 @@ class ContactMemoryList(BaseModel):
 class ContactPurgeOut(BaseModel):
     purged_count: int
     external_contact_id: str
+
+
+class BlueprintImportRequest(BaseModel):
+    yaml: str | None = None
+    template_slug: str | None = None
+    variable_values: dict[str, str] = Field(default_factory=dict)
+
+    @model_validator(mode="after")
+    def check_source_present(self) -> BlueprintImportRequest:
+        if not self.yaml and not self.template_slug:
+            raise ValueError("either 'yaml' or 'template_slug' must be provided")
+        return self
+
+
+class BlueprintImportResponse(BaseModel):
+    workspace_id: uuid.UUID
+    tools_created: int
+    knowledge_bases_created: int
+    agents_created: int
+    delegations_created: int
+    triggers_created: int
+    channels_created: int
+    agent_ids: dict[str, uuid.UUID]

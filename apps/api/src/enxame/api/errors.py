@@ -157,6 +157,10 @@ class ErrorCode(StrEnum):
     MEMORY_NOT_FOUND = "memory_not_found"
     MEMORY_INVALID = "memory_invalid"
 
+    # --- blueprints ---------------------------------------------------------------
+    BLUEPRINT_VALIDATION_FAILED = "blueprint_validation_failed"
+    TEMPLATE_NOT_FOUND = "template_not_found"
+
 
 class ApiError(Exception):
     """A refusal with a status, a code and a sentence.

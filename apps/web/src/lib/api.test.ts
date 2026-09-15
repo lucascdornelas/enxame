@@ -501,6 +501,34 @@ describe("contact memories", () => {
     expect(result.yaml).toBe("version: '3.0'");
     expect(result.filename).toBe("blueprint-prod.yaml");
   });
+
+  test("importBlueprint posts yaml and variables to the workspace import endpoint", async () => {
+    const fakeResult = {
+      workspace_id: "ws-1",
+      tools_created: 1,
+      knowledge_bases_created: 1,
+      agents_created: 2,
+      delegations_created: 1,
+      triggers_created: 1,
+      channels_created: 0,
+      agent_ids: { coordinator: "a-1" },
+    };
+    const spy = respondWith(json(fakeResult, 201));
+
+    const result = await api.importBlueprint({
+      yaml: "version: '3.0'",
+      variable_values: { KEY: "val" },
+    });
+
+    const [url, init] = spy.mock.calls[0];
+    expect(url).toBe("http://localhost:8000/api/v1/workspaces/import-blueprint");
+    expect(init?.method).toBe("POST");
+    expect(JSON.parse(init?.body as string)).toEqual({
+      yaml: "version: '3.0'",
+      variable_values: { KEY: "val" },
+    });
+    expect(result).toEqual(fakeResult);
+  });
 });
 
 describe("run statuses", () => {

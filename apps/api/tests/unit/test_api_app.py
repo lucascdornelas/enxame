@@ -166,6 +166,7 @@ def test_the_routes_are_published_under_the_versioned_prefix(api: ModuleType) ->
         "/api/v1/workspaces",
         "/api/v1/workspaces/current",
         "/api/v1/workspaces/export-blueprint",
+        "/api/v1/workspaces/import-blueprint",
         "/api/v1/workspaces/{id_or_slug}",
         "/api/v1/channels",
         "/api/v1/channels/{channel_id}",
@@ -213,6 +214,8 @@ def test_the_routes_are_published_under_the_versioned_prefix(api: ModuleType) ->
     assert set(paths["/api/v1/topology"]) == {"get"}
     assert set(paths["/api/v1/workspaces"]) == {"get", "post"}
     assert set(paths["/api/v1/workspaces/current"]) == {"get"}
+    assert set(paths["/api/v1/workspaces/export-blueprint"]) == {"get"}
+    assert set(paths["/api/v1/workspaces/import-blueprint"]) == {"post"}
     assert set(paths["/api/v1/workspaces/{id_or_slug}"]) == {"get"}
     assert set(paths["/api/v1/channels"]) == {"get", "post"}
     assert set(paths["/api/v1/channels/{channel_id}"]) == {"get", "delete"}

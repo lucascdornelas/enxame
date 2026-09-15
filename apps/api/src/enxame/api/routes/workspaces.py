@@ -8,12 +8,21 @@ from fastapi import APIRouter, Response, status
 from sqlalchemy.exc import IntegrityError
 
 from enxame.api.deps import SessionDep, WorkspaceDep
-from enxame.api.errors import ApiError
-from enxame.api.schemas import WorkspaceCreate, WorkspaceResponse
+from enxame.api.errors import ApiError, ErrorCode
+from enxame.api.schemas import (
+    BlueprintImportRequest,
+    BlueprintImportResponse,
+    WorkspaceCreate,
+    WorkspaceResponse,
+)
 from enxame.db.repositories import WorkspaceRepository
 from enxame.services.blueprint_exporter import (
     export_workspace_to_blueprint,
     serialize_blueprint_to_yaml,
+)
+from enxame.services.blueprint_importer import (
+    BlueprintValidationError,
+    import_blueprint,
 )
 
 router = APIRouter(prefix="/workspaces", tags=["workspaces"])
@@ -69,6 +78,55 @@ async def export_blueprint(
         headers={
             "Content-Disposition": f'attachment; filename="{filename}"',
         },
+    )
+
+
+@router.post(
+    "/import-blueprint",
+    response_model=BlueprintImportResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+async def import_workspace_blueprint(
+    body: BlueprintImportRequest,
+    workspace: WorkspaceDep,
+    session: SessionDep,
+) -> BlueprintImportResponse:
+    """Import and provision a declarative Blueprint YAML into the active workspace."""
+    if not body.yaml:
+        raise ApiError(
+            status_code=status.HTTP_404_NOT_FOUND,
+            code=ErrorCode.TEMPLATE_NOT_FOUND,
+            message=f"Template '{body.template_slug}' not found",
+        )
+
+    try:
+        result = await import_blueprint(
+            session=session,
+            workspace=workspace,
+            blueprint_yaml=body.yaml,
+            variable_values=body.variable_values,
+        )
+        await session.commit()
+    except BlueprintValidationError as exc:
+        await session.rollback()
+        raise ApiError(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            code=ErrorCode.BLUEPRINT_VALIDATION_FAILED,
+            message=str(exc),
+        ) from exc
+    except Exception:
+        await session.rollback()
+        raise
+
+    return BlueprintImportResponse(
+        workspace_id=result.workspace_id,
+        tools_created=result.tools_created,
+        knowledge_bases_created=result.knowledge_bases_created,
+        agents_created=result.agents_created,
+        delegations_created=result.delegations_created,
+        triggers_created=result.triggers_created,
+        channels_created=result.channels_created,
+        agent_ids=result.agent_ids,
     )
 
 

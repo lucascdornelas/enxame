@@ -626,6 +626,23 @@ export type SearchHit = {
   source_run_id?: string | null;
 };
 
+export type BlueprintImportResult = {
+  workspace_id: string;
+  tools_created: number;
+  knowledge_bases_created: number;
+  agents_created: number;
+  delegations_created: number;
+  triggers_created: number;
+  channels_created: number;
+  agent_ids: Record<string, string>;
+};
+
+export type BlueprintImportRequest = {
+  yaml?: string;
+  template_slug?: string;
+  variable_values?: Record<string, string>;
+};
+
 /** The debug search's answer, in the same shape a run's `retrieval` step records. */
 export type SearchResult = {
   query: string;
@@ -982,4 +999,13 @@ export const api = {
     }
     return { yaml, filename };
   },
+
+  /**
+   * Import a declarative Blueprint YAML or template into the active workspace.
+   */
+  importBlueprint: (body: BlueprintImportRequest) =>
+    request<BlueprintImportResult>("/workspaces/import-blueprint", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
 };
