@@ -623,6 +623,7 @@ export type SearchHit = {
   document: string;
   score: number;
   excerpt: string;
+  source_run_id?: string | null;
 };
 
 /** The debug search's answer, in the same shape a run's `retrieval` step records. */
@@ -962,4 +963,23 @@ export const api = {
    * sees a change made since.
    */
   topology: () => request<Topology>("/topology"),
+
+  /**
+   * Export the active workspace topology as a sanitized declarative Blueprint YAML.
+   */
+  exportBlueprint: async (): Promise<{ yaml: string; filename: string }> => {
+    const response = await fetch(`${apiBase()}/workspaces/export-blueprint`, {
+      headers: { Accept: "application/x-yaml, text/yaml" },
+      cache: "no-store",
+    });
+    if (!response.ok) throw await failure(response);
+    const yaml = await response.text();
+    const disposition = response.headers.get("content-disposition");
+    let filename = "blueprint.yaml";
+    if (disposition) {
+      const match = disposition.match(/filename="?([^"]+)"?/);
+      if (match?.[1]) filename = match[1];
+    }
+    return { yaml, filename };
+  },
 };

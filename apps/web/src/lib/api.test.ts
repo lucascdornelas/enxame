@@ -481,6 +481,26 @@ describe("contact memories", () => {
     expect(init?.method).toBe("DELETE");
     expect(result).toEqual({ purged_count: 5, external_contact_id: "user-1" });
   });
+
+  test("exportBlueprint fetches yaml and parses filename from content-disposition", async () => {
+    const spy = respondWith(
+      new Response("version: '3.0'", {
+        status: 200,
+        headers: {
+          "content-type": "application/x-yaml",
+          "content-disposition": 'attachment; filename="blueprint-prod.yaml"',
+        },
+      }),
+    );
+
+    const result = await api.exportBlueprint();
+
+    const [url, init] = spy.mock.calls[0];
+    expect(url).toBe("http://localhost:8000/api/v1/workspaces/export-blueprint");
+    expect(init?.headers).toEqual({ Accept: "application/x-yaml, text/yaml" });
+    expect(result.yaml).toBe("version: '3.0'");
+    expect(result.filename).toBe("blueprint-prod.yaml");
+  });
 });
 
 describe("run statuses", () => {

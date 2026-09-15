@@ -3,6 +3,7 @@ import { t } from "@/i18n/dictionaries";
 import { messages } from "@/i18n/server";
 import { api, type Topology } from "@/lib/api";
 
+import { ExportBlueprintButton } from "./export-blueprint-button";
 import { TopologyGraph } from "./topology-graph";
 
 // The graph reflects whatever is registered at the moment the page loads (spec: no live
@@ -22,9 +23,16 @@ export default async function TopologyPage() {
 
   return (
     <main className="mx-auto w-full max-w-5xl px-6 py-10">
-      <h1 className="text-2xl font-semibold tracking-tight">{say("nav.topology")}</h1>
-      <p className="mt-1 mb-8 text-sm text-muted-foreground">{say("topology.intro")}</p>
-      <TopologyGraph topology={topology} />
+      <div className="flex flex-wrap items-center justify-between gap-4">
+        <div>
+          <h1 className="text-2xl font-semibold tracking-tight">{say("nav.topology")}</h1>
+          <p className="mt-1 text-sm text-muted-foreground">{say("topology.intro")}</p>
+        </div>
+        <ExportBlueprintButton />
+      </div>
+      <div className="mt-8">
+        <TopologyGraph topology={topology} />
+      </div>
     </main>
   );
 }

@@ -60,9 +60,17 @@ async function forward(request: Request, path: string[]): Promise<Response> {
   // `upstream.status` is passed on, and that is the point of writing this by hand: without
   // it a 404 or a 409 arrives as a 200 with the refusal in the body, and the client — which
   // decides on `response.ok` — reports success for a request the API rejected.
+  const responseHeaders: Record<string, string> = {
+    "content-type": upstream.headers.get("content-type") ?? "application/json",
+  };
+  const disposition = upstream.headers.get("content-disposition");
+  if (disposition) {
+    responseHeaders["content-disposition"] = disposition;
+  }
+
   return new Response(upstream.body, {
     status: upstream.status,
-    headers: { "content-type": upstream.headers.get("content-type") ?? "application/json" },
+    headers: responseHeaders,
   });
 }
 

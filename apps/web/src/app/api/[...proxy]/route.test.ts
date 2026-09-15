@@ -179,6 +179,28 @@ describe("what comes back", () => {
 
     expect(response.status).toBe(204);
   });
+
+  test("content-disposition is passed through when present", async () => {
+    respondWith(
+      new Response("version: '3.0'", {
+        status: 200,
+        headers: {
+          "content-type": "application/x-yaml",
+          "content-disposition": 'attachment; filename="blueprint-default.yaml"',
+        },
+      }),
+    );
+
+    const response = await GET(
+      new Request("http://localhost:3000/api/workspaces/export-blueprint"),
+      context("workspaces", "export-blueprint"),
+    );
+
+    expect(response.status).toBe(200);
+    expect(response.headers.get("content-disposition")).toBe(
+      'attachment; filename="blueprint-default.yaml"',
+    );
+  });
 });
 
 function headerOf(spy: ReturnType<typeof respondWith>, name: string): string | null {

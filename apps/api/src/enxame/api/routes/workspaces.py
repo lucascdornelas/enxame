@@ -4,13 +4,17 @@ from __future__ import annotations
 
 import uuid
 
-from fastapi import APIRouter, status
+from fastapi import APIRouter, Response, status
 from sqlalchemy.exc import IntegrityError
 
 from enxame.api.deps import SessionDep, WorkspaceDep
 from enxame.api.errors import ApiError
 from enxame.api.schemas import WorkspaceCreate, WorkspaceResponse
 from enxame.db.repositories import WorkspaceRepository
+from enxame.services.blueprint_exporter import (
+    export_workspace_to_blueprint,
+    serialize_blueprint_to_yaml,
+)
 
 router = APIRouter(prefix="/workspaces", tags=["workspaces"])
 
@@ -48,6 +52,24 @@ async def list_workspaces(session: SessionDep) -> list[WorkspaceResponse]:
 @router.get("/current", response_model=WorkspaceResponse)
 async def get_current_workspace_info(workspace: WorkspaceDep) -> WorkspaceResponse:
     return WorkspaceResponse.model_validate(workspace.model_dump())
+
+
+@router.get("/export-blueprint")
+async def export_blueprint(
+    workspace: WorkspaceDep,
+    session: SessionDep,
+) -> Response:
+    """Export active workspace topology as declarative Blueprint YAML with sanitized secrets."""
+    blueprint = await export_workspace_to_blueprint(session=session, workspace=workspace)
+    yaml_text = serialize_blueprint_to_yaml(blueprint)
+    filename = f"blueprint-{workspace.slug}.yaml"
+    return Response(
+        content=yaml_text,
+        media_type="application/x-yaml",
+        headers={
+            "Content-Disposition": f'attachment; filename="{filename}"',
+        },
+    )
 
 
 @router.get("/{id_or_slug}", response_model=WorkspaceResponse)
