@@ -1,0 +1,131 @@
+version: "3.0"
+metadata:
+  name: "Régua de Cobrança Preventiva e Negociação com Pix"
+  title: "Régua de Cobrança Preventiva e Negociação com Pix"
+  slug: "cobranca-amigavel-pix"
+  description: "Monitora títulos a vencer ou em atraso leve, emite lembretes empáticos e gera payload dinâmico Pix sem atrito."
+  summary: "Monitora títulos a vencer ou em atraso leve, emite lembretes empáticos e gera payload dinâmico Pix sem atrito."
+  author: "Enxame Official"
+  category: "Financeiro"
+  difficulty: "Iniciante"
+  estimated_setup_time: "5 minutos"
+  required_integrations:
+    - "Gateway Pix / Asaas / Cora"
+    - "WhatsApp / SMS API"
+  roi_highlight: "Reduza a inadimplência em 35% com lembretes preventivos adaptáveis e geração instantânea de Pix."
+  tags:
+    - "financeiro"
+    - "cobranca"
+    - "pix"
+    - "whatsapp"
+  architecture_preview:
+    nodes:
+      - id: "collection_schedule_cron"
+        label: "Gatilho Cron Diário (08:00)"
+        type: "trigger"
+      - id: "friendly_collection_agent"
+        label: "Agente de Cobrança Preventiva"
+        type: "agent"
+      - id: "due_invoices_api"
+        label: "API Faturas a Vencer"
+        type: "tool"
+      - id: "pix_payload_generator"
+        label: "Gerador Copia e Cola Pix"
+        type: "tool"
+      - id: "messaging_dispatch_api"
+        label: "API Disparo WhatsApp"
+        type: "tool"
+    edges:
+      - from: "collection_schedule_cron"
+        to: "friendly_collection_agent"
+      - from: "friendly_collection_agent"
+        to: "due_invoices_api"
+      - from: "friendly_collection_agent"
+        to: "pix_payload_generator"
+      - from: "friendly_collection_agent"
+        to: "messaging_dispatch_api"
+
+variables:
+  - name: "BILLING_GATEWAY_URL"
+    description: "URL da API do gateway de emissão de cobranças"
+    default: "https://api.billing.example.com/v1"
+    required: false
+    secret: false
+  - name: "BILLING_GATEWAY_TOKEN"
+    description: "Chave de autenticação do gateway de faturamento"
+    required: true
+    secret: true
+  - name: "MESSAGING_DISPATCH_TOKEN"
+    description: "Token da API de mensageria para envio de WhatsApp/SMS"
+    required: true
+    secret: true
+
+tools:
+  - name: "due_invoices_api"
+    kind: "http"
+    description: "Consulta boletos e parcelas com vencimento previsto para hoje ou D-2"
+    input_schema:
+      type: "object"
+      properties:
+        window_days:
+          type: "number"
+      required:
+        - "window_days"
+    config:
+      method: "GET"
+      url_template: "${BILLING_GATEWAY_URL}/invoices/due?days={window_days}"
+      headers:
+        Authorization: "Bearer ${BILLING_GATEWAY_TOKEN}"
+  - name: "pix_payload_generator"
+    kind: "transform"
+    description: "Formata a string do código copia-e-cola e chave EMV Pix"
+    input_schema:
+      type: "object"
+      properties:
+        invoice_id:
+          type: "string"
+        amount:
+          type: "number"
+      required:
+        - "invoice_id"
+        - "amount"
+    config:
+      expression: "{payload_code: join('', ['00020126580014br.gov.bcb.pix0136', invoice_id, '520400005303986540', to_string(amount)])}"
+  - name: "messaging_dispatch_api"
+    kind: "http"
+    description: "Envia lembrete com tom amigável e código Pix diretamente no WhatsApp"
+    input_schema:
+      type: "object"
+      properties:
+        phone_number:
+          type: "string"
+        text:
+          type: "string"
+      required:
+        - "phone_number"
+        - "text"
+    config:
+      method: "POST"
+      url_template: "https://api.whatsapp-gateway.example.com/messages"
+      headers:
+        Authorization: "Bearer ${MESSAGING_DISPATCH_TOKEN}"
+        Content-Type: "application/json"
+
+agents:
+  - name: "friendly_collection_agent"
+    objective: "Localizar títulos próximos do vencimento, gerar código Pix e enviar lembrete acolhedor"
+    guidance: "Mantenha sempre um tom prestativo e cordial. O objetivo é facilitar o pagamento sem constrangimento, oferecendo o Pix instantâneo."
+    provider: "google"
+    model: "gemini-3.5-flash"
+    tools:
+      - "due_invoices_api"
+      - "pix_payload_generator"
+      - "messaging_dispatch_api"
+
+triggers:
+  - name: "collection_schedule_cron"
+    type: "cron"
+    agent: "friendly_collection_agent"
+    cron_expression: "0 8 * * 1-5"
+    timezone: "America/Sao_Paulo"
+    input_template: "Executar régua de lembretes preventivos de pagamento para faturas do dia."

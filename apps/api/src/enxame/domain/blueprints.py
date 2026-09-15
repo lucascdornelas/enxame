@@ -9,7 +9,7 @@ from __future__ import annotations
 from decimal import Decimal
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 
 class BlueprintMetadata(BaseModel):
@@ -17,6 +17,9 @@ class BlueprintMetadata(BaseModel):
 
     name: str = Field(min_length=1)
     description: str = Field(min_length=1)
+    slug: str | None = None
+    title: str | None = None
+    summary: str | None = None
     author: str | None = None
     tags: list[str] = Field(default_factory=list)
     category: str | None = None
@@ -24,6 +27,24 @@ class BlueprintMetadata(BaseModel):
     estimated_setup_time: str | None = None
     required_integrations: list[str] = Field(default_factory=list)
     roi_highlight: str | None = None
+    architecture_preview: dict[str, Any] | None = None
+
+    @model_validator(mode="before")
+    @classmethod
+    def _normalize_fields(cls, data: Any) -> Any:
+        if isinstance(data, dict):
+            # Synchronize title <-> name
+            if not data.get("name") and data.get("title"):
+                data["name"] = data["title"]
+            elif not data.get("title") and data.get("name"):
+                data["title"] = data["name"]
+
+            # Synchronize summary <-> description
+            if not data.get("description") and data.get("summary"):
+                data["description"] = data["summary"]
+            elif not data.get("summary") and data.get("description"):
+                data["summary"] = data["description"]
+        return data
 
 
 class BlueprintVariable(BaseModel):

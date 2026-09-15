@@ -1,0 +1,134 @@
+version: "3.0"
+metadata:
+  name: "Copiloto de Onboarding e Dúvidas Corporativas"
+  title: "Copiloto de Onboarding e Dúvidas Corporativas"
+  slug: "onboarding-buddy-rh"
+  description: "Atende novos colaboradores com RAG de políticas internas, benefícios e conduz régua de acompanhamento de 30 dias."
+  summary: "Atende novos colaboradores com RAG de políticas internas, benefícios e conduz régua de acompanhamento de 30 dias."
+  author: "Enxame Official"
+  category: "RH"
+  difficulty: "Iniciante"
+  estimated_setup_time: "5 minutos"
+  required_integrations:
+    - "Slack / Teams"
+    - "HRIS / BambooHR / Notion"
+  roi_highlight: "Acelere a integração de novos colaboradores e reduza em 80% as dúvidas repetitivas enviadas ao RH."
+  tags:
+    - "rh"
+    - "onboarding"
+    - "cultura"
+    - "beneficios"
+    - "slack"
+  architecture_preview:
+    nodes:
+      - id: "new_hire_welcome_webhook"
+        label: "Webhook Boas-vindas"
+        type: "trigger"
+      - id: "onboarding_checkin_cron"
+        label: "Gatilho Cron Semanal"
+        type: "trigger"
+      - id: "rh_onboarding_buddy"
+        label: "Copiloto de Onboarding RH"
+        type: "agent"
+      - id: "rh_policies_and_benefits_kb"
+        label: "Manual de Políticas & Benefícios"
+        type: "knowledge_base"
+      - id: "slack_direct_message_api"
+        label: "API Slack Mensagem Direta"
+        type: "tool"
+      - id: "hris_employee_profile_api"
+        label: "API Perfil Colaborador HRIS"
+        type: "tool"
+    edges:
+      - from: "new_hire_welcome_webhook"
+        to: "rh_onboarding_buddy"
+      - from: "onboarding_checkin_cron"
+        to: "rh_onboarding_buddy"
+      - from: "rh_onboarding_buddy"
+        to: "rh_policies_and_benefits_kb"
+      - from: "rh_onboarding_buddy"
+        to: "slack_direct_message_api"
+      - from: "rh_onboarding_buddy"
+        to: "hris_employee_profile_api"
+
+variables:
+  - name: "SLACK_BOT_TOKEN"
+    description: "Bot User OAuth Token do aplicativo do Slack"
+    required: true
+    secret: true
+  - name: "HRIS_API_URL"
+    description: "URL base do sistema de gestão de colaboradores (BambooHR, Personio ou similar)"
+    default: "https://api.hris.example.com/v1"
+    required: false
+    secret: false
+  - name: "HRIS_API_KEY"
+    description: "Chave de autenticação na API do HRIS"
+    required: true
+    secret: true
+
+tools:
+  - name: "slack_direct_message_api"
+    kind: "http"
+    description: "Envia mensagem amigável ou pesquisa de satisfação por DM no Slack"
+    input_schema:
+      type: "object"
+      properties:
+        user_email:
+          type: "string"
+        message:
+          type: "string"
+      required:
+        - "user_email"
+        - "message"
+    config:
+      method: "POST"
+      url_template: "https://slack.com/api/chat.postMessage"
+      headers:
+        Authorization: "Bearer ${SLACK_BOT_TOKEN}"
+        Content-Type: "application/json"
+  - name: "hris_employee_profile_api"
+    kind: "http"
+    description: "Consulta cargo, gestor imediato, data de admissão e squad do colaborador"
+    input_schema:
+      type: "object"
+      properties:
+        employee_id:
+          type: "string"
+      required:
+        - "employee_id"
+    config:
+      method: "GET"
+      url_template: "${HRIS_API_URL}/employees/{employee_id}"
+      headers:
+        Authorization: "Bearer ${HRIS_API_KEY}"
+
+knowledge_bases:
+  - name: "rh_policies_and_benefits_kb"
+    description: "Guia de benefícios, plano de saúde, política de férias, segurança da informação e conduta ética"
+    embedding_provider: "fastembed"
+    embedding_model: "BAAI/bge-small-en-v1.5"
+    embedding_dim: 384
+
+agents:
+  - name: "rh_onboarding_buddy"
+    objective: "Tirar dúvidas de novos contratados sobre cultura e benefícios, e enviar check-ins periódicos de adaptação"
+    guidance: "Seja acolhedor e encorajador. Responda dúvidas baseando-se estritamente nas políticas da base de conhecimento corporativa. Envie mensagens proativas nos marcos de 7, 15 e 30 dias de empresa."
+    provider: "google"
+    model: "gemini-3.5-flash"
+    knowledge_bases:
+      - "rh_policies_and_benefits_kb"
+    tools:
+      - "slack_direct_message_api"
+      - "hris_employee_profile_api"
+
+triggers:
+  - name: "new_hire_welcome_webhook"
+    type: "webhook"
+    agent: "rh_onboarding_buddy"
+    input_template: "Novo colaborador ingressou na empresa: {{payload}}"
+  - name: "onboarding_checkin_cron"
+    type: "cron"
+    agent: "rh_onboarding_buddy"
+    cron_expression: "0 10 * * 1"
+    timezone: "America/Sao_Paulo"
+    input_template: "Disparar pesquisa semanal de acompanhamento para novos colaboradores."

@@ -637,6 +637,35 @@ export type BlueprintImportResult = {
   agent_ids: Record<string, string>;
 };
 
+export type TemplateSummary = {
+  slug: string;
+  title: string;
+  summary: string;
+  category: string;
+  difficulty: string;
+  estimated_setup_time: string;
+  required_integrations: string[];
+  roi_highlight?: string | null;
+  tags: string[];
+  author?: string | null;
+  architecture_preview?: {
+    nodes: Array<{ id: string; label: string; type: string }>;
+    edges: Array<{ from: string; to: string; label?: string }>;
+  } | null;
+};
+
+export type TemplateDetail = TemplateSummary & {
+  variables: Array<{
+    name: string;
+    description?: string | null;
+    default?: string | null;
+    required: boolean;
+    secret: boolean;
+  }>;
+  blueprint: Record<string, unknown>;
+  raw_yaml: string;
+};
+
 export type BlueprintImportRequest = {
   yaml?: string;
   template_slug?: string;
@@ -1008,4 +1037,24 @@ export const api = {
       method: "POST",
       body: JSON.stringify(body),
     }),
+
+  /**
+   * List official pre-fabricated blueprint solutions.
+   */
+  listTemplates: (filters?: { category?: string; search?: string; tag?: string }) => {
+    const params = new URLSearchParams();
+    if (filters?.category) params.set("category", filters.category);
+    if (filters?.search) params.set("search", filters.search);
+    if (filters?.tag) params.set("tag", filters.tag);
+    const query = params.toString();
+    return request<{ items: TemplateSummary[] }>(
+      query ? `/blueprints/templates?${query}` : "/blueprints/templates",
+    ).then((r) => r.items);
+  },
+
+  /**
+   * Get full blueprint template details by slug.
+   */
+  getTemplate: (slug: string) =>
+    request<TemplateDetail>(`/blueprints/templates/${encodeURIComponent(slug)}`),
 };

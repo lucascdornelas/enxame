@@ -30,6 +30,7 @@ from enxame.adapters.redis_bus import RedisEventBus
 from enxame.api.errors import ApiError, handle_api_error
 from enxame.api.routes import (
     agents,
+    blueprints,
     channel_webhooks,
     channels,
     contacts,
@@ -199,6 +200,7 @@ def create_app() -> FastAPI:
     app.include_router(stats.router, prefix=API_PREFIX)
     app.include_router(topology.router, prefix=API_PREFIX)
     app.include_router(workspaces.router, prefix=API_PREFIX)
+    app.include_router(blueprints.router, prefix=API_PREFIX)
     app.include_router(channels.router, prefix=API_PREFIX)
     app.include_router(contacts.router, prefix=API_PREFIX)
     # Under the versioned prefix even though an external sender calls it, unlike ``hooks``.

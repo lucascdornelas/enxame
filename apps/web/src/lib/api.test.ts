@@ -529,6 +529,51 @@ describe("contact memories", () => {
     });
     expect(result).toEqual(fakeResult);
   });
+
+  test("listTemplates fetches blueprints/templates with filter query parameters", async () => {
+    const fakeTemplates = [
+      {
+        slug: "sdr-qualificacao-agendamento",
+        title: "SDR B2B",
+        summary: "Lead qual",
+        category: "Vendas",
+        difficulty: "Intermediário",
+        estimated_setup_time: "5 minutos",
+        required_integrations: ["HubSpot"],
+        tags: ["vendas"],
+      },
+    ];
+    const spy = respondWith(json({ items: fakeTemplates }));
+
+    const result = await api.listTemplates({ category: "Vendas", search: "sdr" });
+
+    const [url] = spy.mock.calls[0];
+    expect(url).toBe("http://localhost:8000/api/v1/blueprints/templates?category=Vendas&search=sdr");
+    expect(result).toEqual(fakeTemplates);
+  });
+
+  test("getTemplate fetches template details by slug", async () => {
+    const fakeDetail = {
+      slug: "sdr-qualificacao-agendamento",
+      title: "SDR B2B",
+      summary: "Lead qual",
+      category: "Vendas",
+      difficulty: "Intermediário",
+      estimated_setup_time: "5 minutos",
+      required_integrations: ["HubSpot"],
+      tags: ["vendas"],
+      variables: [{ name: "KEY", required: true, secret: true }],
+      blueprint: { version: "3.0" },
+      raw_yaml: "version: '3.0'",
+    };
+    const spy = respondWith(json(fakeDetail));
+
+    const result = await api.getTemplate("sdr-qualificacao-agendamento");
+
+    const [url] = spy.mock.calls[0];
+    expect(url).toBe("http://localhost:8000/api/v1/blueprints/templates/sdr-qualificacao-agendamento");
+    expect(result).toEqual(fakeDetail);
+  });
 });
 
 describe("run statuses", () => {

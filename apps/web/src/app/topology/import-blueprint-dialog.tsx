@@ -77,18 +77,35 @@ function extractVariablesFromYaml(yamlText: string): DetectedVariable[] {
 export function ImportBlueprintDialog({
   initialYaml,
   triggerButton,
+  open: controlledOpen,
+  onOpenChange: controlledOnOpenChange,
 }: {
   initialYaml?: string;
   triggerButton?: React.ReactNode;
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
 }) {
   const { t } = useI18n();
   const router = useRouter();
   const fileInputId = useId();
 
-  const [open, setOpen] = useState(false);
+  const [uncontrolledOpen, setUncontrolledOpen] = useState(false);
+  const open = controlledOpen !== undefined ? controlledOpen : uncontrolledOpen;
+  const setOpen = controlledOnOpenChange ?? setUncontrolledOpen;
+
   const [step, setStep] = useState<"yaml" | "variables">(initialYaml ? "variables" : "yaml");
   const [yamlContent, setYamlContent] = useState(initialYaml ?? "");
-  const [variableValues, setVariableValues] = useState<Record<string, string>>({});
+  const [variableValues, setVariableValues] = useState<Record<string, string>>(() => {
+    if (!initialYaml) return {};
+    const detected = extractVariablesFromYaml(initialYaml);
+    const initial: Record<string, string> = {};
+    for (const v of detected) {
+      if (v.default !== undefined) {
+        initial[v.name] = v.default;
+      }
+    }
+    return initial;
+  });
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState(false);

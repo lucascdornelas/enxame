@@ -36,6 +36,7 @@ from enxame.adapters.chat_models import (
     configured_providers,
 )
 from enxame.config import get_settings
+from enxame.domain.blueprints import Blueprint, BlueprintVariable
 from enxame.domain.models import (
     CONFIG_BY_KIND,
     DELEGATE_TOOL_PREFIX,
@@ -1331,3 +1332,28 @@ class BlueprintImportResponse(BaseModel):
     triggers_created: int
     channels_created: int
     agent_ids: dict[str, uuid.UUID]
+
+
+class TemplateSummaryResponse(BaseModel):
+    slug: str
+    title: str
+    summary: str
+    category: str
+    difficulty: str
+    estimated_setup_time: str
+    required_integrations: list[str] = Field(default_factory=list)
+    roi_highlight: str | None = None
+    tags: list[str] = Field(default_factory=list)
+    author: str | None = None
+    architecture_preview: dict[str, Any] | None = None
+
+
+class TemplateListResponse(BaseModel):
+    items: list[TemplateSummaryResponse]
+
+
+class TemplateDetailResponse(TemplateSummaryResponse):
+    variables: list[BlueprintVariable] = Field(default_factory=list)
+    blueprint: Blueprint
+    raw_yaml: str
+

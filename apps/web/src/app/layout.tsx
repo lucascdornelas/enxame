@@ -53,6 +53,7 @@ const SECTIONS: { href: string; label: MessageKey }[] = [
   { href: "/triggers", label: "nav.triggers" },
   { href: "/knowledge-bases", label: "nav.knowledge" },
   { href: "/contacts", label: "nav.contacts" },
+  { href: "/templates", label: "nav.templates" },
   { href: "/topology", label: "nav.topology" },
 ];
 

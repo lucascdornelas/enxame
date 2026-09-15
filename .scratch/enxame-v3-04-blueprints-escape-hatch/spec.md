@@ -11,8 +11,8 @@ Ao mesmo tempo, empresas e desenvolvedores seniores hesitam em adotar plataforma
 
 Resolver o início rápido e a saída sem atrito com duas capacidades fundamentais:
 1. **Blueprints de Fluxos Declarativos (Templates)**:
-   - Um formato de especificação formal em YAML/JSON (`Blueprint`) capaz de serializar uma topologia completa de agentes: agentes coordenadores e especialistas, prompts de sistema, ferramentas associadas (HTTP, Transform, MCP), variáveis de ambiente e conexões de encadeamento e delegação.
-   - Catálogo de templates oficiais pré-fabricados (ex: "SDR de Qualificação e Agendamento", "Triagem e Resolução de CS com Handoff", "Conciliação de Backoffice").
+   - Um formato de especificação formal em YAML/JSON (`Blueprint`) capaz de serializar uma topologia completa de agentes: agentes coordenadores e especialistas, prompts de sistema, ferramentas associadas (HTTP, Transform, MCP), bases de conhecimento, variáveis de ambiente e conexões de encadeamento e delegação.
+   - Catálogo de templates oficiais pré-fabricados de alto impacto (Vendas/SDR com enriquecimento, CS L1/L2 com ações e handoff, Conciliação Fiscal/Bancária, SRE On-call Incident Responder, RH Onboarding).
    - Importação e exportação de Blueprints com validação estrita de integridade referencial em um clique via API e interface web.
 2. **Escape Hatch: Compilador e Exportador para LangGraph**:
    - Um mecanismo de offboarding que pega qualquer Blueprint ou topologia ativa no Workspace e gera um pacote de projeto Python autônomo.
@@ -36,7 +36,7 @@ Resolver o início rápido e a saída sem atrito com duas capacidades fundamenta
 - **Estrutura e Schema Formal do Blueprint (`blueprint.yaml`)**:
   - Schema Pydantic rigoroso com versionamento (`version: "3.0"`).
   - Seções:
-    - `metadata`: `name`, `description`, `author`, `tags`.
+    - `metadata`: `name`, `description`, `author`, `tags`, e campos opcionais de apresentação para o catálogo (`category`, `difficulty`, `estimated_setup_time`, `required_integrations`, `roi_highlight`).
     - `variables`: lista de parâmetros configuráveis exigidos na importação (ex: URLs de CRM, chaves de webhook).
     - `tools`: definições de ferramentas HTTP, Transform ou conexões de servidores MCP.
     - `knowledge_bases`: estruturas de bases de conhecimento necessárias para o fluxo.

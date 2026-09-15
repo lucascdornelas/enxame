@@ -15,6 +15,10 @@ from enxame.api.schemas import (
     WorkspaceCreate,
     WorkspaceResponse,
 )
+from enxame.blueprints.catalog import (
+    TemplateNotFoundError,
+    get_official_template,
+)
 from enxame.db.repositories import WorkspaceRepository
 from enxame.services.blueprint_exporter import (
     export_workspace_to_blueprint,
@@ -92,7 +96,19 @@ async def import_workspace_blueprint(
     session: SessionDep,
 ) -> BlueprintImportResponse:
     """Import and provision a declarative Blueprint YAML into the active workspace."""
-    if not body.yaml:
+    blueprint_yaml = body.yaml
+    if not blueprint_yaml and body.template_slug:
+        try:
+            template = get_official_template(body.template_slug)
+            blueprint_yaml = template.raw_yaml
+        except TemplateNotFoundError as exc:
+            raise ApiError(
+                status_code=status.HTTP_404_NOT_FOUND,
+                code=ErrorCode.TEMPLATE_NOT_FOUND,
+                message=f"Template '{body.template_slug}' not found",
+            ) from exc
+
+    if not blueprint_yaml:
         raise ApiError(
             status_code=status.HTTP_404_NOT_FOUND,
             code=ErrorCode.TEMPLATE_NOT_FOUND,
@@ -103,7 +119,7 @@ async def import_workspace_blueprint(
         result = await import_blueprint(
             session=session,
             workspace=workspace,
-            blueprint_yaml=body.yaml,
+            blueprint_yaml=blueprint_yaml,
             variable_values=body.variable_values,
         )
         await session.commit()
