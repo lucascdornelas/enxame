@@ -111,7 +111,45 @@ async def test_the_answer_is_json_the_model_and_the_timeline_both_read() -> None
 
     assert parsed == {
         "query": "restart",
-        "hits": [{"document": "runbook.md", "score": 0.81, "excerpt": "Restart it."}],
+        "hits": [
+            {
+                "document": "runbook.md",
+                "score": 0.81,
+                "excerpt": "Restart it.",
+                "source_run_id": None,
+            }
+        ],
+    }
+
+
+async def test_promoted_hit_source_run_id_is_returned_by_the_tool() -> None:
+    source_id = "0192f0c0-1234-7000-8000-000000000001"
+    tool = build_knowledge_tool(
+        [a_base()],
+        StubSearcher(
+            [
+                Hit(
+                    document="Promoted Case.md",
+                    score=0.95,
+                    excerpt="Resolved with manual fix.",
+                    source_run_id=source_id,
+                )
+            ]
+        ),
+    )
+
+    parsed = json.loads(await tool.coroutine(query="manual fix"))
+
+    assert parsed == {
+        "query": "manual fix",
+        "hits": [
+            {
+                "document": "Promoted Case.md",
+                "score": 0.95,
+                "excerpt": "Resolved with manual fix.",
+                "source_run_id": source_id,
+            }
+        ],
     }
 
 

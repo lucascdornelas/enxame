@@ -348,6 +348,40 @@ async def test_the_retrieval_payload_is_the_query_and_its_hits() -> None:
     }
 
 
+async def test_retrieval_payload_preserves_promoted_source_run_id() -> None:
+    """When a retrieval hit originated from a promoted case, the timeline event keeps source_run_id."""
+    promoted_run_id = "0192f0c0-1234-7000-8000-000000000001"
+    runtime = LangGraphRuntime(
+        chat_model=FakeChatModel(responses=[searches("how do I reset config"), AIMessage(content="ok")]),
+        dispatcher=StubDispatcher(),
+        searcher=StubSearcher(
+            hits=[
+                {
+                    "document": "Case 123.md",
+                    "score": 0.93,
+                    "excerpt": "Config reset instructions.",
+                    "source_run_id": promoted_run_id,
+                }
+            ]
+        ),
+    )
+
+    events = await collect(runtime, agent=reading_agent())
+    retrieval = next(event for event in events if event.type == StepType.RETRIEVAL)
+
+    assert retrieval.payload == {
+        "query": "how do I reset config",
+        "hits": [
+            {
+                "document": "Case 123.md",
+                "score": 0.93,
+                "excerpt": "Config reset instructions.",
+                "source_run_id": promoted_run_id,
+            }
+        ],
+    }
+
+
 async def test_the_call_that_asked_for_the_search_is_still_recorded() -> None:
     """Deliberate, and it is about the tokens rather than about the timeline.
 

@@ -467,11 +467,15 @@ class Hit(BaseModel):
     ``excerpt`` is the whole chunk, not a window around the match. A chunk is already sized to
     what the embedding model could read (§5.4.1), and trimming it further would hand the model
     a fragment of the passage its own score was computed from.
+
+    ``source_run_id`` is the identifier of the execution that originated this document, if it
+    was promoted by an operator from a run.
     """
 
     document: str
     score: float
     excerpt: str
+    source_run_id: str | None = None
 
 
 class MixedEmbeddingModelsError(ValueError):

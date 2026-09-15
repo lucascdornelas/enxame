@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useId, useRef, useState, type FormEvent } from "react";
 
@@ -264,6 +265,20 @@ export function BaseActions({ base }: { base: KnowledgeBase }) {
                   <Badge variant="outline" className={`font-normal ${TONE_CLASS[described.tone]}`}>
                     {described.label}
                   </Badge>
+                  {document.source_run_id && (
+                    <Link
+                      href={`/runs/${document.source_run_id}`}
+                      className="inline-flex items-center"
+                      title={t("knowledge.viewRun")}
+                    >
+                      <Badge
+                        variant="outline"
+                        className="cursor-pointer border-emerald-500/40 bg-emerald-500/10 text-[11px] font-medium text-emerald-700 hover:bg-emerald-500/20 dark:text-emerald-300"
+                      >
+                        {t("knowledge.promotedFromRun", { id: document.source_run_id.slice(0, 8) })}
+                      </Badge>
+                    </Link>
+                  )}
                   <span className="text-xs text-muted-foreground">
                     {describeIngestion(described.detail, t)}
                   </span>
@@ -338,6 +353,20 @@ export function BaseActions({ base }: { base: KnowledgeBase }) {
                     <span className="font-mono tabular-nums">
                       {formatScore(hit.score, locale)}
                     </span>
+                    {hit.source_run_id && (
+                      <Link
+                        href={`/runs/${hit.source_run_id}`}
+                        className="ml-auto inline-flex items-center"
+                        title={t("knowledge.viewRun")}
+                      >
+                        <Badge
+                          variant="outline"
+                          className="cursor-pointer border-emerald-500/40 bg-emerald-500/10 text-[10px] font-medium text-emerald-700 hover:bg-emerald-500/20 dark:text-emerald-300"
+                        >
+                          {t("knowledge.promotedFromRun", { id: hit.source_run_id.slice(0, 8) })}
+                        </Badge>
+                      </Link>
+                    )}
                   </div>
                   <p className="mt-1 whitespace-pre-wrap text-foreground/80">{hit.excerpt}</p>
                 </li>

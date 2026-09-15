@@ -181,6 +181,28 @@ describe("reading a step's body", () => {
     expect(JSON.parse(body)).toEqual({ is_error: true, content: "boom" });
   });
 
+  test("a retrieval step payload preserves query and hits with source_run_id", () => {
+    const retrieval = step(1, {
+      type: "retrieval",
+      payload: {
+        query: "how to configure custom domain",
+        hits: [
+          {
+            document: "Domain Guide.md",
+            score: 0.94,
+            excerpt: "Set CNAME record in DNS.",
+            source_run_id: "0192f0c0-1234-7000-8000-000000000001",
+          },
+        ],
+      },
+    });
+
+    const parsed = parseStep(JSON.stringify(retrieval));
+    expect(parsed).not.toBeNull();
+    const payload = parsed?.payload as { hits: Array<{ source_run_id: string }> };
+    expect(payload.hits[0].source_run_id).toBe("0192f0c0-1234-7000-8000-000000000001");
+  });
+
   test("a reply with no text falls back to what did arrive", () => {
     expect(stepBody(step(1, { payload: { note: "no text here" } }))).toContain("no text here");
   });

@@ -165,6 +165,7 @@ def test_the_routes_are_published_under_the_versioned_prefix(api: ModuleType) ->
         "/api/v1/topology",
         "/api/v1/workspaces",
         "/api/v1/workspaces/current",
+        "/api/v1/workspaces/export-blueprint",
         "/api/v1/workspaces/{id_or_slug}",
         "/api/v1/channels",
         "/api/v1/channels/{channel_id}",

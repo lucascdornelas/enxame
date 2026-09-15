@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 
@@ -7,6 +8,7 @@ import { ChevronRight } from "lucide-react";
 
 import { ConfirmButton } from "@/components/confirm-button";
 import { RunStatusBadge } from "@/components/run-status";
+import { Badge } from "@/components/ui/badge";
 import { Card, CardContent } from "@/components/ui/card";
 import {
   Collapsible,
@@ -17,7 +19,7 @@ import { useI18n } from "@/i18n/context";
 import type { MessageKey } from "@/i18n/dictionaries";
 import { describeFailure } from "@/i18n/errors";
 import { formatCostCents } from "@/i18n/format";
-import { api, isRunFinished, type RunStep } from "@/lib/api";
+import { api, isRunFinished, type RunStep, type SearchHit } from "@/lib/api";
 import { failureFrom } from "@/lib/forms";
 import { mergeStep, nestSteps, parseStep, stepBody, stepLabel } from "@/lib/runs";
 
@@ -232,8 +234,24 @@ function StepCard({ step }: { step: RunStep }) {
     typeof step.payload.content === "string" &&
     step.payload.content.includes('"status": "recorded"');
 
+  const isRetrieval = step.type === "retrieval";
+  const retrievalHits =
+    isRetrieval && Array.isArray(step.payload.hits)
+      ? (step.payload.hits as SearchHit[])
+      : null;
+  const hasPromotedHits = Boolean(
+    retrievalHits && retrievalHits.some((h) => Boolean(h && h.source_run_id))
+  );
+
+  let borderClass = "";
+  if (isMemoryCall || isMemoryResult) {
+    borderClass = "border-purple-500/30 bg-purple-500/[0.03]";
+  } else if (hasPromotedHits) {
+    borderClass = "border-emerald-500/30 bg-emerald-500/[0.03]";
+  }
+
   return (
-    <Card className={`py-3 ${isMemoryCall || isMemoryResult ? "border-purple-500/30 bg-purple-500/[0.03]" : ""}`}>
+    <Card className={`py-3 ${borderClass}`}>
       <CardContent className="px-4">
         <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
           <span className="font-mono tabular-nums">#{step.ordinal}</span>
@@ -248,16 +266,94 @@ function StepCard({ step }: { step: RunStep }) {
               {t("contacts.title")}
             </span>
           )}
+          {hasPromotedHits && (
+            <span className="rounded bg-emerald-500/10 px-1.5 py-0.5 text-[10px] font-medium text-emerald-700 dark:text-emerald-300">
+              {t("runs.promotedCasePrecedent")}
+            </span>
+          )}
           {step.duration_ms !== null && (
             <span className="ml-auto font-mono tabular-nums">
               {t("runs.duration", { ms: step.duration_ms })}
             </span>
           )}
         </div>
-        <pre className="mt-2 overflow-x-auto font-mono text-sm whitespace-pre-wrap">
-          {stepBody(step)}
-        </pre>
+
+        {isRetrieval && retrievalHits ? (
+          <RetrievalStepView
+            query={typeof step.payload.query === "string" ? step.payload.query : undefined}
+            hits={retrievalHits}
+          />
+        ) : (
+          <pre className="mt-2 overflow-x-auto font-mono text-sm whitespace-pre-wrap">
+            {stepBody(step)}
+          </pre>
+        )}
       </CardContent>
     </Card>
+  );
+}
+
+function RetrievalStepView({
+  query,
+  hits,
+}: {
+  query?: string;
+  hits: SearchHit[];
+}) {
+  const { t } = useI18n();
+
+  return (
+    <div className="mt-2 space-y-2">
+      {typeof query === "string" && (
+        <p className="font-mono text-xs text-muted-foreground">
+          <span className="font-semibold text-foreground/80">{t("runs.retrievalQuery")}:</span>{" "}
+          {query}
+        </p>
+      )}
+      {hits.length === 0 ? (
+        <p className="text-xs italic text-muted-foreground">
+          {t("knowledge.noHits", { query: query ?? "" })}
+        </p>
+      ) : (
+        <div className="space-y-2">
+          {hits.map((hit, index) => (
+            <div
+              key={index}
+              className={`rounded border p-2.5 text-xs transition-colors ${
+                hit.source_run_id
+                  ? "border-emerald-500/30 bg-emerald-500/[0.04]"
+                  : "border-border bg-muted/30"
+              }`}
+            >
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="font-mono font-medium text-foreground">{hit.document}</span>
+                {typeof hit.score === "number" && (
+                  <span className="font-mono text-muted-foreground tabular-nums">
+                    {t("runs.retrievalScore")}: {(hit.score * 100).toFixed(1)}%
+                  </span>
+                )}
+                {hit.source_run_id && (
+                  <Link
+                    href={`/runs/${hit.source_run_id}`}
+                    className="ml-auto inline-flex items-center gap-1 hover:underline"
+                    title={t("runs.viewOriginRun")}
+                  >
+                    <Badge
+                      variant="outline"
+                      className="cursor-pointer border-emerald-500/40 bg-emerald-500/10 text-[10px] font-medium text-emerald-700 hover:bg-emerald-500/20 dark:text-emerald-300"
+                    >
+                      {t("runs.promotedCase")} #{hit.source_run_id.slice(0, 8)}
+                    </Badge>
+                  </Link>
+                )}
+              </div>
+              <pre className="mt-1.5 overflow-x-auto font-mono text-xs whitespace-pre-wrap text-foreground/80">
+                {hit.excerpt}
+              </pre>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
   );
 }

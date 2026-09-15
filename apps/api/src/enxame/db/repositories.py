@@ -1812,6 +1812,7 @@ class ChunkRepository:
                 DocumentRow.filename,
                 chunk_row.content,
                 (1 - distance).label("score"),
+                DocumentRow.source_run_id,
             )
             .join(DocumentRow, chunk_row.document_id == DocumentRow.id)
             .where(
@@ -1824,7 +1825,12 @@ class ChunkRepository:
         stmt = stmt.order_by(distance).limit(limit)
         result = await self._session.execute(stmt)
         return [
-            Hit(document=row.filename, score=float(row.score), excerpt=row.content)
+            Hit(
+                document=row.filename,
+                score=float(row.score),
+                excerpt=row.content,
+                source_run_id=str(row.source_run_id) if row.source_run_id is not None else None,
+            )
             for row in result
         ]
 

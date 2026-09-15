@@ -41,7 +41,7 @@ from enxame.tasks.channels import _process_channel_message
 from tests.fakes import FakeChatModel
 from tests.unit.test_graph_builder import StubDispatcher
 
-NOW = datetime(2026, 9, 13, 12, 0, 0, tzinfo=UTC)
+NOW = datetime.now(UTC)
 PHONE_ID = "106540352242922"
 META_TOKEN = "test-meta-token"
 BOT_TOKEN = "123456:TELEGRAM-TOKEN"
