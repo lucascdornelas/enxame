@@ -4,15 +4,15 @@
 
 **Blocked by:** 02: Transmissão em Tempo Real do Inbox via SSE
 
-**Status:** ready-for-agent
+**Status:** closed
 
-- [ ] Suporte à renderização de URLs de mídia (`media_urls`) nos balões de mensagem do Inbox (`/threads`).
-- [ ] Componente de player de áudio HTML5:
+- [x] Suporte à renderização de URLs de mídia (`media_urls`) nos balões de mensagem do Inbox (`/threads`).
+- [x] Componente de player de áudio HTML5:
   - Detecção automática de formatos de áudio (`.ogg`, `.mp3`, `.wav`, `audio/*`).
   - Botão de play/pause, barra de progresso interativa, indicador de tempo decorrido e velocidade de reprodução (1x, 1.5x, 2x).
   - Estilização integrada ao design system do Enxame.
-- [ ] Componente visualizador de imagem (Lightbox Modal):
+- [x] Componente visualizador de imagem (Lightbox Modal):
   - Miniatura responsiva com loading state no balão de mensagem.
   - Ao clicar na imagem, abre modal expandido com visualização em alta resolução e opção de download/abrir em nova aba.
-- [ ] Fallback elegante para outros tipos de anexos (PDFs, planilhas) exibindo ícone do arquivo, nome e botão de download.
-- [ ] Testes de UI validando a renderização correta de balões com múltiplos anexos, acionamento do player de áudio e abertura do modal lightbox.
+- [x] Fallback elegante para outros tipos de anexos (PDFs, planilhas) exibindo ícone do arquivo, nome e botão de download.
+- [x] Testes de UI validando a renderização correta de balões com múltiplos anexos, acionamento do player de áudio e abertura do modal lightbox.

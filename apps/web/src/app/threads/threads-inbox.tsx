@@ -19,6 +19,7 @@ import { useEffect, useState } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { MessageMedia } from "@/components/media/message-media";
 import {
   Select,
   SelectContent,
@@ -451,7 +452,15 @@ export function ThreadsInbox({ initialThreads, channels, workspaceId }: ThreadsI
                           )}
 
                           {/* Message body */}
-                          <p className="whitespace-pre-wrap">{msg.content}</p>
+                          {msg.content && <p className="whitespace-pre-wrap">{msg.content}</p>}
+
+                          {/* Media attachments */}
+                          {msg.media_urls && msg.media_urls.length > 0 && (
+                            <MessageMedia
+                              mediaUrls={msg.media_urls}
+                              variant={isPilot ? "pilot" : isInbound ? "inbound" : "outbound"}
+                            />
+                          )}
 
                           {/* Footer with run link if available */}
                           {msg.run_id && (
