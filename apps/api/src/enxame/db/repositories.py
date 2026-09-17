@@ -397,6 +397,13 @@ class ChannelRepository:
         await self._session.flush()
         return row
 
+    async def update(self, row: ChannelRow, **fields: Any) -> ChannelRow:
+        for k, v in fields.items():
+            setattr(row, k, v)
+        row.updated_at = datetime.now(UTC)
+        await self._session.flush()
+        return row
+
     async def delete(self, row: ChannelRow) -> None:
         await self._session.delete(row)
 

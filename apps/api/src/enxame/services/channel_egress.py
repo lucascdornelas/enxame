@@ -13,15 +13,29 @@ WhatsApp Cloud API, Telegram Bot API, Zendesk Support API, and Intercom API adap
 
 from __future__ import annotations
 
+import uuid
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime, timedelta
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import httpx
 import structlog
 
-from enxame.db.models import ChannelRow
-from enxame.domain.models import Channel, ChannelMode, ChannelType
+if TYPE_CHECKING:
+    from sqlalchemy.ext.asyncio import AsyncSession
+
+from enxame.adapters.redis_bus import publish_workspace_thread_event
+from enxame.db.models import ChannelRow, ThreadMessageRow, ThreadRow
+from enxame.db.repositories import ThreadRepository
+from enxame.domain.events import ThreadEvent, ThreadEventType
+from enxame.domain.models import (
+    Channel,
+    ChannelMode,
+    ChannelType,
+    MessageDirection,
+    MessageRole,
+    Thread,
+)
 
 logger = structlog.get_logger(__name__)
 
@@ -345,7 +359,19 @@ async def dispatch_channel_message(
     mode: ChannelMode | None = None,
     client: httpx.AsyncClient | None = None,
 ) -> str:
-    """Route outbound delivery to the appropriate adapter based on channel type."""
+    """Route outbound delivery to the appropriate adapter based on channel type.
+
+    If channel is in sandbox mode, bypass external HTTP calls and return a synthetic sandbox ID.
+    """
+    if getattr(channel, "is_sandbox", False):
+        logger.info(
+            "channel_egress.sandbox_bypassed",
+            channel_id=str(getattr(channel, "id", "unknown")),
+            channel_type=str(getattr(channel, "type", "unknown")),
+            recipient=recipient,
+        )
+        return f"sandbox_{uuid.uuid4()}"
+
     channel_type = ChannelType(channel.type)
     credentials = channel.credentials or {}
     mode_val: ChannelMode
@@ -389,3 +415,84 @@ async def dispatch_channel_message(
             client=client,
         )
     raise ChannelDeliveryError(f"egress not implemented for channel type {channel_type.value}")
+
+
+async def dispatch_channel_egress(
+    *,
+    session: AsyncSession,
+    channel: ChannelRow | Channel,
+    thread: ThreadRow | Thread,
+    text: str,
+    direction: MessageDirection | str = MessageDirection.OUTBOUND,
+    role: MessageRole | str = MessageRole.ASSISTANT,
+    run_id: uuid.UUID | None = None,
+    media_urls: list[str] | None = None,
+    last_inbound_at: datetime | None = None,
+    now: datetime | None = None,
+    client: httpx.AsyncClient | None = None,
+    bus: Any | None = None,
+) -> ThreadMessageRow:
+    """Dispatch an outbound turn to a channel and persist the message.
+
+    If channel is in sandbox mode, external vendor HTTP APIs are bypassed and a synthetic
+    sandbox message ID is generated. The message is persisted in thread_messages and a
+    pub/sub event is published to the workspace threads channel in Redis.
+    """
+    is_sandbox = bool(getattr(channel, "is_sandbox", False))
+
+    recipient_id = thread.external_contact_id
+    channel_type = getattr(channel, "type", "")
+    if str(channel_type) == str(ChannelType.INTERCOM):
+        recipient_id = (getattr(thread, "contact_metadata", None) or {}).get(
+            "conversation_id"
+        ) or recipient_id
+
+    # 1. Record outbound turn in database
+    thread_repo = ThreadRepository(session)
+    temp_external_id = f"sandbox_{uuid.uuid4()}" if is_sandbox else str(uuid.uuid4())
+    outbound_msg, _ = await thread_repo.add_message(
+        thread_id=thread.id,
+        workspace_id=channel.workspace_id,
+        channel_id=channel.id,
+        direction=direction,
+        external_message_id=temp_external_id,
+        role=role,
+        content=text,
+        media_urls=media_urls,
+        run_id=run_id,
+    )
+    await session.commit()
+
+    # 2. Dispatch to external channel provider if not in sandbox mode
+    if not is_sandbox:
+        external_id = await dispatch_channel_message(
+            channel=channel,
+            recipient=recipient_id,
+            text=text,
+            last_inbound_at=last_inbound_at,
+            now=now,
+            client=client,
+        )
+        if external_id:
+            outbound_msg.external_message_id = external_id
+            await session.commit()
+
+    # 3. Publish thread event to Redis
+    event = ThreadEvent(
+        type=ThreadEventType.MESSAGE_CREATED,
+        workspace_id=str(channel.workspace_id),
+        thread_id=str(thread.id),
+        channel_id=str(channel.id),
+        message_id=str(outbound_msg.id),
+        direction=str(outbound_msg.direction),
+        role=str(outbound_msg.role),
+        content_snippet=text[:100],
+        metadata={"is_sandbox": is_sandbox},
+        created_at=(
+            outbound_msg.created_at.isoformat()
+            if getattr(outbound_msg, "created_at", None)
+            else datetime.now(UTC).isoformat()
+        ),
+    )
+    await publish_workspace_thread_event(channel.workspace_id, event, bus=bus)
+    return outbound_msg

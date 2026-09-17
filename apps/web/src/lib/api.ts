@@ -524,6 +524,7 @@ export interface Channel {
   agent_id: string | null;
   credentials: Record<string, unknown>;
   status: ChannelStatus;
+  is_sandbox?: boolean;
   created_at: string;
   updated_at: string;
 }
@@ -534,6 +535,7 @@ export interface ChannelCreate {
   mode?: ChannelMode;
   agent_id?: string | null;
   credentials: Record<string, unknown>;
+  is_sandbox?: boolean;
 }
 
 export interface ChannelUpdate {
@@ -541,6 +543,8 @@ export interface ChannelUpdate {
   mode?: ChannelMode;
   agent_id?: string | null;
   status?: ChannelStatus;
+  is_sandbox?: boolean;
+  credentials?: Record<string, unknown>;
 }
 
 export type ThreadStatus = "open" | "closed";
@@ -1152,6 +1156,11 @@ export const api = {
   createChannel: (body: ChannelCreate) =>
     request<Channel>("/channels", {
       method: "POST",
+      body: JSON.stringify(body),
+    }),
+  updateChannel: (id: string, body: ChannelUpdate) =>
+    request<Channel>(`/channels/${encodeURIComponent(id)}`, {
+      method: "PATCH",
       body: JSON.stringify(body),
     }),
   deleteChannel: (id: string) =>

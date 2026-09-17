@@ -184,9 +184,15 @@ class FakePipelineSession:
 class FakePipelineBus:
     def __init__(self) -> None:
         self.published: list[tuple[str, AgentEvent]] = []
+        self.thread_events: list[tuple[str, dict[str, Any]]] = []
 
     async def publish(self, run_id: str, event: AgentEvent) -> None:
         self.published.append((run_id, event))
+
+    async def publish_thread_event(
+        self, workspace_id: uuid.UUID | str, event: dict[str, Any]
+    ) -> None:
+        self.thread_events.append((str(workspace_id), event))
 
     async def close(self) -> None:
         pass
@@ -803,3 +809,71 @@ async def test_intercom_pipeline_autonomous_mode_creates_comment() -> None:
     req = intercom_route.calls.last.request
     body = req.read().decode()
     assert '"message_type":"comment"' in body
+
+
+@pytest.mark.asyncio
+async def test_sandbox_channel_pipeline_bypasses_http_and_delivers_turn() -> None:
+    """When channel is in sandbox mode, pipeline completes without HTTP calls and emits thread event."""
+    session = FakePipelineSession()
+    channel, _agent, thread = make_setup(session, ChannelType.WHATSAPP)
+    channel.is_sandbox = True
+    channel.credentials = {}
+
+    inbound = ThreadMessageRow(
+        id=uuid.uuid4(),
+        thread_id=thread.id,
+        workspace_id=DEFAULT_WORKSPACE_ID,
+        channel_id=channel.id,
+        direction="inbound",
+        external_message_id="sandbox_in_1",
+        role="user",
+        content="Olá do ambiente de teste",
+        created_at=NOW,
+    )
+    session.messages[inbound.id] = inbound
+
+    model = FakeChatModel(responses=[AIMessage(content="Olá! Resposta no sandbox.")])
+    runtime = LangGraphRuntime(chat_model=model, dispatcher=StubDispatcher())
+
+    @asynccontextmanager
+    async def factory() -> AsyncIterator[FakePipelineSession]:
+        yield session
+
+    bus = FakePipelineBus()
+    await _process_channel_message(
+        str(inbound.id),
+        session_factory=factory,
+        runtime=runtime,
+        bus=bus,
+    )
+
+    # Find outbound turn in messages
+    outbounds = [
+        m for m in session.messages.values()
+        if m.thread_id == thread.id and m.direction == "outbound"
+    ]
+    assert len(outbounds) == 1
+    outbound = outbounds[0]
+    assert outbound.role == "assistant"
+    assert outbound.content == "Olá! Resposta no sandbox."
+    assert outbound.external_message_id.startswith("sandbox_")
+
+    # Verify Redis thread event was emitted
+    assert len(bus.thread_events) == 1
+    ws_id, event = bus.thread_events[0]
+    assert ws_id == str(DEFAULT_WORKSPACE_ID)
+    if isinstance(event, dict):
+        assert event["type"] == "message_created"
+        assert event["channel_id"] == str(channel.id)
+        assert event["thread_id"] == str(thread.id)
+        assert event["message_id"] == str(outbound.id)
+        assert event["metadata"]["is_sandbox"] is True
+        assert event["direction"] == "outbound"
+    else:
+        assert event.type == "message_created"
+        assert event.channel_id == str(channel.id)
+        assert event.thread_id == str(thread.id)
+        assert event.message_id == str(outbound.id)
+        assert event.metadata["is_sandbox"] is True
+        assert event.direction == "outbound"
+

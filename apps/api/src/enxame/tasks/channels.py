@@ -43,7 +43,10 @@ from enxame.domain.models import (
     MessageRole,
 )
 from enxame.domain.protocols import AgentRuntime, EventBus
-from enxame.services.channel_egress import WhatsAppWindowExpiredError, dispatch_channel_message
+from enxame.services.channel_egress import (
+    WhatsAppWindowExpiredError,
+    dispatch_channel_egress,
+)
 from enxame.services.db_contact_memory_store import DbContactMemoryStore
 from enxame.services.db_knowledge_search import DbChunkSearch
 from enxame.services.db_run_store import DbRunStore
@@ -199,25 +202,12 @@ async def _process_channel_message(
                 if bus is None and hasattr(event_bus, "close"):
                     await event_bus.close()
 
-            # 7. Record outbound turn
+            # 7. Record and dispatch outbound turn
             output_text = agent_runtime.final_output
             if not output_text:
                 logger.warning("channel_message.empty_output", run_id=str(run.id))
                 return
 
-            outbound_msg, _ = await thread_repo.add_message(
-                thread_id=thread.id,
-                workspace_id=channel.workspace_id,
-                channel_id=channel.id,
-                direction=MessageDirection.OUTBOUND,
-                external_message_id=str(uuid.uuid4()),
-                role=MessageRole.ASSISTANT,
-                content=output_text,
-                run_id=run.id,
-            )
-            await session.commit()
-
-            # 8. Dispatch outbound turn to channel
             recipient_id = thread.external_contact_id
             if channel.type == str(ChannelType.INTERCOM):
                 recipient_id = (thread.contact_metadata or {}).get(
@@ -225,16 +215,18 @@ async def _process_channel_message(
                 ) or recipient_id
 
             try:
-                external_id = await dispatch_channel_message(
+                await dispatch_channel_egress(
+                    session=session,
                     channel=channel,
-                    recipient=recipient_id,
+                    thread=thread,
                     text=output_text,
+                    direction=MessageDirection.OUTBOUND,
+                    role=MessageRole.ASSISTANT,
+                    run_id=run.id,
                     last_inbound_at=inbound_msg.created_at,
                     client=http_client,
+                    bus=event_bus,
                 )
-                if external_id:
-                    outbound_msg.external_message_id = external_id
-                    await session.commit()
             except WhatsAppWindowExpiredError as exc:
                 # Permanent refusal: Meta rejects free-form text outside 24h of customer's turn
                 logger.warning(

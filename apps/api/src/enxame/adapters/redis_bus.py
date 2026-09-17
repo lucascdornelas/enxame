@@ -22,6 +22,8 @@ database assigned to the step, not a count the reader kept for itself.
 
 from __future__ import annotations
 
+import json
+import uuid
 from collections.abc import AsyncIterator, Mapping
 from contextlib import asynccontextmanager
 from typing import Any
@@ -32,7 +34,7 @@ from pydantic import ValidationError
 from redis.asyncio.client import PubSub
 
 from enxame.config import get_settings
-from enxame.domain.events import AgentEvent
+from enxame.domain.events import AgentEvent, ThreadEvent
 
 logger = structlog.get_logger(__name__)
 
@@ -48,6 +50,11 @@ def channel_for(run_id: str) -> str:
     return f"run:{run_id}:events"
 
 
+def threads_channel_for(workspace_id: uuid.UUID | str) -> str:
+    """The channel operational thread events for a workspace travel on."""
+    return f"workspace:{workspace_id}:threads"
+
+
 def encode_event(event: AgentEvent) -> str:
     """The wire form of an event, paired with ``decode_event``.
 
@@ -56,6 +63,29 @@ def encode_event(event: AgentEvent) -> str:
     to carry it.
     """
     return event.model_dump_json()
+
+
+def encode_thread_event(event: ThreadEvent) -> str:
+    """The wire form of a thread event."""
+    return event.model_dump_json()
+
+
+def decode_thread_event(message: Mapping[str, Any] | None) -> ThreadEvent | None:
+    """The thread event a pub/sub message carries, or None if undecodable or control frame."""
+    if message is None or message.get("type") != "message":
+        return None
+    try:
+        raw = message.get("data")
+        if isinstance(raw, (str, bytes)):
+            return ThreadEvent.model_validate_json(raw)
+        if isinstance(raw, dict):
+            return ThreadEvent.model_validate(raw)
+        return None
+    except ValidationError:
+        logger.warning(
+            "bus.undecodable_thread_message", channel=message.get("channel"), exc_info=True
+        )
+        return None
 
 
 def decode_event(message: Mapping[str, Any] | None) -> AgentEvent | None:
@@ -108,23 +138,32 @@ class RunEventStream:
         self._pubsub = pubsub
 
     async def next_event(self, timeout: float | None = None) -> AgentEvent | None:
-        """The next event, or ``None`` when this wait produced none.
-
-        ``None`` says nothing about the run: the timeout expired, or what arrived was a
-        control frame or a payload that could not be read. The stream stays usable — call
-        again.
-
-        The timeout is here because the caller's exit condition need not be an event at
-        all. A run's last event is published *before* its terminal state is written, so a
-        reader that ends only on an event waits forever on a run that has already finished;
-        with a timeout it can wake up and go look. Bounded here rather than by wrapping
-        the iterator in ``asyncio.wait_for``, which cancels a socket read mid-frame and
-        leaves the parser holding half a reply.
-        """
+        """The next frame, or ``None`` if the timeout expired without one arriving."""
         return decode_event(await self._pubsub.get_message(timeout=timeout))
 
     async def __aiter__(self) -> AsyncIterator[AgentEvent]:
         """Every event, waiting indefinitely for each — for readers whose only exit is one."""
+        while True:
+            event = await self.next_event()
+            if event is not None:
+                yield event
+
+
+class ThreadEventStream:
+    """The live thread events of one workspace, on a subscription the server has already confirmed.
+
+    Obtained from ``RedisEventBus.thread_subscription`` and valid only inside it.
+    """
+
+    def __init__(self, pubsub: PubSub) -> None:
+        self._pubsub = pubsub
+
+    async def next_event(self, timeout: float | None = None) -> ThreadEvent | None:
+        """The next thread event, or None when this wait produced none."""
+        return decode_thread_event(await self._pubsub.get_message(timeout=timeout))
+
+    async def __aiter__(self) -> AsyncIterator[ThreadEvent]:
+        """Every thread event, waiting indefinitely for each."""
         while True:
             event = await self.next_event()
             if event is not None:
@@ -139,6 +178,17 @@ class RedisEventBus:
 
     async def publish(self, run_id: str, event: AgentEvent) -> None:
         await self._client.publish(channel_for(run_id), encode_event(event))
+
+    async def publish_thread_event(
+        self, workspace_id: uuid.UUID | str, event: ThreadEvent | dict[str, Any]
+    ) -> None:
+        """Publish an operational thread event to the workspace threads channel."""
+        channel = threads_channel_for(workspace_id)
+        if isinstance(event, ThreadEvent):
+            payload = encode_thread_event(event)
+        else:
+            payload = json.dumps(event, default=str)
+        await self._client.publish(channel, payload)
 
     async def ping(self) -> bool:
         """Whether the server answered — for ``/health``, which has no run to publish.
@@ -168,14 +218,48 @@ class RedisEventBus:
             await _wait_until_subscribed(pubsub, channel)
             yield RunEventStream(pubsub)
         finally:
-            # ``aclose`` on its own. It disconnects the connection, which is what ends the
-            # subscription server-side, and resets the object's channel bookkeeping — so an
-            # explicit ``unsubscribe`` first would only send a command down a socket that
-            # may already be broken, and on a broken one redis-py reconnects, resubscribes
-            # through its ``on_connect`` callback and then unsubscribes again. It can add
-            # an exception to this path and never remove one, and an exception raised here
-            # replaces whatever sent us into the ``finally``.
+            await pubsub.aclose()
+
+    @asynccontextmanager
+    async def thread_subscription(
+        self, workspace_id: uuid.UUID | str
+    ) -> AsyncIterator[ThreadEventStream]:
+        """A subscription to workspace thread events that is live before the block runs."""
+        channel = threads_channel_for(workspace_id)
+        pubsub = self._client.pubsub()
+        try:
+            await pubsub.subscribe(channel)
+            await _wait_until_subscribed(pubsub, channel)
+            yield ThreadEventStream(pubsub)
+        finally:
             await pubsub.aclose()
 
     async def close(self) -> None:
         await self._client.aclose()
+
+
+async def publish_workspace_thread_event(
+    workspace_id: uuid.UUID | str,
+    event: ThreadEvent | dict[str, Any],
+    *,
+    bus: Any | None = None,
+    url: str | None = None,
+) -> None:
+    """Publish an operational thread event to Redis, failing soft if Redis is unreachable."""
+    if bus is not None and hasattr(bus, "publish_thread_event"):
+        await bus.publish_thread_event(workspace_id, event)
+        return
+
+    try:
+        temp_bus = RedisEventBus(url=url)
+        try:
+            await temp_bus.publish_thread_event(workspace_id, event)
+        finally:
+            await temp_bus.close()
+    except (redis.RedisError, OSError) as exc:
+        logger.warning(
+            "thread_event.publish_failed",
+            workspace_id=str(workspace_id),
+            error=str(exc),
+        )
+

@@ -81,3 +81,26 @@ class AgentEvent(BaseModel):
     # the direction that makes a monthly ceiling not hold. ``None`` means "the run's agent",
     # which is every step a coordinator takes itself.
     model: str | None = None
+
+
+class ThreadEventType(StrEnum):
+    THREAD_UPDATED = "thread_updated"
+    MESSAGE_CREATED = "message_created"
+
+
+class ThreadEvent(BaseModel):
+    """Event emitted when a conversation thread or message is created or updated."""
+
+    type: ThreadEventType | str
+    workspace_id: str
+    thread_id: str
+    channel_id: str | None = None
+    message_id: str | None = None
+    direction: str | None = None
+    role: str | None = None
+    content_snippet: str | None = None
+    status: str | None = None
+    external_contact_id: str | None = None
+    created_at: str | None = None
+    metadata: dict[str, Any] = Field(default_factory=dict)
+

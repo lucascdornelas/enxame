@@ -633,6 +633,19 @@ describe("contact memories", () => {
     expect(result).toEqual(created);
   });
 
+  test("updateChannel sends PATCH to channel resource", async () => {
+    const updated = { id: "ch-1", name: "WhatsApp Sandbox", is_sandbox: true };
+    const spy = respondWith(json(updated));
+
+    const result = await api.updateChannel("ch-1", { is_sandbox: true });
+
+    const [url, init] = spy.mock.calls[0];
+    expect(url).toBe("http://localhost:8000/api/v1/channels/ch-1");
+    expect(init?.method).toBe("PATCH");
+    expect(JSON.parse(init?.body as string)).toEqual({ is_sandbox: true });
+    expect(result).toEqual(updated);
+  });
+
   test("deleteChannel sends DELETE to channel resource", async () => {
     const spy = respondWith(new Response(null, { status: 204 }));
 

@@ -57,8 +57,10 @@ export function ChannelsManager({ initialChannels, agents }: ChannelsManagerProp
   const [type, setType] = useState<ChannelType>("whatsapp");
   const [mode, setMode] = useState<ChannelMode>("autonomous");
   const [agentId, setAgentId] = useState<string>("none");
+  const [isSandbox, setIsSandbox] = useState(false);
   const [credentials, setCredentials] = useState<Record<string, string>>({});
   const [submitting, setSubmitting] = useState(false);
+  const [updatingSandboxId, setUpdatingSandboxId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   // Delete modal state
@@ -70,6 +72,7 @@ export function ChannelsManager({ initialChannels, agents }: ChannelsManagerProp
     setType("whatsapp");
     setMode("autonomous");
     setAgentId("none");
+    setIsSandbox(false);
     setCredentials({});
     setError(null);
   }
@@ -97,7 +100,7 @@ export function ChannelsManager({ initialChannels, agents }: ChannelsManagerProp
       return;
     }
 
-    const validation = validateChannelCredentials(type, credentials);
+    const validation = validateChannelCredentials(type, credentials, isSandbox);
     if (!validation.ok) {
       setError(`Missing required credentials for ${channelTypeLabel(type)}: ${validation.missingFields.join(", ")}`);
       return;
@@ -113,6 +116,7 @@ export function ChannelsManager({ initialChannels, agents }: ChannelsManagerProp
         mode,
         agent_id: agentId !== "none" ? agentId : null,
         credentials,
+        is_sandbox: isSandbox,
       });
       setChannels((prev) => [created, ...prev]);
       setCreateOpen(false);
@@ -127,6 +131,26 @@ export function ChannelsManager({ initialChannels, agents }: ChannelsManagerProp
       setError(msg);
     } finally {
       setSubmitting(false);
+    }
+  }
+
+  async function handleToggleSandbox(channel: Channel) {
+    setUpdatingSandboxId(channel.id);
+    try {
+      const nextVal = !channel.is_sandbox;
+      const updated = await api.updateChannel(channel.id, { is_sandbox: nextVal });
+      setChannels((prev) =>
+        prev.map((c) =>
+          c.id === channel.id
+            ? { ...c, is_sandbox: updated.is_sandbox ?? nextVal }
+            : c,
+        ),
+      );
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : "Failed to update channel sandbox mode";
+      setError(msg);
+    } finally {
+      setUpdatingSandboxId(null);
     }
   }
 
@@ -197,6 +221,14 @@ export function ChannelsManager({ initialChannels, agents }: ChannelsManagerProp
                             ? t("channels.modePilot")
                             : t("channels.modeAutonomous")}
                         </Badge>
+                        {channel.is_sandbox && (
+                          <Badge
+                            variant="outline"
+                            className="bg-amber-500/10 text-amber-600 border-amber-500/20 dark:text-amber-400 text-[0.65rem] py-0 font-medium"
+                          >
+                            {t("channels.sandboxBadge")}
+                          </Badge>
+                        )}
                       </div>
                       <h3 className="font-semibold text-base text-foreground truncate mt-1">
                         {channel.name}
@@ -249,6 +281,36 @@ export function ChannelsManager({ initialChannels, agents }: ChannelsManagerProp
                       <p className="font-mono text-[0.65rem] text-muted-foreground truncate select-all">
                         {buildChannelWebhookUrl(channel.id)}
                       </p>
+                    </div>
+
+                    <div className="flex items-center justify-between pt-1 border-t border-border/40 text-xs">
+                      <div className="flex items-center gap-1.5">
+                        <span className="text-muted-foreground">{t("channels.sandbox")}:</span>
+                        {channel.is_sandbox ? (
+                          <span className="font-semibold text-amber-600 dark:text-amber-400 text-[0.7rem]">
+                            {t("channels.sandboxBadge")}
+                          </span>
+                        ) : (
+                          <span className="text-muted-foreground text-[0.7rem]">Off</span>
+                        )}
+                      </div>
+                      <button
+                        type="button"
+                        disabled={updatingSandboxId === channel.id}
+                        onClick={() => handleToggleSandbox(channel)}
+                        className={`relative inline-flex h-5 w-9 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none focus-visible:ring-2 focus-visible:ring-primary ${
+                          channel.is_sandbox ? "bg-amber-500" : "bg-input"
+                        } ${updatingSandboxId === channel.id ? "opacity-50 cursor-not-allowed" : ""}`}
+                        title={t("channels.toggleSandbox")}
+                        aria-label={t("channels.toggleSandbox")}
+                      >
+                        <span
+                          aria-hidden="true"
+                          className={`pointer-events-none inline-block size-4 transform rounded-full bg-background shadow-lg ring-0 transition duration-200 ease-in-out ${
+                            channel.is_sandbox ? "translate-x-4" : "translate-x-0"
+                          }`}
+                        />
+                      </button>
                     </div>
                   </div>
                 </CardContent>
@@ -340,11 +402,37 @@ export function ChannelsManager({ initialChannels, agents }: ChannelsManagerProp
               </Select>
             </div>
 
+            {/* Sandbox mode toggle */}
+            <div className="flex items-start justify-between rounded-lg border border-border/70 p-3.5 bg-muted/20">
+              <div className="space-y-1 pr-4">
+                <Label htmlFor="ch-sandbox" className="text-sm font-medium cursor-pointer">
+                  {t("channels.sandbox")}
+                </Label>
+                <p className="text-xs text-muted-foreground leading-relaxed">
+                  {t("channels.sandboxDesc")}
+                </p>
+              </div>
+              <input
+                type="checkbox"
+                id="ch-sandbox"
+                checked={isSandbox}
+                onChange={(e) => setIsSandbox(e.target.checked)}
+                disabled={submitting}
+                className="size-4 mt-0.5 rounded border-border accent-primary cursor-pointer shrink-0"
+              />
+            </div>
+
             {/* Dynamic credentials fields by type */}
             <div className="rounded-lg border border-border/70 bg-muted/30 p-4 space-y-3">
               <h4 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
                 Credenciais: {channelTypeLabel(type)}
               </h4>
+
+              {isSandbox && (
+                <div className="rounded border border-amber-500/20 bg-amber-500/10 p-2.5 text-xs text-amber-600 dark:text-amber-400 font-medium">
+                  {t("channels.sandboxCredentialsNotice")}
+                </div>
+              )}
 
               {type === "whatsapp" && (
                 <>

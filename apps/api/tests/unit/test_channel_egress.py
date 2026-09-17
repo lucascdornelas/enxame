@@ -9,17 +9,19 @@ import httpx
 import pytest
 import respx
 
-from enxame.db.models import ChannelRow
+from enxame.db.models import ChannelRow, ThreadRow
 from enxame.domain.models import ChannelMode, ChannelType
 from enxame.services.channel_egress import (
     ChannelDeliveryError,
     WhatsAppWindowExpiredError,
+    dispatch_channel_egress,
     dispatch_channel_message,
     send_intercom_reply,
     send_telegram_message,
     send_whatsapp_message,
     send_zendesk_comment,
 )
+from tests.unit.test_channel_pipeline import FakePipelineBus, FakePipelineSession
 
 NOW = datetime(2026, 9, 13, 12, 0, 0, tzinfo=UTC)
 
@@ -378,3 +380,83 @@ async def test_dispatch_channel_message_routes_zendesk_and_intercom() -> None:
         text="Resposta pública",
     )
     assert intercom_id == "reply_2001"
+
+
+@pytest.mark.asyncio
+async def test_dispatch_channel_message_sandbox_bypasses_http() -> None:
+    """When a channel is in sandbox mode, no HTTP calls are made and a sandbox ID is returned."""
+    channel_sandbox = ChannelRow(
+        id=uuid.uuid4(),
+        workspace_id=uuid.uuid4(),
+        name="Sandbox WhatsApp",
+        type=str(ChannelType.WHATSAPP),
+        mode=str(ChannelMode.AUTONOMOUS),
+        credentials={},
+        status="active",
+        is_sandbox=True,
+    )
+
+    msg_id = await dispatch_channel_message(
+        channel=channel_sandbox,
+        recipient="5511999998888",
+        text="Mensagem em modo sandbox",
+    )
+
+    assert msg_id.startswith("sandbox_")
+
+
+@pytest.mark.asyncio
+async def test_dispatch_channel_egress_sandbox() -> None:
+    """dispatch_channel_egress records outbound turn and emits event without HTTP calls."""
+    session = FakePipelineSession()
+    ws_id = uuid.uuid4()
+    channel = ChannelRow(
+        id=uuid.uuid4(),
+        workspace_id=ws_id,
+        name="Sandbox Channel",
+        type=str(ChannelType.WHATSAPP),
+        mode=str(ChannelMode.AUTONOMOUS),
+        credentials={},
+        status="active",
+        is_sandbox=True,
+    )
+    thread = ThreadRow(
+        id=uuid.uuid4(),
+        workspace_id=ws_id,
+        channel_id=channel.id,
+        external_contact_id="contact-123",
+        status="open",
+        created_at=NOW,
+    )
+    session.channels[channel.id] = channel
+    session.threads[thread.id] = thread
+
+    bus = FakePipelineBus()
+    outbound = await dispatch_channel_egress(
+        session=session,  # type: ignore[arg-type]
+        channel=channel,
+        thread=thread,
+        text="Mensagem via egress sandbox",
+        bus=bus,
+    )
+
+    assert outbound.external_message_id.startswith("sandbox_")
+    assert outbound.content == "Mensagem via egress sandbox"
+    assert outbound.direction == "outbound"
+    assert outbound.role == "assistant"
+    assert outbound.id in session.messages
+
+    # Verify event emitted
+    assert len(bus.thread_events) == 1
+    event_ws, event = bus.thread_events[0]
+    assert event_ws == str(ws_id)
+    if isinstance(event, dict):
+        assert event["type"] == "message_created"
+        assert event["metadata"]["is_sandbox"] is True
+        assert event["message_id"] == str(outbound.id)
+    else:
+        assert event.type == "message_created"
+        assert event.metadata["is_sandbox"] is True
+        assert event.message_id == str(outbound.id)
+
+

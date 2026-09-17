@@ -12,7 +12,11 @@ export const REQUIRED_CREDENTIALS_BY_TYPE: Record<ChannelType, string[]> = {
 export function validateChannelCredentials(
   type: ChannelType,
   credentials: Record<string, unknown>,
+  isSandbox = false,
 ): { ok: boolean; missingFields: string[] } {
+  if (isSandbox) {
+    return { ok: true, missingFields: [] };
+  }
   const required = REQUIRED_CREDENTIALS_BY_TYPE[type] || [];
   const missingFields = required.filter((field) => {
     const val = credentials[field];

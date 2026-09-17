@@ -1233,7 +1233,17 @@ class ChannelCreate(BaseModel):
     type: ChannelType
     mode: ChannelMode = ChannelMode.AUTONOMOUS
     agent_id: uuid.UUID | None = None
-    credentials: dict[str, Any]
+    credentials: dict[str, Any] = Field(default_factory=dict)
+    is_sandbox: bool = False
+
+
+class ChannelUpdate(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=128)
+    mode: ChannelMode | None = None
+    agent_id: uuid.UUID | None = None
+    status: ChannelStatus | None = None
+    is_sandbox: bool | None = None
+    credentials: dict[str, Any] | None = None
 
 
 class ChannelOut(BaseModel):
@@ -1244,6 +1254,7 @@ class ChannelOut(BaseModel):
     agent_id: str | None = None
     credentials: dict[str, Any]
     status: ChannelStatus
+    is_sandbox: bool = False
     created_at: datetime
     updated_at: datetime
 

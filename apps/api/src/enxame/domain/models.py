@@ -93,6 +93,7 @@ class Channel(BaseModel):
     agent_id: uuid.UUID | None = None
     credentials: dict[str, Any]
     status: ChannelStatus = ChannelStatus.ACTIVE
+    is_sandbox: bool = False
     created_at: datetime
     updated_at: datetime
 

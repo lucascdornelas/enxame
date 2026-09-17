@@ -264,3 +264,38 @@ async def test_channel_cannot_bind_agent_from_another_workspace(
     res = await http.post("/api/v1/channels", json=payload, headers={"X-Workspace-ID": "alpha"})
     assert res.status_code == 422
     assert "agent not found" in res.json()["detail"].lower()
+
+
+@pytest.mark.asyncio
+async def test_channel_sandbox_mode(http: AsyncClient) -> None:
+    # 1. Create channel with is_sandbox=True without external credentials
+    sandbox_payload = {
+        "name": "Sandbox WhatsApp",
+        "type": "whatsapp",
+        "is_sandbox": True,
+        "credentials": {},
+    }
+    res = await http.post(
+        "/api/v1/channels", json=sandbox_payload, headers={"X-Workspace-ID": "alpha"}
+    )
+    assert res.status_code == 201
+    data = res.json()
+    assert data["is_sandbox"] is True
+    channel_id = data["id"]
+
+    # 2. Get channel returns is_sandbox=True
+    get_res = await http.get(
+        f"/api/v1/channels/{channel_id}", headers={"X-Workspace-ID": "alpha"}
+    )
+    assert get_res.status_code == 200
+    assert get_res.json()["is_sandbox"] is True
+
+    # 3. Patch channel toggles is_sandbox to False
+    patch_res = await http.patch(
+        f"/api/v1/channels/{channel_id}",
+        json={"is_sandbox": False},
+        headers={"X-Workspace-ID": "alpha"},
+    )
+    assert patch_res.status_code == 200
+    assert patch_res.json()["is_sandbox"] is False
+

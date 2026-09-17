@@ -74,6 +74,12 @@ describe("channels helpers", () => {
       });
       expect(valid.ok).toBe(true);
     });
+
+    it("skips credential validation when channel is in sandbox mode", () => {
+      const result = validateChannelCredentials("whatsapp", {}, true);
+      expect(result.ok).toBe(true);
+      expect(result.missingFields).toHaveLength(0);
+    });
   });
 
   describe("channelTypeColor", () => {

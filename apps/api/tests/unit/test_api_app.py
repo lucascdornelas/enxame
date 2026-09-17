@@ -226,7 +226,7 @@ def test_the_routes_are_published_under_the_versioned_prefix(api: ModuleType) ->
     assert set(paths["/api/v1/blueprints/templates"]) == {"get"}
     assert set(paths["/api/v1/blueprints/templates/{slug}"]) == {"get"}
     assert set(paths["/api/v1/channels"]) == {"get", "post"}
-    assert set(paths["/api/v1/channels/{channel_id}"]) == {"get", "delete"}
+    assert set(paths["/api/v1/channels/{channel_id}"]) == {"get", "patch", "delete"}
     assert set(paths["/api/v1/channels/{channel_id}/webhook"]) == {"get", "post"}
     assert set(paths["/hooks/{token}"]) == {"post"}
 

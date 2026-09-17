@@ -10,7 +10,7 @@ from pydantic import ValidationError
 
 from enxame.api.deps import SessionDep, WorkspaceDep
 from enxame.api.errors import ApiError, ErrorCode
-from enxame.api.schemas import ChannelCreate, ChannelList, ChannelOut
+from enxame.api.schemas import ChannelCreate, ChannelList, ChannelOut, ChannelUpdate
 from enxame.db.models import ChannelRow
 from enxame.db.repositories import AgentRepository, ChannelRepository
 from enxame.domain.models import CHANNEL_CREDENTIALS_MAP, ChannelMode, ChannelStatus, ChannelType
@@ -54,6 +54,7 @@ def _out(row: ChannelRow) -> ChannelOut:
         agent_id=str(row.agent_id) if row.agent_id else None,
         credentials=_mask_credentials(row.credentials),
         status=ChannelStatus(row.status),
+        is_sandbox=bool(getattr(row, "is_sandbox", False)),
         created_at=row.created_at,
         updated_at=row.updated_at,
     )
@@ -70,17 +71,18 @@ async def list_channels(session: SessionDep, workspace: WorkspaceDep) -> Channel
 async def create_channel(
     payload: ChannelCreate, session: SessionDep, workspace: WorkspaceDep
 ) -> ChannelOut:
-    # 1. Validate credentials schema based on channel type
-    validator_cls = CHANNEL_CREDENTIALS_MAP.get(payload.type)
-    if validator_cls:
-        try:
-            validator_cls.model_validate(payload.credentials)
-        except ValidationError as exc:
-            raise ApiError(
-                status.HTTP_422_UNPROCESSABLE_CONTENT,
-                ErrorCode.CHANNEL_INVALID,
-                f"Invalid credentials for {payload.type}: {exc}",
-            ) from exc
+    # 1. Validate credentials schema based on channel type (unless sandbox mode)
+    if not payload.is_sandbox:
+        validator_cls = CHANNEL_CREDENTIALS_MAP.get(payload.type)
+        if validator_cls:
+            try:
+                validator_cls.model_validate(payload.credentials)
+            except ValidationError as exc:
+                raise ApiError(
+                    status.HTTP_422_UNPROCESSABLE_CONTENT,
+                    ErrorCode.CHANNEL_INVALID,
+                    f"Invalid credentials for {payload.type}: {exc}",
+                ) from exc
 
     # 2. If agent_id is provided, verify it belongs to this workspace
     if payload.agent_id is not None:
@@ -101,7 +103,53 @@ async def create_channel(
         agent_id=payload.agent_id,
         credentials=payload.credentials,
         status=str(ChannelStatus.ACTIVE),
+        is_sandbox=payload.is_sandbox,
     )
+    await session.commit()
+    return _out(row)
+
+
+@router.patch("/{channel_id}", response_model=ChannelOut)
+async def update_channel(
+    channel_id: uuid.UUID,
+    payload: ChannelUpdate,
+    session: SessionDep,
+    workspace: WorkspaceDep,
+) -> ChannelOut:
+    repo = ChannelRepository(session)
+    row = await repo.get(channel_id, workspace_id=workspace.id)
+    if row is None:
+        raise ApiError(status.HTTP_404_NOT_FOUND, ErrorCode.CHANNEL_NOT_FOUND, "channel not found")
+
+    updates = payload.model_dump(exclude_unset=True)
+    if "agent_id" in updates and updates["agent_id"] is not None:
+        agent = await AgentRepository(session).get_row(updates["agent_id"], workspace_id=workspace.id)
+        if agent is None:
+            raise ApiError(
+                status.HTTP_422_UNPROCESSABLE_CONTENT,
+                ErrorCode.AGENT_NOT_FOUND,
+                "agent not found in this workspace",
+            )
+
+    target_is_sandbox = updates.get("is_sandbox", getattr(row, "is_sandbox", False))
+    if "credentials" in updates and not target_is_sandbox:
+        validator_cls = CHANNEL_CREDENTIALS_MAP.get(ChannelType(row.type))
+        if validator_cls:
+            try:
+                validator_cls.model_validate(updates["credentials"])
+            except ValidationError as exc:
+                raise ApiError(
+                    status.HTTP_422_UNPROCESSABLE_CONTENT,
+                    ErrorCode.CHANNEL_INVALID,
+                    f"Invalid credentials for {row.type}: {exc}",
+                ) from exc
+
+    if "mode" in updates and updates["mode"] is not None:
+        updates["mode"] = str(updates["mode"])
+    if "status" in updates and updates["status"] is not None:
+        updates["status"] = str(updates["status"])
+
+    row = await repo.update(row, **updates)
     await session.commit()
     return _out(row)
 
