@@ -391,6 +391,7 @@ async def _store_and_queue(
                 content_snippet=(inbound.content[:120] if inbound.content else ""),
                 media_urls=inbound.media_urls,
                 status=thread.status,
+                assigned_to=getattr(thread, "assigned_to", "agent"),
                 external_contact_id=thread.external_contact_id,
                 created_at=message.created_at.isoformat() if message.created_at else None,
             ),
@@ -401,6 +402,18 @@ async def _store_and_queue(
             channel_id=str(channel.id),
             message_id=message_id,
             error=str(exc),
+        )
+
+    if getattr(thread, "assigned_to", "agent") == "human":
+        logger.info(
+            "channel_webhook.human_assigned_skip_agent",
+            channel_id=str(channel.id),
+            thread_id=str(thread.id),
+            message_id=message_id,
+        )
+        return JSONResponse(
+            status_code=status.HTTP_200_OK,
+            content={"status": "accepted", "thread_id": str(thread.id), "queued": False},
         )
 
     try:

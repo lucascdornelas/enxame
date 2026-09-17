@@ -695,6 +695,35 @@ describe("contact memories", () => {
     expect(JSON.parse(init?.body as string)).toEqual({ status: "closed" });
     expect(result).toEqual(updated);
   });
+
+  test("assignThread sends POST with assigned_to", async () => {
+    const updated = { id: "th-1", assigned_to: "human" };
+    const spy = respondWith(json(updated));
+
+    const result = await api.assignThread("th-1", "human");
+
+    const [url, init] = spy.mock.calls[0];
+    expect(url).toBe("http://localhost:8000/api/v1/threads/th-1/assign");
+    expect(init?.method).toBe("POST");
+    expect(JSON.parse(init?.body as string)).toEqual({ assigned_to: "human" });
+    expect(result).toEqual(updated);
+  });
+
+  test("replyThread sends POST with content and media_urls", async () => {
+    const replyMsg = { id: "msg-op-1", role: "operator", content: "Resposta humana" };
+    const spy = respondWith(json(replyMsg));
+
+    const result = await api.replyThread("th-1", "Resposta humana", ["http://file.com"]);
+
+    const [url, init] = spy.mock.calls[0];
+    expect(url).toBe("http://localhost:8000/api/v1/threads/th-1/reply");
+    expect(init?.method).toBe("POST");
+    expect(JSON.parse(init?.body as string)).toEqual({
+      content: "Resposta humana",
+      media_urls: ["http://file.com"],
+    });
+    expect(result).toEqual(replyMsg);
+  });
 });
 
 describe("run statuses", () => {

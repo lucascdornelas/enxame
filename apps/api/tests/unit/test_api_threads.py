@@ -14,7 +14,7 @@ from httpx import ASGITransport, AsyncClient
 
 from enxame.api import main
 from enxame.api.deps import get_bus, get_session
-from enxame.db.models import ThreadMessageRow, ThreadRow, WorkspaceRow
+from enxame.db.models import ChannelRow, ThreadMessageRow, ThreadRow, WorkspaceRow
 from enxame.domain.events import ThreadEvent, ThreadEventType
 from enxame.domain.models import DEFAULT_WORKSPACE_ID, DEFAULT_WORKSPACE_SLUG
 
@@ -77,6 +77,7 @@ class FakeThreadSession:
         }
         self.threads: dict[uuid.UUID, ThreadRow] = {}
         self.messages: dict[uuid.UUID, ThreadMessageRow] = {}
+        self.channels: dict[uuid.UUID, ChannelRow] = {}
 
     async def execute(self, stmt: Any) -> Any:
         raw = str(stmt)
@@ -91,13 +92,31 @@ class FakeThreadSession:
             return self.threads.get(ident)
         if entity is ThreadMessageRow:
             return self.messages.get(ident)
+        if entity is ChannelRow:
+            return self.channels.get(ident)
         return None
 
     def add(self, instance: Any) -> None:
+        if getattr(instance, "id", None) is None:
+            instance.id = uuid.uuid4()
+        if getattr(instance, "created_at", None) is None:
+            instance.created_at = NOW
         if isinstance(instance, ThreadRow):
+            if instance.updated_at is None:
+                instance.updated_at = NOW
+            if instance.last_message_at is None:
+                instance.last_message_at = NOW
+            if getattr(instance, "assigned_to", None) is None:
+                instance.assigned_to = "agent"
             self.threads[instance.id] = instance
         elif isinstance(instance, ThreadMessageRow):
             self.messages[instance.id] = instance
+        elif isinstance(instance, ChannelRow):
+            self.channels[instance.id] = instance
+
+    @asynccontextmanager
+    async def begin_nested(self) -> AsyncIterator[None]:
+        yield
 
     async def flush(self) -> None:
         pass
@@ -310,3 +329,165 @@ async def test_threads_event_stream_generator() -> None:
     assert frames[0]["event"] == "ping"
     assert frames[1]["event"] == "thread_updated"
     assert thread_id in frames[1]["data"]
+
+
+@pytest.mark.asyncio
+async def test_assign_thread_to_human_and_back_to_agent(
+    http: AsyncClient, fake_session: FakeThreadSession, fake_bus: FakeThreadBus
+) -> None:
+    thread_id = uuid.uuid4()
+    channel_id = uuid.uuid4()
+    thread = ThreadRow(
+        id=thread_id,
+        workspace_id=DEFAULT_WORKSPACE_ID,
+        channel_id=channel_id,
+        external_contact_id="+5511999999999",
+        contact_metadata={"name": "Cliente VIP"},
+        status="open",
+        assigned_to="agent",
+        last_message_at=NOW,
+        created_at=NOW,
+        updated_at=NOW,
+    )
+    fake_session.threads[thread_id] = thread
+
+    # 1. Assign to human operator
+    resp = await http.post(
+        f"/api/v1/threads/{thread_id}/assign",
+        json={"assigned_to": "human"},
+    )
+    assert resp.status_code == 200
+    data = resp.json()
+    assert data["assigned_to"] == "human"
+    assert thread.assigned_to == "human"
+
+    # Verify system message marker was stored
+    assert len(fake_session.messages) == 1
+    sys_msg = next(iter(fake_session.messages.values()))
+    assert sys_msg.role == "system"
+    assert sys_msg.direction == "outbound"
+    assert "assigned to human operator" in sys_msg.content
+
+    # Verify SSE events were published
+    assert len(fake_bus.published) == 2
+    _, event_updated = fake_bus.published[0]
+    assert event_updated.type == ThreadEventType.THREAD_UPDATED
+    assert event_updated.assigned_to == "human"
+
+    _, event_created = fake_bus.published[1]
+    assert event_created.type == ThreadEventType.MESSAGE_CREATED
+    assert event_created.role == "system"
+
+    # 2. Return to AI agent
+    fake_bus.published.clear()
+    resp2 = await http.post(
+        f"/api/v1/threads/{thread_id}/assign",
+        json={"assigned_to": "agent"},
+    )
+    assert resp2.status_code == 200
+    data2 = resp2.json()
+    assert data2["assigned_to"] == "agent"
+    assert thread.assigned_to == "agent"
+
+    assert len(fake_session.messages) == 2
+    assert len(fake_bus.published) == 2
+    _, event_updated2 = fake_bus.published[0]
+    assert event_updated2.type == ThreadEventType.THREAD_UPDATED
+    assert event_updated2.assigned_to == "agent"
+
+
+@pytest.mark.asyncio
+async def test_assign_thread_not_found(http: AsyncClient) -> None:
+    non_existent = uuid.uuid4()
+    resp = await http.post(
+        f"/api/v1/threads/{non_existent}/assign",
+        json={"assigned_to": "human"},
+    )
+    assert resp.status_code == 404
+    assert resp.json()["code"] == "thread_not_found"
+
+
+@pytest.mark.asyncio
+async def test_assign_thread_invalid_body(http: AsyncClient) -> None:
+    thread_id = uuid.uuid4()
+    resp = await http.post(
+        f"/api/v1/threads/{thread_id}/assign",
+        json={"assigned_to": "invalid_value"},
+    )
+    assert resp.status_code == 422
+
+
+@pytest.mark.asyncio
+async def test_reply_thread_records_operator_message_and_egress(
+    http: AsyncClient, fake_session: FakeThreadSession, fake_bus: FakeThreadBus
+) -> None:
+    thread_id = uuid.uuid4()
+    channel_id = uuid.uuid4()
+
+    channel = ChannelRow(
+        id=channel_id,
+        workspace_id=DEFAULT_WORKSPACE_ID,
+        name="Suporte WhatsApp Sandbox",
+        type="whatsapp",
+        mode="auto",
+        status="active",
+        is_sandbox=True,
+        credentials={"phone_number_id": "123", "access_token": "token"},
+        created_at=NOW,
+        updated_at=NOW,
+    )
+    fake_session.channels[channel_id] = channel
+
+    thread = ThreadRow(
+        id=thread_id,
+        workspace_id=DEFAULT_WORKSPACE_ID,
+        channel_id=channel_id,
+        external_contact_id="+5511999999999",
+        contact_metadata={"name": "Cliente VIP"},
+        status="open",
+        assigned_to="human",
+        last_message_at=NOW,
+        created_at=NOW,
+        updated_at=NOW,
+    )
+    fake_session.threads[thread_id] = thread
+
+    resp = await http.post(
+        f"/api/v1/threads/{thread_id}/reply",
+        json={
+            "content": "Olá, sou o operador humano! Como posso te ajudar?",
+            "media_urls": ["https://example.com/arquivo.pdf"],
+        },
+    )
+    assert resp.status_code == 200
+    data = resp.json()
+    assert data["role"] == "operator"
+    assert data["direction"] == "outbound"
+    assert data["content"] == "Olá, sou o operador humano! Como posso te ajudar?"
+    assert data["media_urls"] == ["https://example.com/arquivo.pdf"]
+
+    # Verify message was stored in DB session
+    assert len(fake_session.messages) == 1
+    stored_msg = next(iter(fake_session.messages.values()))
+    assert stored_msg.role == "operator"
+    assert stored_msg.direction == "outbound"
+
+    # Verify event published via bus
+    assert len(fake_bus.published) == 1
+    _, event = fake_bus.published[0]
+    assert event.type == ThreadEventType.MESSAGE_CREATED
+    assert event.role == "operator"
+    assert event.direction == "outbound"
+    assert event.assigned_to == "human"
+
+
+@pytest.mark.asyncio
+async def test_reply_thread_not_found(http: AsyncClient) -> None:
+    non_existent = uuid.uuid4()
+    resp = await http.post(
+        f"/api/v1/threads/{non_existent}/reply",
+        json={"content": "Mensagem para lugar nenhum"},
+    )
+    assert resp.status_code == 404
+    assert resp.json()["code"] == "thread_not_found"
+

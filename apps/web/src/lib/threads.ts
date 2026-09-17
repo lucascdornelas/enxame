@@ -5,6 +5,7 @@ import type {
   MessageDirection,
   MessageRole,
   Thread,
+  ThreadAssignedTo,
   ThreadMessage,
   ThreadStatus,
 } from "@/lib/api";
@@ -21,6 +22,7 @@ export interface ThreadEvent {
   content_snippet?: string;
   media_urls?: string[];
   status?: ThreadStatus | string;
+  assigned_to?: ThreadAssignedTo | string;
   external_contact_id?: string;
   created_at?: string;
   metadata?: Record<string, unknown>;
@@ -87,6 +89,7 @@ export function bumpThreadToTop(
       external_contact_id: updates?.external_contact_id || threadId,
       contact_metadata: updates?.contact_metadata || {},
       status: (updates?.status as ThreadStatus) || "open",
+      assigned_to: (updates?.assigned_to as ThreadAssignedTo) || "agent",
       last_message_at: updates?.last_message_at || new Date().toISOString(),
       created_at: updates?.created_at || new Date().toISOString(),
       updated_at: updates?.updated_at || new Date().toISOString(),
@@ -95,7 +98,15 @@ export function bumpThreadToTop(
     return [newThread, ...threads];
   }
   const current = threads[index];
-  const updated: Thread = { ...current, ...(updates || {}) };
+  const cleanUpdates: Partial<Thread> = {};
+  if (updates) {
+    for (const [key, val] of Object.entries(updates)) {
+      if (val !== undefined) {
+        (cleanUpdates as Record<string, unknown>)[key] = val;
+      }
+    }
+  }
+  const updated: Thread = { ...current, ...cleanUpdates };
   return [updated, ...threads.slice(0, index), ...threads.slice(index + 1)];
 }
 

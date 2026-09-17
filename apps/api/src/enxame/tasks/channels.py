@@ -66,14 +66,15 @@ def _format_history_messages(
     """Convert stored thread messages into LangChain message objects oldest-first."""
     messages: list[BaseMessage] = []
     for row in rows:
-        if row.direction == str(MessageDirection.INBOUND) or row.role == str(MessageRole.USER):
+        if row.role == str(MessageRole.SYSTEM):
+            messages.append(SystemMessage(content=row.content))
+        elif row.direction == str(MessageDirection.INBOUND) or row.role == str(MessageRole.USER):
             messages.append(HumanMessage(content=row.content))
-        elif row.direction == str(MessageDirection.OUTBOUND) or row.role == str(
-            MessageRole.ASSISTANT
+        elif row.direction == str(MessageDirection.OUTBOUND) or row.role in (
+            str(MessageRole.ASSISTANT),
+            str(MessageRole.OPERATOR),
         ):
             messages.append(AIMessage(content=row.content))
-        elif row.role == str(MessageRole.SYSTEM):
-            messages.append(SystemMessage(content=row.content))
 
     # If the current inbound turn was not in the loaded window, ensure it is appended
     if not any(row.id == current_inbound_id for row in rows):
@@ -126,6 +127,14 @@ async def _process_channel_message(
             if thread is None:
                 logger.warning(
                     "channel_message.thread_not_found", thread_id=str(inbound_msg.thread_id)
+                )
+                return
+
+            if getattr(thread, "assigned_to", "agent") == "human":
+                logger.info(
+                    "channel_message.human_assigned_skip_agent",
+                    thread_id=str(thread.id),
+                    message_id=message_id,
                 )
                 return
 

@@ -305,6 +305,7 @@ def to_thread(row: ThreadRow) -> Thread:
         external_contact_id=row.external_contact_id,
         contact_metadata=row.contact_metadata or {},
         status=ThreadStatus(row.status),
+        assigned_to=getattr(row, "assigned_to", None) or "agent",
         last_message_at=row.last_message_at,
         created_at=row.created_at,
         updated_at=row.updated_at,
@@ -614,6 +615,19 @@ class ThreadRepository:
         if row is None:
             return None
         row.status = status
+        await self._session.flush()
+        return row
+
+    async def update_assigned_to(
+        self,
+        thread_id: uuid.UUID,
+        workspace_id: uuid.UUID,
+        assigned_to: str,
+    ) -> ThreadRow | None:
+        row = await self.get(thread_id, workspace_id=workspace_id)
+        if row is None:
+            return None
+        row.assigned_to = assigned_to
         await self._session.flush()
         return row
 

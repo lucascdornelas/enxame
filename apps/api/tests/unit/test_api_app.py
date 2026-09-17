@@ -178,6 +178,8 @@ def test_the_routes_are_published_under_the_versioned_prefix(api: ModuleType) ->
         "/api/v1/threads/{thread_id}",
         "/api/v1/threads/{thread_id}/messages",
         "/api/v1/threads/{thread_id}/status",
+        "/api/v1/threads/{thread_id}/assign",
+        "/api/v1/threads/{thread_id}/reply",
         # Outside the versioned prefix on purpose (§6.4): this one is pasted into somebody
         # else's webhook configuration, so it is not a path to renumber.
         "/hooks/{token}",

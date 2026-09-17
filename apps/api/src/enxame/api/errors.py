@@ -153,6 +153,9 @@ class ErrorCode(StrEnum):
     # exist. 403 rather than 401: there is no credential to re-send, only a token to correct.
     WEBHOOK_VERIFY_TOKEN_INVALID = "webhook_verify_token_invalid"
 
+    # --- threads ------------------------------------------------------------------
+    THREAD_NOT_FOUND = "thread_not_found"
+
     # --- contacts / memory --------------------------------------------------------
     MEMORY_NOT_FOUND = "memory_not_found"
     MEMORY_INVALID = "memory_invalid"

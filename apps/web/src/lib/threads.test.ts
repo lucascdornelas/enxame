@@ -8,6 +8,7 @@ import {
   formatThreadContact,
   isInternalPilotNote,
   parseThreadEvent,
+  threadMessageFromEvent,
   ThreadEventSubscriber,
   type ThreadEvent,
 } from "./threads";
@@ -21,6 +22,7 @@ describe("threads helpers", () => {
       external_contact_id: "+5511999999999",
       contact_metadata: { name: "Maria Silva" },
       status: "open",
+      assigned_to: "agent",
       last_message_at: "2026-09-15T12:00:00Z",
       created_at: "2026-09-15T11:00:00Z",
       updated_at: "2026-09-15T12:00:00Z",
@@ -32,6 +34,7 @@ describe("threads helpers", () => {
       external_contact_id: "tg-user-987",
       contact_metadata: {},
       status: "closed",
+      assigned_to: "human",
       last_message_at: "2026-09-14T10:00:00Z",
       created_at: "2026-09-14T09:00:00Z",
       updated_at: "2026-09-14T10:00:00Z",
@@ -105,6 +108,38 @@ describe("threads helpers", () => {
     });
   });
 
+  describe("threadMessageFromEvent", () => {
+    it("preserves operator role for outbound turns", () => {
+      const event: ThreadEvent = {
+        type: "message_created",
+        workspace_id: "ws-1",
+        thread_id: "th-1",
+        message_id: "msg-op-1",
+        direction: "outbound",
+        role: "operator",
+        content: "Olá pelo operador",
+      };
+      const msg = threadMessageFromEvent(event);
+      expect(msg.role).toBe("operator");
+      expect(msg.direction).toBe("outbound");
+      expect(msg.content).toBe("Olá pelo operador");
+    });
+
+    it("preserves system role for timeline markers", () => {
+      const event: ThreadEvent = {
+        type: "message_created",
+        workspace_id: "ws-1",
+        thread_id: "th-1",
+        message_id: "msg-sys-1",
+        direction: "outbound",
+        role: "system",
+        content: "Conversation assigned to human operator",
+      };
+      const msg = threadMessageFromEvent(event);
+      expect(msg.role).toBe("system");
+    });
+  });
+
   describe("bumpThreadToTop", () => {
     it("repositions updated thread to the top and updates timestamp", () => {
       const updated = bumpThreadToTop(sampleThreads, "th-2", {
@@ -123,6 +158,7 @@ describe("threads helpers", () => {
         external_contact_id: "+5511988887777",
         contact_metadata: {},
         status: "open",
+        assigned_to: "agent",
         last_message_at: "2026-09-16T15:00:00Z",
         created_at: "2026-09-16T15:00:00Z",
         updated_at: "2026-09-16T15:00:00Z",
@@ -130,6 +166,15 @@ describe("threads helpers", () => {
       const updated = bumpThreadToTop(sampleThreads, "th-3", newThread);
       expect(updated).toHaveLength(3);
       expect(updated[0].id).toBe("th-3");
+      expect(updated[0].assigned_to).toBe("agent");
+    });
+
+    it("updates assigned_to when provided in updates", () => {
+      const updated = bumpThreadToTop(sampleThreads, "th-1", {
+        assigned_to: "human",
+      });
+      expect(updated[0].id).toBe("th-1");
+      expect(updated[0].assigned_to).toBe("human");
     });
   });
 

@@ -316,6 +316,7 @@ class ThreadRow(Base):
     external_contact_id: Mapped[str] = mapped_column(String(128), nullable=False, index=True)
     contact_metadata: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, default=dict)
     status: Mapped[str] = mapped_column(String(16), nullable=False, default="open")
+    assigned_to: Mapped[str] = mapped_column(String(16), nullable=False, default="agent")
     last_message_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()
     )

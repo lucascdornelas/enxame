@@ -103,6 +103,11 @@ class ThreadStatus(StrEnum):
     CLOSED = "closed"
 
 
+class ThreadAssignedTo(StrEnum):
+    AGENT = "agent"
+    HUMAN = "human"
+
+
 class MessageDirection(StrEnum):
     INBOUND = "inbound"
     OUTBOUND = "outbound"
@@ -118,6 +123,7 @@ class MessageRole(StrEnum):
 
     USER = "user"
     ASSISTANT = "assistant"
+    OPERATOR = "operator"
     SYSTEM = "system"
 
 
@@ -128,6 +134,7 @@ class Thread(BaseModel):
     external_contact_id: str
     contact_metadata: dict[str, Any] = Field(default_factory=dict)
     status: ThreadStatus = ThreadStatus.OPEN
+    assigned_to: ThreadAssignedTo | str = ThreadAssignedTo.AGENT
     last_message_at: datetime
     created_at: datetime
     updated_at: datetime

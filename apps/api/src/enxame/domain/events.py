@@ -102,6 +102,7 @@ class ThreadEvent(BaseModel):
     content_snippet: str | None = None
     media_urls: list[str] = Field(default_factory=list)
     status: str | None = None
+    assigned_to: str | None = None
     external_contact_id: str | None = None
     created_at: str | None = None
     metadata: dict[str, Any] = Field(default_factory=dict)

@@ -548,8 +548,9 @@ export interface ChannelUpdate {
 }
 
 export type ThreadStatus = "open" | "closed";
+export type ThreadAssignedTo = "agent" | "human";
 export type MessageDirection = "inbound" | "outbound";
-export type MessageRole = "user" | "assistant" | "system";
+export type MessageRole = "user" | "assistant" | "system" | "operator";
 
 export interface Thread {
   id: string;
@@ -558,6 +559,7 @@ export interface Thread {
   external_contact_id: string;
   contact_metadata: Record<string, unknown>;
   status: ThreadStatus;
+  assigned_to: ThreadAssignedTo;
   last_message_at: string;
   created_at: string;
   updated_at: string;
@@ -1187,5 +1189,15 @@ export const api = {
     request<Thread>(`/threads/${encodeURIComponent(threadId)}/status`, {
       method: "PATCH",
       body: JSON.stringify({ status }),
+    }),
+  assignThread: (threadId: string, assignedTo: ThreadAssignedTo) =>
+    request<Thread>(`/threads/${encodeURIComponent(threadId)}/assign`, {
+      method: "POST",
+      body: JSON.stringify({ assigned_to: assignedTo }),
+    }),
+  replyThread: (threadId: string, content: string, mediaUrls: string[] = []) =>
+    request<ThreadMessage>(`/threads/${encodeURIComponent(threadId)}/reply`, {
+      method: "POST",
+      body: JSON.stringify({ content, media_urls: mediaUrls }),
     }),
 };

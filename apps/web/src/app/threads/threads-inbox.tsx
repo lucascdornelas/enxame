@@ -9,6 +9,8 @@ import {
   LockIcon,
   MessagesSquareIcon,
   SearchIcon,
+  SendIcon,
+  UserCheckIcon,
   UserIcon,
   Volume2Icon,
   VolumeXIcon,
@@ -32,6 +34,7 @@ import {
   api,
   type Channel,
   type Thread,
+  type ThreadAssignedTo,
   type ThreadMessage,
   type ThreadStatus,
 } from "@/lib/api";
@@ -66,6 +69,10 @@ export function ThreadsInbox({ initialThreads, channels, workspaceId }: ThreadsI
   const [messages, setMessages] = useState<ThreadMessage[]>([]);
   const [loadingMessages, setLoadingMessages] = useState(false);
   const [updatingStatus, setUpdatingStatus] = useState(false);
+  const [updatingAssignment, setUpdatingAssignment] = useState(false);
+  const [replyText, setReplyText] = useState("");
+  const [sendingReply, setSendingReply] = useState(false);
+  const [replyError, setReplyError] = useState<string | null>(null);
 
   const [unreadThreadIds, setUnreadThreadIds] = useState<Set<string>>(new Set());
   const [soundEnabled, setSoundEnabled] = useState<boolean>(() => {
@@ -92,6 +99,8 @@ export function ThreadsInbox({ initialThreads, channels, workspaceId }: ThreadsI
 
   function handleSelectThread(id: string) {
     setSelectedThreadId(id);
+    setReplyText("");
+    setReplyError(null);
     setUnreadThreadIds((prev) => {
       if (!prev.has(id)) return prev;
       const next = new Set(prev);
@@ -128,6 +137,7 @@ export function ThreadsInbox({ initialThreads, channels, workspaceId }: ThreadsI
           external_contact_id: event.external_contact_id,
           last_message_at: event.created_at || new Date().toISOString(),
           status: (event.status as ThreadStatus) || undefined,
+          assigned_to: (event.assigned_to as ThreadAssignedTo) || undefined,
         }),
       );
     },
@@ -139,6 +149,7 @@ export function ThreadsInbox({ initialThreads, channels, workspaceId }: ThreadsI
           external_contact_id: event.external_contact_id,
           last_message_at: event.created_at || new Date().toISOString(),
           status: (event.status as ThreadStatus) || undefined,
+          assigned_to: (event.assigned_to as ThreadAssignedTo) || undefined,
         }),
       );
     },
@@ -192,6 +203,44 @@ export function ThreadsInbox({ initialThreads, channels, workspaceId }: ThreadsI
       // Ignored
     } finally {
       setUpdatingStatus(false);
+    }
+  }
+
+  async function handleToggleAssignment() {
+    if (!selectedThread) return;
+    const nextAssigned: ThreadAssignedTo =
+      selectedThread.assigned_to === "human" ? "agent" : "human";
+    setUpdatingAssignment(true);
+    try {
+      const updated = await api.assignThread(selectedThread.id, nextAssigned);
+      setThreads((prev) =>
+        prev.map((th) =>
+          th.id === updated.id ? { ...th, assigned_to: updated.assigned_to } : th,
+        ),
+      );
+    } catch {
+      // Ignored
+    } finally {
+      setUpdatingAssignment(false);
+    }
+  }
+
+  async function handleSendReply() {
+    if (!selectedThread || !replyText.trim() || sendingReply) return;
+    const content = replyText.trim();
+    setSendingReply(true);
+    setReplyError(null);
+    try {
+      const sentMsg = await api.replyThread(selectedThread.id, content);
+      setReplyText("");
+      setMessages((prev) => {
+        if (prev.some((m) => m.id === sentMsg.id)) return prev;
+        return [...prev, sentMsg];
+      });
+    } catch (err: unknown) {
+      setReplyError(err instanceof Error ? err.message : "Failed to send reply");
+    } finally {
+      setSendingReply(false);
     }
   }
 
@@ -319,6 +368,15 @@ export function ThreadsInbox({ initialThreads, channels, workspaceId }: ThreadsI
                             {t("threads.newMessageBadge")}
                           </Badge>
                         )}
+                        {thread.assigned_to === "human" && (
+                          <Badge
+                            variant="outline"
+                            className="text-[0.6rem] py-0 px-1.5 border-emerald-500/40 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 gap-1 font-normal shrink-0"
+                          >
+                            <UserCheckIcon className="size-2.5" />
+                            <span>{t("threads.assignedHuman")}</span>
+                          </Badge>
+                        )}
                         {channel && (
                           <Badge
                             variant="outline"
@@ -358,7 +416,7 @@ export function ThreadsInbox({ initialThreads, channels, workspaceId }: ThreadsI
               {/* Chat header */}
               <div className="p-3.5 border-b border-border/60 bg-muted/20 flex flex-wrap items-center justify-between gap-2">
                 <div className="min-w-0">
-                  <div className="flex items-center gap-2">
+                  <div className="flex items-center gap-2 flex-wrap">
                     <h3 className="font-semibold text-sm text-foreground truncate">
                       {formatThreadContact(selectedThread)}
                     </h3>
@@ -368,6 +426,23 @@ export function ThreadsInbox({ initialThreads, channels, workspaceId }: ThreadsI
                     >
                       {selectedThread.status === "open" ? t("threads.statusOpen") : t("threads.statusClosed")}
                     </Badge>
+                    {selectedThread.assigned_to === "human" ? (
+                      <Badge
+                        variant="outline"
+                        className="border-emerald-500/40 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 gap-1 text-[0.65rem] py-0 font-medium"
+                      >
+                        <UserCheckIcon className="size-3" />
+                        <span>{t("threads.assignedHuman")}</span>
+                      </Badge>
+                    ) : (
+                      <Badge
+                        variant="outline"
+                        className="border-blue-500/40 bg-blue-500/10 text-blue-600 dark:text-blue-400 gap-1 text-[0.65rem] py-0 font-medium"
+                      >
+                        <BotIcon className="size-3" />
+                        <span>{t("threads.assignedAgent")}</span>
+                      </Badge>
+                    )}
                   </div>
                   <div className="flex items-center gap-2 text-xs text-muted-foreground mt-0.5">
                     <span className="font-mono text-[0.68rem]">{selectedThread.external_contact_id}</span>
@@ -377,22 +452,46 @@ export function ThreadsInbox({ initialThreads, channels, workspaceId }: ThreadsI
                   </div>
                 </div>
 
-                <Button
-                  variant="outline"
-                  size="sm"
-                  disabled={updatingStatus}
-                  onClick={handleToggleStatus}
-                  className="text-xs h-7 gap-1.5"
-                >
-                  {updatingStatus ? (
-                    <Loader2Icon className="size-3 animate-spin" />
-                  ) : (
-                    <CheckCircle2Icon className="size-3" />
-                  )}
-                  {selectedThread.status === "open"
-                    ? t("threads.closeAction")
-                    : t("threads.reopenAction")}
-                </Button>
+                <div className="flex items-center gap-2">
+                  {/* Takeover / Return to Agent Action */}
+                  <Button
+                    variant={selectedThread.assigned_to === "human" ? "secondary" : "default"}
+                    size="sm"
+                    disabled={updatingAssignment}
+                    onClick={handleToggleAssignment}
+                    className="text-xs h-7 gap-1.5"
+                  >
+                    {updatingAssignment ? (
+                      <Loader2Icon className="size-3 animate-spin" />
+                    ) : selectedThread.assigned_to === "human" ? (
+                      <BotIcon className="size-3" />
+                    ) : (
+                      <UserCheckIcon className="size-3" />
+                    )}
+                    <span>
+                      {selectedThread.assigned_to === "human"
+                        ? t("threads.returnToAgentAction")
+                        : t("threads.takeoverAction")}
+                    </span>
+                  </Button>
+
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    disabled={updatingStatus}
+                    onClick={handleToggleStatus}
+                    className="text-xs h-7 gap-1.5"
+                  >
+                    {updatingStatus ? (
+                      <Loader2Icon className="size-3 animate-spin" />
+                    ) : (
+                      <CheckCircle2Icon className="size-3" />
+                    )}
+                    {selectedThread.status === "open"
+                      ? t("threads.closeAction")
+                      : t("threads.reopenAction")}
+                  </Button>
+                </div>
               </div>
 
               {/* Chat timeline */}
@@ -407,7 +506,36 @@ export function ThreadsInbox({ initialThreads, channels, workspaceId }: ThreadsI
                   </div>
                 ) : (
                   messages.map((msg) => {
+                    // System timeline marker for handoff transitions
+                    if (msg.role === "system") {
+                      const isHumanAssigned =
+                        msg.content.includes("human") || msg.content.includes("assigned_to_human");
+                      return (
+                        <div key={msg.id} className="flex justify-center my-2">
+                          <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-muted/90 border border-border text-[0.7rem] text-muted-foreground shadow-2xs">
+                            {isHumanAssigned ? (
+                              <UserCheckIcon className="size-3 text-emerald-600 dark:text-emerald-400" />
+                            ) : (
+                              <BotIcon className="size-3 text-blue-600 dark:text-blue-400" />
+                            )}
+                            <span>
+                              {isHumanAssigned
+                                ? t("threads.timelineAssignedToHuman")
+                                : t("threads.timelineReturnedToAgent")}
+                            </span>
+                            <span className="opacity-60 text-[0.62rem]">
+                              · {new Date(msg.created_at).toLocaleTimeString([], {
+                                hour: "2-digit",
+                                minute: "2-digit",
+                              })}
+                            </span>
+                          </div>
+                        </div>
+                      );
+                    }
+
                     const isInbound = msg.direction === "inbound";
+                    const isOperator = msg.role === "operator";
                     const isPilot = isInternalPilotNote(selectedChannel?.mode, msg.direction);
 
                     return (
@@ -423,22 +551,29 @@ export function ThreadsInbox({ initialThreads, channels, workspaceId }: ThreadsI
                             "max-w-[85%] rounded-2xl p-3.5 space-y-2 shadow-xs text-sm leading-relaxed",
                             isInbound
                               ? "bg-muted text-foreground rounded-tl-xs"
-                              : isPilot
-                                ? "bg-amber-500/10 border border-amber-500/30 text-foreground rounded-tr-xs"
-                                : "bg-primary text-primary-foreground rounded-tr-xs",
+                              : isOperator
+                                ? "bg-emerald-600 dark:bg-emerald-700 text-white rounded-tr-xs"
+                                : isPilot
+                                  ? "bg-amber-500/10 border border-amber-500/30 text-foreground rounded-tr-xs"
+                                  : "bg-primary text-primary-foreground rounded-tr-xs",
                           )}
                         >
                           {/* Sender identification */}
-                          <div className="flex items-center gap-1.5 text-[0.68rem] opacity-75 font-medium">
+                          <div className="flex items-center gap-1.5 text-[0.68rem] opacity-85 font-medium">
                             {isInbound ? (
                               <>
                                 <UserIcon className="size-3" />
                                 <span>{formatThreadContact(selectedThread)}</span>
                               </>
+                            ) : isOperator ? (
+                              <>
+                                <UserCheckIcon className="size-3" />
+                                <span>{t("threads.operatorAuthor")}</span>
+                              </>
                             ) : (
                               <>
                                 <BotIcon className="size-3" />
-                                <span>Enxame Agent</span>
+                                <span>{t("threads.agentAuthor")}</span>
                               </>
                             )}
                           </div>
@@ -458,7 +593,7 @@ export function ThreadsInbox({ initialThreads, channels, workspaceId }: ThreadsI
                           {msg.media_urls && msg.media_urls.length > 0 && (
                             <MessageMedia
                               mediaUrls={msg.media_urls}
-                              variant={isPilot ? "pilot" : isInbound ? "inbound" : "outbound"}
+                              variant={isOperator ? "outbound" : isPilot ? "pilot" : isInbound ? "inbound" : "outbound"}
                             />
                           )}
 
@@ -491,6 +626,71 @@ export function ThreadsInbox({ initialThreads, channels, workspaceId }: ThreadsI
                   })
                 )}
               </div>
+
+              {/* Chat Footer: Human Reply Input or Autonomous Agent Notice */}
+              {selectedThread.assigned_to === "human" ? (
+                <div className="p-3 border-t border-border/60 bg-card space-y-2">
+                  {replyError && (
+                    <p className="text-xs text-destructive">{replyError}</p>
+                  )}
+                  <div className="flex items-end gap-2">
+                    <textarea
+                      value={replyText}
+                      onChange={(e) => setReplyText(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter" && !e.shiftKey) {
+                          e.preventDefault();
+                          handleSendReply();
+                        }
+                      }}
+                      placeholder={t("threads.replyPlaceholder")}
+                      disabled={sendingReply}
+                      rows={2}
+                      className="flex-1 min-h-[44px] max-h-32 resize-y rounded-md border border-input bg-background px-3 py-2 text-xs ring-offset-background placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50"
+                    />
+                    <Button
+                      type="button"
+                      size="sm"
+                      disabled={sendingReply || !replyText.trim()}
+                      onClick={handleSendReply}
+                      className="h-10 px-3.5 gap-1.5 text-xs bg-emerald-600 hover:bg-emerald-700 text-white"
+                    >
+                      {sendingReply ? (
+                        <Loader2Icon className="size-3.5 animate-spin" />
+                      ) : (
+                        <SendIcon className="size-3.5" />
+                      )}
+                      <span>{sendingReply ? t("threads.sendingReply") : t("threads.sendReply")}</span>
+                    </Button>
+                  </div>
+                </div>
+              ) : (
+                <div className="p-3 border-t border-border/60 bg-muted/20 flex flex-wrap items-center justify-between gap-3 text-xs">
+                  <div className="flex items-center gap-2 text-muted-foreground min-w-0">
+                    <BotIcon className="size-4 text-blue-500 shrink-0" />
+                    <div className="truncate">
+                      <span className="font-medium text-foreground">{t("threads.agentActiveNotice")} </span>
+                      <span className="text-muted-foreground hidden sm:inline">
+                        {t("threads.takeoverToReplyHint")}
+                      </span>
+                    </div>
+                  </div>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    disabled={updatingAssignment}
+                    onClick={handleToggleAssignment}
+                    className="text-xs h-7 gap-1.5 shrink-0"
+                  >
+                    {updatingAssignment ? (
+                      <Loader2Icon className="size-3 animate-spin" />
+                    ) : (
+                      <UserCheckIcon className="size-3" />
+                    )}
+                    <span>{t("threads.takeoverAction")}</span>
+                  </Button>
+                </div>
+              )}
             </>
           )}
         </div>

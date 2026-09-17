@@ -1376,6 +1376,7 @@ class ThreadOut(BaseModel):
     external_contact_id: str
     contact_metadata: dict[str, Any]
     status: str
+    assigned_to: Literal["agent", "human"] = "agent"
     last_message_at: datetime
     created_at: datetime
     updated_at: datetime
@@ -1405,3 +1406,12 @@ class ThreadMessageList(BaseModel):
 
 class ThreadStatusUpdate(BaseModel):
     status: str
+
+
+class ThreadAssign(BaseModel):
+    assigned_to: Literal["agent", "human"]
+
+
+class ThreadReplyCreate(BaseModel):
+    content: str = Field(min_length=1)
+    media_urls: list[str] = Field(default_factory=list)

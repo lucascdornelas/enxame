@@ -814,3 +814,47 @@ async def test_the_message_is_committed_before_it_is_published(
     )
 
     assert commits_at_publish == [1]
+
+
+@pytest.mark.asyncio
+async def test_webhook_inbound_when_thread_assigned_to_human_records_message_but_does_not_queue_agent(
+    http: AsyncClient, fake_session: FakeWebhookSession, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """When thread is assigned to human operator, message is persisted but agent is not queued."""
+    channel = whatsapp_channel(fake_session)
+
+    # Pre-create thread assigned to human
+    thread = ThreadRow(
+        id=uuid.uuid4(),
+        workspace_id=channel.workspace_id,
+        channel_id=channel.id,
+        external_contact_id="5511999998888",
+        contact_metadata={"profile": {"name": "Ana Souza"}},
+        status="open",
+        assigned_to="human",
+        last_message_at=NOW,
+        created_at=NOW,
+        updated_at=NOW,
+    )
+    fake_session.threads[thread.id] = thread
+
+    enqueued: list[str] = []
+    monkeypatch.setattr(channel_webhooks, "enqueue_channel_message", enqueued.append)
+
+    body = body_of(WHATSAPP_PAYLOAD)
+    res = await http.post(
+        f"/api/v1/channels/{channel.id}/webhook",
+        content=body,
+        headers={"X-Hub-Signature-256": sign_whatsapp(body), "Content-Type": "application/json"},
+    )
+
+    assert res.status_code == 200
+    assert res.json() == {
+        "status": "accepted",
+        "thread_id": str(thread.id),
+        "queued": False,
+    }
+    # Message recorded in DB
+    assert len(fake_session.messages) == 1
+    # Celery task was NOT enqueued
+    assert len(enqueued) == 0
