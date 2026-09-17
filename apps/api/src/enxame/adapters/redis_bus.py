@@ -262,4 +262,3 @@ async def publish_workspace_thread_event(
             workspace_id=str(workspace_id),
             error=str(exc),
         )
-

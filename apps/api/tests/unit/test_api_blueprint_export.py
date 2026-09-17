@@ -66,9 +66,7 @@ async def test_export_blueprint_endpoint_returns_yaml_attachment(
         "enxame.api.routes.workspaces.export_workspace_to_blueprint",
         new=AsyncMock(return_value=fake_blueprint),
     ) as mock_export:
-        async with AsyncClient(
-            transport=ASGITransport(app=app), base_url="http://test"
-        ) as client:
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
             response = await client.get("/api/v1/workspaces/export-blueprint")
 
         assert response.status_code == 200

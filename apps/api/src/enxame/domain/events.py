@@ -98,9 +98,10 @@ class ThreadEvent(BaseModel):
     message_id: str | None = None
     direction: str | None = None
     role: str | None = None
+    content: str | None = None
     content_snippet: str | None = None
+    media_urls: list[str] = Field(default_factory=list)
     status: str | None = None
     external_contact_id: str | None = None
     created_at: str | None = None
     metadata: dict[str, Any] = Field(default_factory=dict)
-

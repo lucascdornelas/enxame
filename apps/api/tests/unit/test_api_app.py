@@ -174,6 +174,7 @@ def test_the_routes_are_published_under_the_versioned_prefix(api: ModuleType) ->
         "/api/v1/channels/{channel_id}",
         "/api/v1/channels/{channel_id}/webhook",
         "/api/v1/threads",
+        "/api/v1/threads/stream",
         "/api/v1/threads/{thread_id}",
         "/api/v1/threads/{thread_id}/messages",
         "/api/v1/threads/{thread_id}/status",

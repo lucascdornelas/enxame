@@ -134,4 +134,3 @@ def test_contact_memory_repository_list_order_and_pagination() -> None:
     assert "contact_memories.category = %(category" in sql
     assert "ORDER BY contact_memories.created_at DESC, contact_memories.id DESC" in sql
     assert "LIMIT %(param" in sql
-

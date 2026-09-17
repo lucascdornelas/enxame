@@ -255,8 +255,16 @@ def published() -> list[str]:
 
 
 @pytest.fixture
+def thread_events() -> list[Any]:
+    return []
+
+
+@pytest.fixture
 def app(
-    monkeypatch: pytest.MonkeyPatch, fake_session: FakeWebhookSession, published: list[str]
+    monkeypatch: pytest.MonkeyPatch,
+    fake_session: FakeWebhookSession,
+    published: list[str],
+    thread_events: list[Any],
 ) -> Any:
     monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-test")
     monkeypatch.setenv("GOOGLE_API_KEY", "sk-google")
@@ -266,6 +274,13 @@ def app(
     # The one seam that keeps Celery — and the agent runtime behind it — out of these tests.
     monkeypatch.setattr(
         channel_webhooks, "enqueue_channel_message", lambda message_id: published.append(message_id)
+    )
+
+    async def fake_publish_thread_event(ws_id: Any, ev: Any) -> None:
+        thread_events.append(ev)
+
+    monkeypatch.setattr(
+        channel_webhooks, "publish_thread_event", fake_publish_thread_event, raising=False
     )
 
     application = main.create_app()
@@ -380,7 +395,10 @@ async def test_handshake_for_an_unknown_channel_is_a_404(http: AsyncClient) -> N
 
 @pytest.mark.asyncio
 async def test_whatsapp_delivery_with_a_valid_signature_is_accepted(
-    http: AsyncClient, fake_session: FakeWebhookSession, published: list[str]
+    http: AsyncClient,
+    fake_session: FakeWebhookSession,
+    published: list[str],
+    thread_events: list[Any],
 ) -> None:
     channel = whatsapp_channel(fake_session)
     body = body_of(WHATSAPP_PAYLOAD)
@@ -394,6 +412,9 @@ async def test_whatsapp_delivery_with_a_valid_signature_is_accepted(
     assert res.status_code == 200
     assert res.json()["status"] == "accepted"
     assert len(published) == 1
+    assert len(thread_events) == 1
+    assert getattr(thread_events[0], "type", "") == "message_created"
+    assert getattr(thread_events[0], "direction", "") == "inbound"
 
     (thread,) = fake_session.threads.values()
     assert thread.external_contact_id == "5511999998888"

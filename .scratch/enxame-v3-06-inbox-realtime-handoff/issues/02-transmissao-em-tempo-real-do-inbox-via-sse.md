@@ -4,12 +4,12 @@
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** completed
 
-- [ ] Barramento de eventos no Redis com chave `workspace:{workspace_id}:threads` recebendo publicações de eventos (`thread_updated`, `message_created`) disparadas nos webhooks de entrada e no término do pipeline Celery/egress.
-- [ ] Endpoint FastAPI `GET /api/v1/threads/stream` utilizando `sse-starlette` com autenticação, validação de permissões de workspace e heartbeat para manter a conexão aberta.
-- [ ] Hook React `useThreadEvents(workspaceId)` na aplicação web consumindo o stream SSE via `EventSource`, com reconexão automática com backoff exponencial em caso de instabilidade.
-- [ ] Atualização em tempo real da listagem de conversas no Inbox (`/threads`) ao receber evento de nova mensagem ou nova conversa, reposicionando a conversa no topo.
-- [ ] Atualização em tempo real do painel de chat ativo quando uma nova mensagem pertencer à conversa atualmente aberta.
-- [ ] Indicador visual (badge sutil) e notificação sonora configurável quando uma nova mensagem chegar.
-- [ ] Testes de integração para a rota SSE validando o recebimento contínuo de eventos por workspace e testes de renderização dinâmica no Inbox.
+- [x] Barramento de eventos no Redis com chave `workspace:{workspace_id}:threads` recebendo publicações de eventos (`thread_updated`, `message_created`) disparadas nos webhooks de entrada e no término do pipeline Celery/egress.
+- [x] Endpoint FastAPI `GET /api/v1/threads/stream` utilizando `sse-starlette` com autenticação, validação de permissões de workspace e heartbeat para manter a conexão aberta.
+- [x] Hook React `useThreadEvents(workspaceId)` na aplicação web consumindo o stream SSE via `EventSource`, com reconexão automática com backoff exponencial em caso de instabilidade.
+- [x] Atualização em tempo real da listagem de conversas no Inbox (`/threads`) ao receber evento de nova mensagem ou nova conversa, reposicionando a conversa no topo.
+- [x] Atualização em tempo real do painel de chat ativo quando uma nova mensagem pertencer à conversa atualmente aberta.
+- [x] Indicador visual (badge sutil) e notificação sonora configurável quando uma nova mensagem chegar.
+- [x] Testes de integração para a rota SSE validando o recebimento contínuo de eventos por workspace e testes de renderização dinâmica no Inbox.

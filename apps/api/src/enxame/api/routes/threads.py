@@ -2,12 +2,17 @@
 
 from __future__ import annotations
 
+import json
 import uuid
+from collections.abc import AsyncIterator
 from typing import Annotated
 
-from fastapi import APIRouter, Query, status
+import structlog
+from fastapi import APIRouter, Query, Request, status
+from sse_starlette.sse import EventSourceResponse
 
-from enxame.api.deps import SessionDep, WorkspaceDep
+from enxame.adapters.redis_bus import publish_workspace_thread_event
+from enxame.api.deps import BusDep, SessionDep, WorkspaceDep
 from enxame.api.errors import ApiError, ErrorCode
 from enxame.api.schemas import (
     ThreadList,
@@ -18,8 +23,47 @@ from enxame.api.schemas import (
 )
 from enxame.db.models import ThreadMessageRow, ThreadRow
 from enxame.db.repositories import ThreadRepository
+from enxame.domain.events import ThreadEvent, ThreadEventType
+from enxame.domain.protocols import EventBus
+
+logger = structlog.get_logger(__name__)
 
 router = APIRouter(prefix="/threads", tags=["threads"])
+
+
+async def threads_event_stream(
+    workspace_id: uuid.UUID | str,
+    bus: EventBus,
+    request: Request,
+) -> AsyncIterator[dict[str, str]]:
+    """Yield live events for a workspace's threads from Redis Pub/Sub."""
+    async with bus.thread_subscription(workspace_id) as stream:
+        yield {"event": "ping", "data": "connected"}
+        while not await request.is_disconnected():
+            event = await stream.next_event(timeout=2.0)
+            if event is not None:
+                payload = (
+                    event.model_dump_json()
+                    if hasattr(event, "model_dump_json")
+                    else json.dumps(event, default=str)
+                )
+                yield {
+                    "event": str(getattr(event, "type", "message_created")),
+                    "data": payload,
+                }
+
+
+@router.get("/stream")
+async def stream_threads(
+    request: Request,
+    workspace: WorkspaceDep,
+    bus: BusDep,
+) -> EventSourceResponse:
+    """Stream live thread and message updates for the authenticated workspace."""
+    return EventSourceResponse(
+        threads_event_stream(workspace.id, bus, request),
+        ping=15,
+    )
 
 
 def _out_thread(row: ThreadRow) -> ThreadOut:
@@ -116,6 +160,7 @@ async def update_thread_status(
     body: ThreadStatusUpdate,
     session: SessionDep,
     workspace: WorkspaceDep,
+    bus: BusDep,
 ) -> ThreadOut:
     repo = ThreadRepository(session)
     row = await repo.update_status(thread_id, workspace_id=workspace.id, status=body.status)
@@ -128,4 +173,20 @@ async def update_thread_status(
             "thread not found",
         )
     await session.commit()
+    try:
+        await publish_workspace_thread_event(
+            workspace.id,
+            ThreadEvent(
+                type=ThreadEventType.THREAD_UPDATED,
+                workspace_id=str(workspace.id),
+                thread_id=str(row.id),
+                channel_id=str(row.channel_id),
+                status=row.status,
+                external_contact_id=row.external_contact_id,
+                created_at=row.updated_at.isoformat() if row.updated_at else None,
+            ),
+            bus=bus,
+        )
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("thread.status_event_failed", thread_id=str(thread_id), error=str(exc))
     return _out_thread(row)

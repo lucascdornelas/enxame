@@ -205,7 +205,10 @@ def test_resolve_blueprint_variables_replaces_placeholders():
     resolved = resolve_blueprint_variables(blueprint, variable_values)
 
     # Placeholders must be replaced with real values
-    assert resolved.tools[0].config["url_template"] == "https://company.zendesk.com/api/v2/search.json?query={query}"
+    assert (
+        resolved.tools[0].config["url_template"]
+        == "https://company.zendesk.com/api/v2/search.json?query={query}"
+    )
     assert resolved.tools[0].config["headers"]["Authorization"] == "Bearer real-token-999"
 
 
@@ -225,6 +228,7 @@ async def test_import_blueprint_creates_all_entities_atomically():
     blueprint_yaml = yaml.dump(blueprint.model_dump(mode="json"))
 
     session = AsyncMock()
+
     class FakeNested:
         async def __aenter__(self):
             return self
@@ -301,6 +305,7 @@ async def test_import_blueprint_rolls_back_on_error():
     blueprint_yaml = yaml.dump(blueprint.model_dump(mode="json"))
 
     session = AsyncMock()
+
     class FakeNested:
         async def __aenter__(self):
             return self
@@ -340,4 +345,3 @@ async def test_import_blueprint_rolls_back_on_error():
 
     # Rollback must have been triggered
     session.rollback.assert_called()
-

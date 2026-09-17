@@ -62,6 +62,7 @@ from enxame.api.routes.hooks import read_capped_body
 from enxame.config import get_settings
 from enxame.db.models import ChannelRow
 from enxame.db.repositories import ChannelRepository, ThreadRepository
+from enxame.domain.events import ThreadEvent, ThreadEventType
 from enxame.domain.models import ChannelStatus, ChannelType, MessageDirection, MessageRole
 from enxame.services.channel_webhook import (
     InboundMessage,
@@ -109,6 +110,13 @@ async def publish(message_id: str) -> None:
     flight, not just this one. Same wrapper, same reason, as ``hooks.publish``.
     """
     await run_in_threadpool(enqueue_channel_message, message_id)
+
+
+async def publish_thread_event(workspace_id: uuid.UUID | str, event: ThreadEvent) -> None:
+    """Publish a live event to the workspace threads channel."""
+    from enxame.adapters.redis_bus import publish_workspace_thread_event
+
+    await publish_workspace_thread_event(workspace_id, event)
 
 
 async def _reachable_channel(session: SessionDep, channel_id: uuid.UUID) -> ChannelRow:
@@ -367,6 +375,33 @@ async def _store_and_queue(
         )
 
     message_id = str(message.id)
+
+    try:
+        await publish_thread_event(
+            channel.workspace_id,
+            ThreadEvent(
+                type=ThreadEventType.MESSAGE_CREATED,
+                workspace_id=str(channel.workspace_id),
+                thread_id=str(thread.id),
+                channel_id=str(channel.id),
+                message_id=message_id,
+                direction=str(MessageDirection.INBOUND),
+                role=str(MessageRole.USER),
+                content=inbound.content,
+                content_snippet=(inbound.content[:120] if inbound.content else ""),
+                media_urls=inbound.media_urls,
+                status=thread.status,
+                external_contact_id=thread.external_contact_id,
+                created_at=message.created_at.isoformat() if message.created_at else None,
+            ),
+        )
+    except Exception as exc:  # noqa: BLE001
+        logger.warning(
+            "channel_webhook.thread_event_failed",
+            channel_id=str(channel.id),
+            message_id=message_id,
+            error=str(exc),
+        )
 
     try:
         await publish(message_id)

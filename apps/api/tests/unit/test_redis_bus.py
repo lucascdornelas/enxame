@@ -170,4 +170,3 @@ def test_thread_event_undecodable_frame_is_dropped_and_reported() -> None:
 
     assert [entry["event"] for entry in logs] == ["bus.undecodable_thread_message"]
     assert logs[0]["channel"] == "workspace:ws-1:threads"
-

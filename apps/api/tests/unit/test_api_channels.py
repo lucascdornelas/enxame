@@ -284,9 +284,7 @@ async def test_channel_sandbox_mode(http: AsyncClient) -> None:
     channel_id = data["id"]
 
     # 2. Get channel returns is_sandbox=True
-    get_res = await http.get(
-        f"/api/v1/channels/{channel_id}", headers={"X-Workspace-ID": "alpha"}
-    )
+    get_res = await http.get(f"/api/v1/channels/{channel_id}", headers={"X-Workspace-ID": "alpha"})
     assert get_res.status_code == 200
     assert get_res.json()["is_sandbox"] is True
 
@@ -298,4 +296,3 @@ async def test_channel_sandbox_mode(http: AsyncClient) -> None:
     )
     assert patch_res.status_code == 200
     assert patch_res.json()["is_sandbox"] is False
-

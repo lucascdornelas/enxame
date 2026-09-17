@@ -849,7 +849,8 @@ async def test_sandbox_channel_pipeline_bypasses_http_and_delivers_turn() -> Non
 
     # Find outbound turn in messages
     outbounds = [
-        m for m in session.messages.values()
+        m
+        for m in session.messages.values()
         if m.thread_id == thread.id and m.direction == "outbound"
     ]
     assert len(outbounds) == 1
@@ -876,4 +877,3 @@ async def test_sandbox_channel_pipeline_bypasses_http_and_delivers_turn() -> Non
         assert event.message_id == str(outbound.id)
         assert event.metadata["is_sandbox"] is True
         assert event.direction == "outbound"
-

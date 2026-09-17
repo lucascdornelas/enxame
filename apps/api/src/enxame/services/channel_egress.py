@@ -486,7 +486,9 @@ async def dispatch_channel_egress(
         message_id=str(outbound_msg.id),
         direction=str(outbound_msg.direction),
         role=str(outbound_msg.role),
+        content=text,
         content_snippet=text[:100],
+        media_urls=media_urls or [],
         metadata={"is_sandbox": is_sandbox},
         created_at=(
             outbound_msg.created_at.isoformat()

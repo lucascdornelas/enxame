@@ -194,7 +194,9 @@ async def test_closed_loop_rag_integration_end_to_end(monkeypatch: pytest.Monkey
         embedder_for=lambda p, m: embedder,
     )
 
-    adherent_answer = "To configure your domain, create a CNAME record pointing to proxy.enxame.ai and verify."
+    adherent_answer = (
+        "To configure your domain, create a CNAME record pointing to proxy.enxame.ai and verify."
+    )
     chat_model = FakeChatModel(
         responses=[
             AIMessage(

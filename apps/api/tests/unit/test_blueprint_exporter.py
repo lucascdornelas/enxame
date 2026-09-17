@@ -250,4 +250,7 @@ async def test_export_workspace_to_blueprint():
     assert reloaded.metadata.name == "Test Team Workspace"
     assert len(reloaded.channels) == 1
     assert reloaded.channels[0].name == "support_whatsapp"
-    assert "${CHANNEL_SUPPORT_WHATSAPP_ACCESS_TOKEN}" in reloaded.channels[0].credentials["access_token"]
+    assert (
+        "${CHANNEL_SUPPORT_WHATSAPP_ACCESS_TOKEN}"
+        in reloaded.channels[0].credentials["access_token"]
+    )

@@ -10,6 +10,8 @@ import {
   MessagesSquareIcon,
   SearchIcon,
   UserIcon,
+  Volume2Icon,
+  VolumeXIcon,
 } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useState } from "react";
@@ -25,17 +27,32 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { useI18n } from "@/i18n/context";
-import { api, type Channel, type Thread, type ThreadMessage, type ThreadStatus } from "@/lib/api";
+import {
+  api,
+  type Channel,
+  type Thread,
+  type ThreadMessage,
+  type ThreadStatus,
+} from "@/lib/api";
 import { channelTypeColor, channelTypeLabel } from "@/lib/channels";
-import { filterThreads, formatThreadContact, isInternalPilotNote } from "@/lib/threads";
+import {
+  bumpThreadToTop,
+  filterThreads,
+  formatThreadContact,
+  isInternalPilotNote,
+  playNotificationSound,
+  threadMessageFromEvent,
+  useThreadEvents,
+} from "@/lib/threads";
 import { cn } from "@/lib/utils";
 
 interface ThreadsInboxProps {
   initialThreads: Thread[];
   channels: Channel[];
+  workspaceId?: string;
 }
 
-export function ThreadsInbox({ initialThreads, channels }: ThreadsInboxProps) {
+export function ThreadsInbox({ initialThreads, channels, workspaceId }: ThreadsInboxProps) {
   const { t } = useI18n();
 
   const [threads, setThreads] = useState<Thread[]>(initialThreads);
@@ -48,6 +65,83 @@ export function ThreadsInbox({ initialThreads, channels }: ThreadsInboxProps) {
   const [messages, setMessages] = useState<ThreadMessage[]>([]);
   const [loadingMessages, setLoadingMessages] = useState(false);
   const [updatingStatus, setUpdatingStatus] = useState(false);
+
+  const [unreadThreadIds, setUnreadThreadIds] = useState<Set<string>>(new Set());
+  const [soundEnabled, setSoundEnabled] = useState<boolean>(() => {
+    if (typeof window === "undefined") return true;
+    try {
+      const saved = localStorage.getItem("enxame_threads_sound");
+      return saved !== null ? saved === "true" : true;
+    } catch {
+      return true;
+    }
+  });
+
+  function toggleSound() {
+    setSoundEnabled((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem("enxame_threads_sound", String(next));
+      } catch {
+        // Ignored
+      }
+      return next;
+    });
+  }
+
+  function handleSelectThread(id: string) {
+    setSelectedThreadId(id);
+    setUnreadThreadIds((prev) => {
+      if (!prev.has(id)) return prev;
+      const next = new Set(prev);
+      next.delete(id);
+      return next;
+    });
+  }
+
+  // Subscribe to live SSE events on the workspace
+  const { connectionStatus } = useThreadEvents(workspaceId, {
+    onMessageCreated: (event) => {
+      // 1. If message belongs to currently open conversation, append immediately
+      if (event.thread_id === selectedThreadId) {
+        const newMsg = threadMessageFromEvent(event);
+        setMessages((prev) => {
+          if (prev.some((m) => m.id === newMsg.id)) return prev;
+          return [...prev, newMsg];
+        });
+      } else {
+        // Mark thread as having unread message
+        setUnreadThreadIds((prev) => new Set(prev).add(event.thread_id));
+      }
+
+      // 2. Play subtle notification sound if inbound turn
+      if (soundEnabled && event.direction !== "outbound") {
+        playNotificationSound();
+      }
+
+      // 3. Reorder conversations: reposition active thread at the top
+      setThreads((prev) =>
+        bumpThreadToTop(prev, event.thread_id, {
+          workspace_id: event.workspace_id,
+          channel_id: event.channel_id,
+          external_contact_id: event.external_contact_id,
+          last_message_at: event.created_at || new Date().toISOString(),
+          status: (event.status as ThreadStatus) || undefined,
+        }),
+      );
+    },
+    onThreadUpdated: (event) => {
+      setThreads((prev) =>
+        bumpThreadToTop(prev, event.thread_id, {
+          workspace_id: event.workspace_id,
+          channel_id: event.channel_id,
+          external_contact_id: event.external_contact_id,
+          last_message_at: event.created_at || new Date().toISOString(),
+          status: (event.status as ThreadStatus) || undefined,
+        }),
+      );
+    },
+  });
 
   // Load messages when selected thread changes
   useEffect(() => {
@@ -102,9 +196,54 @@ export function ThreadsInbox({ initialThreads, channels }: ThreadsInboxProps) {
 
   return (
     <div className="space-y-6">
-      <div>
-        <h2 className="text-xl font-semibold tracking-tight">{t("threads.title")}</h2>
-        <p className="mt-0.5 text-sm text-muted-foreground">{t("threads.intro")}</p>
+      <div className="flex flex-wrap items-center justify-between gap-4">
+        <div>
+          <h2 className="text-xl font-semibold tracking-tight">{t("threads.title")}</h2>
+          <p className="mt-0.5 text-sm text-muted-foreground">{t("threads.intro")}</p>
+        </div>
+
+        <div className="flex items-center gap-2">
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={toggleSound}
+            className="h-8 px-2.5 text-xs gap-1.5"
+            title={soundEnabled ? t("threads.soundOn") : t("threads.soundOff")}
+          >
+            {soundEnabled ? (
+              <Volume2Icon className="size-3.5 text-foreground" />
+            ) : (
+              <VolumeXIcon className="size-3.5 text-muted-foreground" />
+            )}
+            <span className="hidden sm:inline">
+              {soundEnabled ? t("threads.soundOn") : t("threads.soundOff")}
+            </span>
+          </Button>
+
+          <Badge
+            variant="outline"
+            className={cn(
+              "text-xs py-1 px-2 gap-1.5 font-normal",
+              connectionStatus === "connected"
+                ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400"
+                : "border-amber-500/30 bg-amber-500/10 text-amber-600 dark:text-amber-400",
+            )}
+          >
+            <span
+              className={cn(
+                "size-2 rounded-full",
+                connectionStatus === "connected"
+                  ? "bg-emerald-500 animate-pulse"
+                  : "bg-amber-500 animate-ping",
+              )}
+            />
+            <span>
+              {connectionStatus === "connected"
+                ? t("threads.liveConnected")
+                : t("threads.liveConnecting")}
+            </span>
+          </Badge>
+        </div>
       </div>
 
       <div className="grid grid-cols-1 md:grid-cols-12 gap-4 h-[75vh] min-h-[500px]">
@@ -152,12 +291,13 @@ export function ThreadsInbox({ initialThreads, channels }: ThreadsInboxProps) {
                 const isSelected = thread.id === selectedThreadId;
                 const channel = channels.find((c) => c.id === thread.channel_id);
                 const contactName = formatThreadContact(thread);
+                const hasUnread = unreadThreadIds.has(thread.id);
 
                 return (
                   <button
                     key={thread.id}
                     type="button"
-                    onClick={() => setSelectedThreadId(thread.id)}
+                    onClick={() => handleSelectThread(thread.id)}
                     className={cn(
                       "w-full p-3.5 text-left transition-colors flex items-start justify-between gap-2.5",
                       isSelected
@@ -170,6 +310,14 @@ export function ThreadsInbox({ initialThreads, channels }: ThreadsInboxProps) {
                         <span className="font-semibold text-xs text-foreground truncate">
                           {contactName}
                         </span>
+                        {hasUnread && (
+                          <Badge
+                            variant="default"
+                            className="text-[0.6rem] py-0 px-1.5 bg-emerald-600 hover:bg-emerald-600 text-white shrink-0 animate-pulse"
+                          >
+                            {t("threads.newMessageBadge")}
+                          </Badge>
+                        )}
                         {channel && (
                           <Badge
                             variant="outline"

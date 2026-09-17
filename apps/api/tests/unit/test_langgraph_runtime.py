@@ -352,7 +352,9 @@ async def test_retrieval_payload_preserves_promoted_source_run_id() -> None:
     """When a retrieval hit originated from a promoted case, the timeline event keeps source_run_id."""
     promoted_run_id = "0192f0c0-1234-7000-8000-000000000001"
     runtime = LangGraphRuntime(
-        chat_model=FakeChatModel(responses=[searches("how do I reset config"), AIMessage(content="ok")]),
+        chat_model=FakeChatModel(
+            responses=[searches("how do I reset config"), AIMessage(content="ok")]
+        ),
         dispatcher=StubDispatcher(),
         searcher=StubSearcher(
             hits=[

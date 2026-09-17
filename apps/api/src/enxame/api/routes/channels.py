@@ -123,7 +123,9 @@ async def update_channel(
 
     updates = payload.model_dump(exclude_unset=True)
     if "agent_id" in updates and updates["agent_id"] is not None:
-        agent = await AgentRepository(session).get_row(updates["agent_id"], workspace_id=workspace.id)
+        agent = await AgentRepository(session).get_row(
+            updates["agent_id"], workspace_id=workspace.id
+        )
         if agent is None:
             raise ApiError(
                 status.HTTP_422_UNPROCESSABLE_CONTENT,

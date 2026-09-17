@@ -143,6 +143,7 @@ async def test_import_blueprint_integration() -> None:
             tool_row = await session.get(ToolRow, result.agent_ids.get(tool_name) or uuid.uuid4())
             # Check tool by querying name
             from sqlalchemy import select
+
             tool_res = await session.execute(
                 select(ToolRow).where(ToolRow.workspace_id == ws_id, ToolRow.name == tool_name)
             )
@@ -151,13 +152,17 @@ async def test_import_blueprint_integration() -> None:
             assert tool_row.config["url_template"] == "https://api.mycorp.internal/search?q={q}"
 
             coord_res = await session.execute(
-                select(AgentRow).where(AgentRow.workspace_id == ws_id, AgentRow.name == agent_coord_name)
+                select(AgentRow).where(
+                    AgentRow.workspace_id == ws_id, AgentRow.name == agent_coord_name
+                )
             )
             coord_row = coord_res.scalars().first()
             assert coord_row is not None
 
             sub_res = await session.execute(
-                select(AgentRow).where(AgentRow.workspace_id == ws_id, AgentRow.name == agent_sub_name)
+                select(AgentRow).where(
+                    AgentRow.workspace_id == ws_id, AgentRow.name == agent_sub_name
+                )
             )
             sub_row = sub_res.scalars().first()
             assert sub_row is not None
@@ -175,7 +180,9 @@ async def test_import_blueprint_integration() -> None:
 
             # Verify trigger
             trig_res = await session.execute(
-                select(TriggerRow).where(TriggerRow.workspace_id == ws_id, TriggerRow.name == trigger_name)
+                select(TriggerRow).where(
+                    TriggerRow.workspace_id == ws_id, TriggerRow.name == trigger_name
+                )
             )
             trig_row = trig_res.scalars().first()
             assert trig_row is not None
@@ -243,9 +250,8 @@ agents:
 
             # Check that atomic rollback happened: no tools or agents were created
             from sqlalchemy import select
-            tool_res = await session.execute(
-                select(ToolRow).where(ToolRow.workspace_id == ws_id)
-            )
+
+            tool_res = await session.execute(select(ToolRow).where(ToolRow.workspace_id == ws_id))
             assert len(list(tool_res.scalars())) == 0
 
             agent_res = await session.execute(

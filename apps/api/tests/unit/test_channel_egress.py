@@ -458,5 +458,3 @@ async def test_dispatch_channel_egress_sandbox() -> None:
         assert event.type == "message_created"
         assert event.metadata["is_sandbox"] is True
         assert event.message_id == str(outbound.id)
-
-

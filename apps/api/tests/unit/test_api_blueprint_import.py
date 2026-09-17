@@ -70,9 +70,7 @@ async def test_import_blueprint_endpoint_success(monkeypatch: pytest.MonkeyPatch
         "enxame.api.routes.workspaces.import_blueprint",
         new=AsyncMock(return_value=fake_result),
     ) as mock_import:
-        async with AsyncClient(
-            transport=ASGITransport(app=app), base_url="http://test"
-        ) as client:
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
             response = await client.post(
                 "/api/v1/workspaces/import-blueprint",
                 json={
@@ -102,14 +100,10 @@ async def test_import_blueprint_endpoint_validation_error(monkeypatch: pytest.Mo
     with patch(
         "enxame.api.routes.workspaces.import_blueprint",
         new=AsyncMock(
-            side_effect=BlueprintValidationError(
-                ["Required variable 'API_KEY' was not provided"]
-            )
+            side_effect=BlueprintValidationError(["Required variable 'API_KEY' was not provided"])
         ),
     ):
-        async with AsyncClient(
-            transport=ASGITransport(app=app), base_url="http://test"
-        ) as client:
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
             response = await client.post(
                 "/api/v1/workspaces/import-blueprint",
                 json={"yaml": "version: '3.0'\n"},
@@ -131,9 +125,7 @@ async def test_import_blueprint_endpoint_requires_yaml_or_template(monkeypatch: 
     fake_session = FakeSession()
     app.dependency_overrides[get_session] = lambda: fake_session
 
-    async with AsyncClient(
-        transport=ASGITransport(app=app), base_url="http://test"
-    ) as client:
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
         response = await client.post(
             "/api/v1/workspaces/import-blueprint",
             json={"variable_values": {}},

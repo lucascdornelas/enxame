@@ -193,6 +193,7 @@ class FakeClosedLoopSession:
                 )
 
         if "count(documents.id)" in sql:
+
             class CountResult:
                 def scalar_one(self) -> int:
                     return 0
@@ -353,8 +354,7 @@ async def test_complete_closed_loop_rag_and_traceability(
 
     # Simulate ingestion: document chunk is embedded and stored with source_run_id
     promoted_chunk_content = (
-        f"Pergunta: Como configuro meu domínio customizado?\n"
-        f"Solução: {corrected_solution}"
+        f"Pergunta: Como configuro meu domínio customizado?\nSolução: {corrected_solution}"
     )
     chunk_vector = await embedder.embed_query(promoted_chunk_content)
     vector_store.add_chunk(
