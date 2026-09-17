@@ -656,6 +656,33 @@ describe("contact memories", () => {
     expect(init?.method).toBe("DELETE");
   });
 
+  test("simulateChannelMessage sends POST to simulate endpoint with payload", async () => {
+    const simulateResp = {
+      status: "accepted",
+      thread_id: "th-sim-1",
+      message_id: "msg-sim-1",
+      queued: true,
+    };
+    const spy = respondWith(json(simulateResp));
+
+    const result = await api.simulateChannelMessage("ch-1", {
+      external_contact_id: "+5511999998888",
+      content: "Olá do teste",
+      media_urls: ["https://media.test/audio.ogg"],
+    });
+
+    const [url, init] = spy.mock.calls[0];
+    expect(url).toBe("http://localhost:8000/api/v1/channels/ch-1/simulate");
+    expect(init?.method).toBe("POST");
+    expect(JSON.parse(init?.body as string)).toEqual({
+      external_contact_id: "+5511999998888",
+      content: "Olá do teste",
+      media_urls: ["https://media.test/audio.ogg"],
+      contact_metadata: {},
+    });
+    expect(result).toEqual(simulateResp);
+  });
+
   test("listThreads unwraps threads with query params", async () => {
     const fakeThreads = [
       { id: "th-1", external_contact_id: "user-1", status: "open" },

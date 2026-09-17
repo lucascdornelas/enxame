@@ -10,6 +10,7 @@ import {
   MessagesSquareIcon,
   SearchIcon,
   SendIcon,
+  SmartphoneIcon,
   UserCheckIcon,
   UserIcon,
   Volume2Icon,
@@ -453,6 +454,24 @@ export function ThreadsInbox({ initialThreads, channels, workspaceId }: ThreadsI
                 </div>
 
                 <div className="flex items-center gap-2">
+                  {/* Shortcut to Channel Simulator */}
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    asChild
+                    className="text-xs h-7 gap-1.5"
+                    title={t("threads.testInSimulator")}
+                  >
+                    <Link
+                      href={`/channels/simulator?channelId=${selectedThread.channel_id}&contactId=${encodeURIComponent(
+                        selectedThread.external_contact_id,
+                      )}`}
+                    >
+                      <SmartphoneIcon className="size-3" />
+                      <span className="hidden sm:inline">{t("threads.testInSimulator")}</span>
+                    </Link>
+                  </Button>
+
                   {/* Takeover / Return to Agent Action */}
                   <Button
                     variant={selectedThread.assigned_to === "human" ? "secondary" : "default"}

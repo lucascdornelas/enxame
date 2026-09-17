@@ -1,10 +1,11 @@
-import { ArrowLeftIcon, ArrowRightIcon } from "lucide-react";
+import { ArrowLeftIcon, ArrowRightIcon, SmartphoneIcon } from "lucide-react";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 
 import { ApiFailure } from "@/components/api-failure";
 import { RunStatusBadge } from "@/components/run-status";
 import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { t } from "@/i18n/dictionaries";
@@ -131,8 +132,16 @@ export default async function AgentPage(props: PageProps<"/agents/[id]">) {
         })}
       </p>
 
-      <div className="mt-8">
-        <RunTrigger agentId={agent.id} />
+      <div className="mt-8 flex flex-wrap items-center justify-between gap-3">
+        <div className="flex-1 min-w-[280px]">
+          <RunTrigger agentId={agent.id} />
+        </div>
+        <Button variant="outline" asChild className="gap-2">
+          <Link href={`/channels/simulator?agentId=${agent.id}`}>
+            <SmartphoneIcon className="size-4" />
+            <span>{say("threads.testInSimulator")}</span>
+          </Link>
+        </Button>
       </div>
 
       <MemoryPanel agent={agent} />

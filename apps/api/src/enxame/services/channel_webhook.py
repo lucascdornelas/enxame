@@ -166,11 +166,21 @@ def _from_whatsapp(payload: dict[str, Any]) -> InboundMessage:
             message = messages[0]
             contacts = value.get("contacts") or []
             profile = (contacts[0].get("profile") or {}) if contacts else {}
+            media_urls: list[str] = []
+            if payload.get("media_urls"):
+                media_urls.extend(list(payload["media_urls"]))
+            for media_key in ("image", "audio", "document", "video", "voice"):
+                item = message.get(media_key)
+                if isinstance(item, dict):
+                    url = item.get("url") or item.get("link")
+                    if url:
+                        media_urls.append(str(url))
             first = InboundMessage(
                 external_contact_id=str(message.get("from") or ""),
                 external_message_id=str(message.get("id") or ""),
                 content=str((message.get("text") or {}).get("body") or ""),
                 contact_metadata={"name": profile.get("name", "")} if profile else {},
+                media_urls=media_urls,
             )
     if first is None:
         return InboundMessage("", "", "")
@@ -281,6 +291,14 @@ def extract_inbound(channel_type: ChannelType, payload: dict[str, Any]) -> Inbou
     retries forever and eventually disables, so an unparseable delivery becomes a
     non-actionable message and an honest 200.
     """
+    if "external_contact_id" in payload:
+        return InboundMessage(
+            external_contact_id=str(payload["external_contact_id"]),
+            external_message_id=str(payload.get("external_message_id") or ""),
+            content=str(payload.get("content") or ""),
+            contact_metadata=dict(payload.get("contact_metadata") or {}),
+            media_urls=list(payload.get("media_urls") or []),
+        )
     extractor = _EXTRACTORS.get(channel_type)
     if extractor is None:
         return InboundMessage("", "", "")

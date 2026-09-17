@@ -173,6 +173,7 @@ def test_the_routes_are_published_under_the_versioned_prefix(api: ModuleType) ->
         "/api/v1/channels",
         "/api/v1/channels/{channel_id}",
         "/api/v1/channels/{channel_id}/webhook",
+        "/api/v1/channels/{channel_id}/simulate",
         "/api/v1/threads",
         "/api/v1/threads/stream",
         "/api/v1/threads/{thread_id}",
@@ -231,6 +232,7 @@ def test_the_routes_are_published_under_the_versioned_prefix(api: ModuleType) ->
     assert set(paths["/api/v1/channels"]) == {"get", "post"}
     assert set(paths["/api/v1/channels/{channel_id}"]) == {"get", "patch", "delete"}
     assert set(paths["/api/v1/channels/{channel_id}/webhook"]) == {"get", "post"}
+    assert set(paths["/api/v1/channels/{channel_id}/simulate"]) == {"post"}
     assert set(paths["/hooks/{token}"]) == {"post"}
 
 

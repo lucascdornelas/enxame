@@ -547,6 +547,20 @@ export interface ChannelUpdate {
   credentials?: Record<string, unknown>;
 }
 
+export interface ChannelSimulateRequest {
+  external_contact_id: string;
+  content?: string;
+  media_urls?: string[];
+  contact_metadata?: Record<string, unknown>;
+}
+
+export interface ChannelSimulateResponse {
+  status: string;
+  thread_id: string;
+  message_id: string;
+  queued: boolean;
+}
+
 export type ThreadStatus = "open" | "closed";
 export type ThreadAssignedTo = "agent" | "human";
 export type MessageDirection = "inbound" | "outbound";
@@ -1168,6 +1182,16 @@ export const api = {
   deleteChannel: (id: string) =>
     request<void>(`/channels/${encodeURIComponent(id)}`, {
       method: "DELETE",
+    }),
+  simulateChannelMessage: (id: string, body: ChannelSimulateRequest) =>
+    request<ChannelSimulateResponse>(`/channels/${encodeURIComponent(id)}/simulate`, {
+      method: "POST",
+      body: JSON.stringify({
+        external_contact_id: body.external_contact_id,
+        content: body.content ?? "",
+        media_urls: body.media_urls ?? [],
+        contact_metadata: body.contact_metadata ?? {},
+      }),
     }),
 
   // Threads & Conversations

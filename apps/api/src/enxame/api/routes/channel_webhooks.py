@@ -56,9 +56,10 @@ from fastapi import APIRouter, Header, Query, Request, status
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse, PlainTextResponse
 
-from enxame.api.deps import SessionDep
+from enxame.api.deps import SessionDep, WorkspaceDep
 from enxame.api.errors import ApiError, ErrorCode
 from enxame.api.routes.hooks import read_capped_body
+from enxame.api.schemas import ChannelSimulateRequest, ChannelSimulateResponse
 from enxame.config import get_settings
 from enxame.db.models import ChannelRow
 from enxame.db.repositories import ChannelRepository, ThreadRepository
@@ -147,6 +148,9 @@ def _authenticate(channel: ChannelRow, raw_body: bytes, headers: _SignatureHeade
     for Meta, base64 over timestamp+body for Zendesk, SHA-1 hex for Intercom, a plain shared
     string for Telegram. The shared part is that all of them run against ``raw_body``.
     """
+    if getattr(channel, "is_sandbox", False):
+        return
+
     credentials = channel.credentials or {}
     channel_type = ChannelType(channel.type)
 
@@ -413,7 +417,12 @@ async def _store_and_queue(
         )
         return JSONResponse(
             status_code=status.HTTP_200_OK,
-            content={"status": "accepted", "thread_id": str(thread.id), "queued": False},
+            content={
+                "status": "accepted",
+                "thread_id": str(thread.id),
+                "message_id": message_id,
+                "queued": False,
+            },
         )
 
     try:
@@ -431,10 +440,46 @@ async def _store_and_queue(
         )
         return JSONResponse(
             status_code=status.HTTP_200_OK,
-            content={"status": "accepted", "thread_id": str(thread.id), "queued": False},
+            content={
+                "status": "accepted",
+                "thread_id": str(thread.id),
+                "message_id": message_id,
+                "queued": False,
+            },
         )
 
     return JSONResponse(
         status_code=status.HTTP_200_OK,
-        content={"status": "accepted", "thread_id": str(thread.id), "queued": True},
+        content={
+            "status": "accepted",
+            "thread_id": str(thread.id),
+            "message_id": message_id,
+            "queued": True,
+        },
     )
+
+
+@router.post("/{channel_id}/simulate", response_model=ChannelSimulateResponse)
+async def simulate_channel_message(
+    channel_id: uuid.UUID,
+    body: ChannelSimulateRequest,
+    session: SessionDep,
+    workspace: WorkspaceDep,
+) -> JSONResponse:
+    """Inject a simulated customer turn directly into a channel within the workspace."""
+    channel = await _reachable_channel(session, channel_id)
+    from enxame.domain.models import DEFAULT_WORKSPACE_ID
+
+    if workspace.id != DEFAULT_WORKSPACE_ID and channel.workspace_id != workspace.id:
+        raise ApiError(
+            status.HTTP_404_NOT_FOUND, ErrorCode.CHANNEL_NOT_FOUND, CHANNEL_NOT_REACHABLE
+        )
+
+    inbound = InboundMessage(
+        external_contact_id=body.external_contact_id,
+        external_message_id=f"sim_{uuid.uuid4()}",
+        content=body.content,
+        contact_metadata=body.contact_metadata,
+        media_urls=body.media_urls,
+    )
+    return await _store_and_queue(session, channel, inbound)

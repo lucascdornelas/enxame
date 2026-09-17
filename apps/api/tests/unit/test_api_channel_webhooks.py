@@ -782,11 +782,11 @@ async def test_a_broker_failure_still_acknowledges_and_keeps_the_message(
     )
 
     assert res.status_code == 200
-    assert res.json() == {
-        "status": "accepted",
-        "thread_id": str(next(iter(fake_session.threads))),
-        "queued": False,
-    }
+    res_data = res.json()
+    assert res_data["status"] == "accepted"
+    assert res_data["thread_id"] == str(next(iter(fake_session.threads)))
+    assert res_data["queued"] is False
+    assert "message_id" in res_data
     # Recorded despite the failure: the turn is recoverable, and a 500 would only buy a
     # redelivery this endpoint deduplicates away.
     assert len(fake_session.messages) == 1
@@ -849,12 +849,114 @@ async def test_webhook_inbound_when_thread_assigned_to_human_records_message_but
     )
 
     assert res.status_code == 200
-    assert res.json() == {
-        "status": "accepted",
-        "thread_id": str(thread.id),
-        "queued": False,
-    }
+    res_data2 = res.json()
+    assert res_data2["status"] == "accepted"
+    assert res_data2["thread_id"] == str(thread.id)
+    assert res_data2["queued"] is False
+    assert "message_id" in res_data2
     # Message recorded in DB
     assert len(fake_session.messages) == 1
     # Celery task was NOT enqueued
     assert len(enqueued) == 0
+
+
+@pytest.mark.asyncio
+async def test_sandbox_channel_webhook_bypasses_signature_verification(
+    http: AsyncClient, fake_session: FakeWebhookSession, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A sandbox channel accepts deliveries without requiring HMAC headers."""
+    channel = whatsapp_channel(fake_session)
+    channel.is_sandbox = True
+
+    enqueued: list[str] = []
+    monkeypatch.setattr(channel_webhooks, "enqueue_channel_message", enqueued.append)
+
+    body = body_of(WHATSAPP_PAYLOAD)
+    # Posting without any X-Hub-Signature header
+    res = await http.post(
+        f"/api/v1/channels/{channel.id}/webhook",
+        content=body,
+        headers={"Content-Type": "application/json"},
+    )
+
+    assert res.status_code == 200
+    assert res.json()["status"] == "accepted"
+    assert len(fake_session.messages) == 1
+
+
+@pytest.mark.asyncio
+async def test_simulate_channel_message_records_turn_and_enqueues_agent(
+    http: AsyncClient, fake_session: FakeWebhookSession, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """POST /channels/{channel_id}/simulate injects a simulated customer turn and queues agent."""
+    channel = whatsapp_channel(fake_session)
+
+    enqueued: list[str] = []
+    monkeypatch.setattr(channel_webhooks, "enqueue_channel_message", enqueued.append)
+
+    res = await http.post(
+        f"/api/v1/channels/{channel.id}/simulate",
+        json={
+            "external_contact_id": "+5511999991111",
+            "content": "Simulated customer turn",
+            "media_urls": ["data:audio/webm;base64,GkXfo59ChoEBQveBAULygQ8="],
+            "contact_metadata": {"name": "Simulated Customer"},
+        },
+    )
+
+    assert res.status_code == 200
+    data = res.json()
+    assert data["status"] == "accepted"
+    assert data["queued"] is True
+    assert "thread_id" in data
+    assert "message_id" in data
+
+    assert len(fake_session.messages) == 1
+    msg = next(iter(fake_session.messages.values()))
+    assert msg.content == "Simulated customer turn"
+    assert msg.direction == "inbound"
+    assert msg.role == "user"
+    assert msg.media_urls == ["data:audio/webm;base64,GkXfo59ChoEBQveBAULygQ8="]
+    assert len(enqueued) == 1
+
+
+@pytest.mark.asyncio
+async def test_simulate_channel_message_when_thread_is_human_skips_agent(
+    http: AsyncClient, fake_session: FakeWebhookSession, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Simulating a message when thread is assigned to human operator records message without queuing agent."""
+    channel = whatsapp_channel(fake_session)
+
+    # Pre-create human-assigned thread
+    thread = ThreadRow(
+        id=uuid.uuid4(),
+        workspace_id=channel.workspace_id,
+        channel_id=channel.id,
+        external_contact_id="+5511999992222",
+        contact_metadata={"name": "Human Client"},
+        status="open",
+        assigned_to="human",
+        last_message_at=NOW,
+        created_at=NOW,
+        updated_at=NOW,
+    )
+    fake_session.threads[thread.id] = thread
+
+    enqueued: list[str] = []
+    monkeypatch.setattr(channel_webhooks, "enqueue_channel_message", enqueued.append)
+
+    res = await http.post(
+        f"/api/v1/channels/{channel.id}/simulate",
+        json={
+            "external_contact_id": "+5511999992222",
+            "content": "Need urgent operator assistance",
+        },
+    )
+
+    assert res.status_code == 200
+    data = res.json()
+    assert data["status"] == "accepted"
+    assert data["queued"] is False
+    assert len(fake_session.messages) == 1
+    assert len(enqueued) == 0
+

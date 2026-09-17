@@ -7,8 +7,10 @@ import {
   Loader2Icon,
   PlusIcon,
   RadioIcon,
+  SmartphoneIcon,
   Trash2Icon,
 } from "lucide-react";
+import Link from "next/link";
 import { useState } from "react";
 
 import { Badge } from "@/components/ui/badge";
@@ -176,10 +178,18 @@ export function ChannelsManager({ initialChannels, agents }: ChannelsManagerProp
           <h2 className="text-xl font-semibold tracking-tight">{t("channels.title")}</h2>
           <p className="mt-0.5 text-sm text-muted-foreground">{t("channels.intro")}</p>
         </div>
-        <Button onClick={() => setCreateOpen(true)} className="gap-2">
-          <PlusIcon className="size-4" />
-          {t("channels.new")}
-        </Button>
+        <div className="flex items-center gap-2">
+          <Button variant="outline" asChild className="gap-2">
+            <Link href="/channels/simulator">
+              <SmartphoneIcon className="size-4" />
+              {t("channels.simulatorShortcut")}
+            </Link>
+          </Button>
+          <Button onClick={() => setCreateOpen(true)} className="gap-2">
+            <PlusIcon className="size-4" />
+            {t("channels.new")}
+          </Button>
+        </div>
       </div>
 
       {channels.length === 0 ? (
@@ -312,6 +322,18 @@ export function ChannelsManager({ initialChannels, agents }: ChannelsManagerProp
                         />
                       </button>
                     </div>
+
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      asChild
+                      className="w-full text-xs h-7 gap-1.5 mt-1"
+                    >
+                      <Link href={`/channels/simulator?channelId=${channel.id}`}>
+                        <SmartphoneIcon className="size-3" />
+                        <span>{t("simulator.title")}</span>
+                      </Link>
+                    </Button>
                   </div>
                 </CardContent>
               </Card>

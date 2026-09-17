@@ -1263,6 +1263,20 @@ class ChannelList(BaseModel):
     items: list[ChannelOut]
 
 
+class ChannelSimulateRequest(BaseModel):
+    external_contact_id: str = Field(min_length=1, max_length=128)
+    content: str = ""
+    media_urls: list[str] = Field(default_factory=list)
+    contact_metadata: dict[str, Any] = Field(default_factory=dict)
+
+
+class ChannelSimulateResponse(BaseModel):
+    status: str
+    thread_id: str
+    message_id: str
+    queued: bool
+
+
 class ContactMemoryCreate(BaseModel):
     fact: str
     category: ContactMemoryCategory
