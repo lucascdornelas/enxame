@@ -8,7 +8,12 @@ from typing import Any
 from fastapi import APIRouter, status
 from pydantic import ValidationError
 
-from enxame.api.deps import SessionDep, WorkspaceDep
+from enxame.api.deps import (
+    RequireAdminDep,
+    RequireViewerDep,
+    SessionDep,
+    WorkspaceDep,
+)
 from enxame.api.errors import ApiError, ErrorCode
 from enxame.api.schemas import ChannelCreate, ChannelList, ChannelOut, ChannelUpdate
 from enxame.db.models import ChannelRow
@@ -41,7 +46,9 @@ def _out(row: ChannelRow) -> ChannelOut:
 
 
 @router.get("", response_model=ChannelList)
-async def list_channels(session: SessionDep, workspace: WorkspaceDep) -> ChannelList:
+async def list_channels(
+    session: SessionDep, workspace: WorkspaceDep, _auth: RequireViewerDep
+) -> ChannelList:
     repo = ChannelRepository(session)
     rows = await repo.list(workspace_id=workspace.id)
     return ChannelList(items=[_out(r) for r in rows])
@@ -49,7 +56,10 @@ async def list_channels(session: SessionDep, workspace: WorkspaceDep) -> Channel
 
 @router.post("", response_model=ChannelOut, status_code=status.HTTP_201_CREATED)
 async def create_channel(
-    payload: ChannelCreate, session: SessionDep, workspace: WorkspaceDep
+    payload: ChannelCreate,
+    session: SessionDep,
+    workspace: WorkspaceDep,
+    _auth: RequireAdminDep,
 ) -> ChannelOut:
     # 1. Validate credentials schema based on channel type (unless sandbox mode)
     if not payload.is_sandbox:
@@ -95,6 +105,7 @@ async def update_channel(
     payload: ChannelUpdate,
     session: SessionDep,
     workspace: WorkspaceDep,
+    _auth: RequireAdminDep,
 ) -> ChannelOut:
     repo = ChannelRepository(session)
     row = await repo.get(channel_id, workspace_id=workspace.id)
@@ -146,7 +157,10 @@ async def update_channel(
 
 @router.get("/{channel_id}", response_model=ChannelOut)
 async def get_channel(
-    channel_id: uuid.UUID, session: SessionDep, workspace: WorkspaceDep
+    channel_id: uuid.UUID,
+    session: SessionDep,
+    workspace: WorkspaceDep,
+    _auth: RequireViewerDep,
 ) -> ChannelOut:
     repo = ChannelRepository(session)
     row = await repo.get(channel_id, workspace_id=workspace.id)
@@ -157,7 +171,10 @@ async def get_channel(
 
 @router.delete("/{channel_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_channel(
-    channel_id: uuid.UUID, session: SessionDep, workspace: WorkspaceDep
+    channel_id: uuid.UUID,
+    session: SessionDep,
+    workspace: WorkspaceDep,
+    _auth: RequireAdminDep,
 ) -> None:
     repo = ChannelRepository(session)
     row = await repo.get(channel_id, workspace_id=workspace.id)

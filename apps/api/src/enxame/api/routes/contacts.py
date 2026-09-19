@@ -6,7 +6,12 @@ import uuid
 
 from fastapi import APIRouter, Query, status
 
-from enxame.api.deps import SessionDep, WorkspaceDep
+from enxame.api.deps import (
+    RequireOperatorDep,
+    RequireViewerDep,
+    SessionDep,
+    WorkspaceDep,
+)
 from enxame.api.errors import ApiError, ErrorCode
 from enxame.api.pagination import decode_cursor, encode_cursor
 from enxame.api.schemas import (
@@ -42,6 +47,7 @@ async def list_contact_memories(
     contact_id: str,
     session: SessionDep,
     workspace: WorkspaceDep,
+    _auth: RequireViewerDep,
     category: ContactMemoryCategory | None = None,
     cursor: str | None = None,
     limit: int = Query(default=50, ge=1, le=100),
@@ -87,6 +93,7 @@ async def create_contact_memory(
     payload: ContactMemoryCreate,
     session: SessionDep,
     workspace: WorkspaceDep,
+    _auth: RequireOperatorDep,
 ) -> ContactMemoryOut:
     """Manually add a memory or fact for an external contact."""
     repo = ContactMemoryRepository(session)
@@ -109,6 +116,7 @@ async def update_contact_memory(
     payload: ContactMemoryUpdate,
     session: SessionDep,
     workspace: WorkspaceDep,
+    _auth: RequireOperatorDep,
 ) -> ContactMemoryOut:
     """Edit an existing contact memory's fact or category."""
     repo = ContactMemoryRepository(session)
@@ -138,6 +146,7 @@ async def delete_contact_memory(
     memory_id: uuid.UUID,
     session: SessionDep,
     workspace: WorkspaceDep,
+    _auth: RequireOperatorDep,
 ) -> None:
     """Delete a single fact from a contact's memory."""
     repo = ContactMemoryRepository(session)
@@ -165,6 +174,7 @@ async def purge_contact_memories(
     contact_id: str,
     session: SessionDep,
     workspace: WorkspaceDep,
+    _auth: RequireOperatorDep,
 ) -> ContactPurgeOut:
     """LGPD total purge: delete all facts associated with a contact in this workspace."""
     repo = ContactMemoryRepository(session)

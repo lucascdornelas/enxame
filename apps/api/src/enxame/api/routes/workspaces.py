@@ -7,7 +7,12 @@ import uuid
 from fastapi import APIRouter, Response, status
 from sqlalchemy.exc import IntegrityError
 
-from enxame.api.deps import SessionDep, WorkspaceDep
+from enxame.api.deps import (
+    RequireBuilderDep,
+    RequireViewerDep,
+    SessionDep,
+    WorkspaceDep,
+)
 from enxame.api.errors import ApiError, ErrorCode
 from enxame.api.schemas import (
     BlueprintImportRequest,
@@ -63,7 +68,9 @@ async def list_workspaces(session: SessionDep) -> list[WorkspaceResponse]:
 
 
 @router.get("/current", response_model=WorkspaceResponse)
-async def get_current_workspace_info(workspace: WorkspaceDep) -> WorkspaceResponse:
+async def get_current_workspace_info(
+    workspace: WorkspaceDep, _auth: RequireViewerDep
+) -> WorkspaceResponse:
     return WorkspaceResponse.model_validate(workspace.model_dump())
 
 
@@ -71,6 +78,7 @@ async def get_current_workspace_info(workspace: WorkspaceDep) -> WorkspaceRespon
 async def export_blueprint(
     workspace: WorkspaceDep,
     session: SessionDep,
+    _auth: RequireBuilderDep,
 ) -> Response:
     """Export active workspace topology as declarative Blueprint YAML with sanitized secrets."""
     blueprint = await export_workspace_to_blueprint(session=session, workspace=workspace)
@@ -94,6 +102,7 @@ async def import_workspace_blueprint(
     body: BlueprintImportRequest,
     workspace: WorkspaceDep,
     session: SessionDep,
+    _auth: RequireBuilderDep,
 ) -> BlueprintImportResponse:
     """Import and provision a declarative Blueprint YAML into the active workspace."""
     blueprint_yaml = body.yaml

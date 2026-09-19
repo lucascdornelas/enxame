@@ -32,7 +32,13 @@ from fastapi import APIRouter, status
 from fastapi.concurrency import run_in_threadpool
 from sqlalchemy.exc import IntegrityError
 
-from enxame.api.deps import SessionDep, WorkspaceDep
+from enxame.api.deps import (
+    RequireBuilderDep,
+    RequireOperatorDep,
+    RequireViewerDep,
+    SessionDep,
+    WorkspaceDep,
+)
 from enxame.api.errors import ApiError, ErrorCode
 from enxame.api.routes.agents import AGENT_NOT_ACTIVE, AGENT_NOT_FOUND, enqueue_run
 from enxame.api.schemas import (
@@ -103,7 +109,10 @@ def _first_run_at(payload: TriggerCreate) -> datetime | None:
 
 @router.get("", response_model=TriggerList)
 async def list_triggers(
-    session: SessionDep, workspace: WorkspaceDep, agent_id: uuid.UUID | None = None
+    session: SessionDep,
+    workspace: WorkspaceDep,
+    _auth: RequireViewerDep,
+    agent_id: uuid.UUID | None = None,
 ) -> TriggerList:
     """Every trigger, newest first, optionally only one agent's. Uncapped, like the tools."""
     rows = await TriggerRepository(session).list(agent_id, workspace_id=workspace.id)
@@ -112,7 +121,10 @@ async def list_triggers(
 
 @router.post("", response_model=TriggerCreated, status_code=status.HTTP_201_CREATED)
 async def create_trigger(
-    payload: TriggerCreate, session: SessionDep, workspace: WorkspaceDep
+    payload: TriggerCreate,
+    session: SessionDep,
+    workspace: WorkspaceDep,
+    _auth: RequireBuilderDep,
 ) -> TriggerCreated:
     """Register a trigger. A webhook gets its token here, and this is the only time it is shown."""
     repo = TriggerRepository(session)
@@ -173,7 +185,10 @@ async def create_trigger(
 
 @router.get("/{trigger_id}", response_model=TriggerOut)
 async def get_trigger(
-    trigger_id: uuid.UUID, session: SessionDep, workspace: WorkspaceDep
+    trigger_id: uuid.UUID,
+    session: SessionDep,
+    workspace: WorkspaceDep,
+    _auth: RequireViewerDep,
 ) -> TriggerOut:
     row = await TriggerRepository(session).get(trigger_id, workspace_id=workspace.id)
     if row is None:
@@ -187,6 +202,7 @@ async def patch_trigger(
     payload: TriggerPatch,
     session: SessionDep,
     workspace: WorkspaceDep,
+    _auth: RequireBuilderDep,
 ) -> TriggerOut:
     """Change what may be changed. Absent fields are left alone; ``null`` clears one."""
     repo = TriggerRepository(session)
@@ -220,7 +236,10 @@ async def patch_trigger(
 
 @router.delete("/{trigger_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_trigger(
-    trigger_id: uuid.UUID, session: SessionDep, workspace: WorkspaceDep
+    trigger_id: uuid.UUID,
+    session: SessionDep,
+    workspace: WorkspaceDep,
+    _auth: RequireBuilderDep,
 ) -> None:
     """Remove a trigger. The runs it produced stay, with ``trigger_id`` set to null.
 
@@ -242,6 +261,7 @@ async def fire_trigger(
     payload: TriggerFire,
     session: SessionDep,
     workspace: WorkspaceDep,
+    _auth: RequireOperatorDep,
 ) -> dict[str, str]:
     """Fire a trigger now, with a payload of the operator's choosing (F2.3).
 
@@ -274,7 +294,10 @@ async def fire_trigger(
 
 @router.post("/{trigger_id}/token", response_model=TriggerTokenOut)
 async def regenerate_token(
-    trigger_id: uuid.UUID, session: SessionDep, workspace: WorkspaceDep
+    trigger_id: uuid.UUID,
+    session: SessionDep,
+    workspace: WorkspaceDep,
+    _auth: RequireBuilderDep,
 ) -> TriggerTokenOut:
     """Issue a new token and invalidate the old one."""
     repo = TriggerRepository(session)

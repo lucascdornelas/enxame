@@ -164,6 +164,10 @@ class ErrorCode(StrEnum):
     BLUEPRINT_VALIDATION_FAILED = "blueprint_validation_failed"
     TEMPLATE_NOT_FOUND = "template_not_found"
 
+    # --- auth / rbac --------------------------------------------------------------
+    INSUFFICIENT_PERMISSIONS = "insufficient_permissions"
+    FORBIDDEN_WORKSPACE_ACCESS = "forbidden_workspace_access"
+
 
 class ApiError(Exception):
     """A refusal with a status, a code and a sentence.

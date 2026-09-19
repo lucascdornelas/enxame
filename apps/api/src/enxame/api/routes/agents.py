@@ -34,7 +34,13 @@ from enxame.adapters.chat_models import (
     UnsupportedProviderError,
     probe_model,
 )
-from enxame.api.deps import SessionDep, WorkspaceDep
+from enxame.api.deps import (
+    RequireBuilderDep,
+    RequireOperatorDep,
+    RequireViewerDep,
+    SessionDep,
+    WorkspaceDep,
+)
 from enxame.api.errors import ApiError, ErrorCode
 from enxame.api.schemas import (
     AGENT_WRITE_FIELDS,
@@ -370,7 +376,10 @@ async def _check_model_reachable(provider: str, model: str) -> None:
 
 @router.get("", response_model=AgentList)
 async def list_agents(
-    session: SessionDep, workspace: WorkspaceDep, include_archived: bool = False
+    session: SessionDep,
+    workspace: WorkspaceDep,
+    _auth: RequireViewerDep,
+    include_archived: bool = False,
 ) -> AgentList:
     """Every agent that can still be used, and optionally the ones that cannot.
 
@@ -387,7 +396,10 @@ async def list_agents(
 
 @router.post("", response_model=AgentOut, status_code=status.HTTP_201_CREATED)
 async def create_agent(
-    payload: AgentCreate, session: SessionDep, workspace: WorkspaceDep
+    payload: AgentCreate,
+    session: SessionDep,
+    workspace: WorkspaceDep,
+    _auth: RequireBuilderDep,
 ) -> AgentOut:
     """Register an agent and attach the tools it names."""
     await _check_links(
@@ -432,7 +444,12 @@ async def create_agent(
 
 
 @router.get("/{agent_id}", response_model=AgentOut)
-async def get_agent(agent_id: uuid.UUID, session: SessionDep, workspace: WorkspaceDep) -> AgentOut:
+async def get_agent(
+    agent_id: uuid.UUID,
+    session: SessionDep,
+    workspace: WorkspaceDep,
+    _auth: RequireViewerDep,
+) -> AgentOut:
     """One agent, and — only here — what it has spent this month.
 
     The month's spend is a ``SUM`` over this agent's runs, so it is computed for the detail
@@ -455,6 +472,7 @@ async def patch_agent(
     payload: AgentPatch,
     session: SessionDep,
     workspace: WorkspaceDep,
+    _auth: RequireBuilderDep,
 ) -> AgentOut:
     """Edit an agent, pause it, archive it, or reset what it has learned.
 
@@ -560,7 +578,12 @@ async def patch_agent(
 
 
 @router.delete("/{agent_id}", status_code=status.HTTP_204_NO_CONTENT)
-async def delete_agent(agent_id: uuid.UUID, session: SessionDep, workspace: WorkspaceDep) -> None:
+async def delete_agent(
+    agent_id: uuid.UUID,
+    session: SessionDep,
+    workspace: WorkspaceDep,
+    _auth: RequireBuilderDep,
+) -> None:
     """Remove an agent that never ran. Anything with a history is archived instead.
 
     ``runs.agent_id`` is ``ON DELETE CASCADE``, so deleting an agent with runs would take
@@ -605,7 +628,10 @@ async def delete_agent(agent_id: uuid.UUID, session: SessionDep, workspace: Work
 
 @router.post("/{agent_id}/resume", response_model=AgentOut)
 async def resume_agent(
-    agent_id: uuid.UUID, session: SessionDep, workspace: WorkspaceDep
+    agent_id: uuid.UUID,
+    session: SessionDep,
+    workspace: WorkspaceDep,
+    _auth: RequireBuilderDep,
 ) -> AgentOut:
     """Let a paused agent run again — and, for a cost pause, say so about this month.
 
@@ -657,6 +683,7 @@ async def run_agent(
     payload: RunCreate,
     session: SessionDep,
     workspace: WorkspaceDep,
+    _auth: RequireOperatorDep,
 ) -> RunOut:
     """Record a run and hand it to a worker. 202: nothing has executed when this returns."""
     agent = await AgentRepository(session).get_row(agent_id, workspace_id=workspace.id)

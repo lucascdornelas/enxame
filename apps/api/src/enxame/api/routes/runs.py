@@ -60,7 +60,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sse_starlette.sse import EventSourceResponse
 
 from enxame.adapters.local_storage import LocalStorage
-from enxame.api.deps import BusDep, SessionDep, WorkspaceDep
+from enxame.api.deps import (
+    BusDep,
+    RequireBuilderDep,
+    RequireOperatorDep,
+    RequireViewerDep,
+    SessionDep,
+    WorkspaceDep,
+)
 from enxame.api.errors import ApiError, ErrorCode
 from enxame.api.pagination import decode_cursor, encode_cursor
 from enxame.api.schemas import (
@@ -337,6 +344,7 @@ async def run_event_stream(
 async def list_runs(
     session: SessionDep,
     workspace: WorkspaceDep,
+    _auth: RequireViewerDep,
     agent_id: uuid.UUID | None = None,
     cursor: str | None = None,
     limit: int = Query(default=RUN_LIST_LIMIT, ge=1, le=MAX_RUN_PAGE),
@@ -384,7 +392,12 @@ async def list_runs(
 
 
 @router.get("/{run_id}", response_model=RunOut)
-async def get_run(run_id: uuid.UUID, session: SessionDep, workspace: WorkspaceDep) -> RunOut:
+async def get_run(
+    run_id: uuid.UUID,
+    session: SessionDep,
+    workspace: WorkspaceDep,
+    _auth: RequireViewerDep,
+) -> RunOut:
     """One run and every step it recorded.
 
     Uncapped, and that is a decision rather than an oversight. This is the timeline an
@@ -420,7 +433,12 @@ def revoke_task(task_id: str) -> None:
 
 
 @router.post("/{run_id}/cancel", response_model=RunOut)
-async def cancel_run(run_id: uuid.UUID, session: SessionDep, workspace: WorkspaceDep) -> RunOut:
+async def cancel_run(
+    run_id: uuid.UUID,
+    session: SessionDep,
+    workspace: WorkspaceDep,
+    _auth: RequireOperatorDep,
+) -> RunOut:
     """Stop a run that has not finished (§6.1).
 
     **The row moves first, then the worker is told.** The transition is conditional on the
@@ -470,6 +488,7 @@ async def cancel_run(run_id: uuid.UUID, session: SessionDep, workspace: Workspac
 async def stream_run(
     run_id: uuid.UUID,
     bus: BusDep,
+    _auth: RequireViewerDep,
     last_event_id: Annotated[str | None, Header()] = None,
 ) -> EventSourceResponse:
     """Follow one run: its history, then its live steps, then how it ended.
@@ -504,6 +523,7 @@ async def submit_feedback(
     body: RunFeedbackCreate,
     session: SessionDep,
     workspace: WorkspaceDep,
+    _auth: RequireOperatorDep,
 ) -> RunFeedbackOut:
     """Record or update human-in-the-loop feedback and corrections for a run."""
     run = await RunRepository(session).get(run_id, workspace_id=workspace.id)
@@ -528,6 +548,7 @@ async def get_feedback(
     run_id: uuid.UUID,
     session: SessionDep,
     workspace: WorkspaceDep,
+    _auth: RequireViewerDep,
 ) -> RunFeedbackOut:
     """Read the evaluation recorded for a run."""
     run = await RunRepository(session).get(run_id, workspace_id=workspace.id)
@@ -579,6 +600,7 @@ async def promote_to_knowledge(
     body: RunPromoteToKnowledgeCreate,
     session: SessionDep,
     workspace: WorkspaceDep,
+    _auth: RequireBuilderDep,
 ) -> DocumentOut:
     """Curate and promote an agent run into a knowledge base document."""
     settings = get_settings()

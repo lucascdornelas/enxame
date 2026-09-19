@@ -18,7 +18,7 @@ from fastapi import Depends, Header, Request
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from enxame.adapters.redis_bus import RedisEventBus
-from enxame.api.errors import ApiError
+from enxame.api.errors import ApiError, ErrorCode
 from enxame.config import Settings, get_settings
 from enxame.db.base import get_session_factory
 from enxame.db.repositories import (
@@ -240,4 +240,46 @@ async def get_current_member(
 
 
 CurrentMemberDep = Annotated[CurrentMember, Depends(get_current_member)]
+
+
+class RequireRole:
+    """FastAPI dependency to enforce role-based access control (RBAC)."""
+
+    def __init__(self, *allowed_roles: WorkspaceRole | str) -> None:
+        self.allowed_roles = {
+            r if isinstance(r, WorkspaceRole) else WorkspaceRole(str(r))
+            for r in allowed_roles
+        }
+
+    async def __call__(
+        self, member: Annotated[CurrentMember, Depends(get_current_member)]
+    ) -> CurrentMember:
+        if member.role not in self.allowed_roles:
+            raise ApiError(
+                status_code=403,
+                code=ErrorCode.INSUFFICIENT_PERMISSIONS,
+                message=f"Insufficient permissions. Required role in: {', '.join(r.value for r in sorted(self.allowed_roles))}",
+            )
+        return member
+
+
+RequireAdminDep = Annotated[CurrentMember, Depends(RequireRole(WorkspaceRole.ADMIN))]
+RequireBuilderDep = Annotated[
+    CurrentMember, Depends(RequireRole(WorkspaceRole.ADMIN, WorkspaceRole.BUILDER))
+]
+RequireOperatorDep = Annotated[
+    CurrentMember,
+    Depends(RequireRole(WorkspaceRole.ADMIN, WorkspaceRole.BUILDER, WorkspaceRole.OPERATOR)),
+]
+RequireViewerDep = Annotated[
+    CurrentMember,
+    Depends(
+        RequireRole(
+            WorkspaceRole.ADMIN,
+            WorkspaceRole.BUILDER,
+            WorkspaceRole.OPERATOR,
+            WorkspaceRole.VIEWER,
+        )
+    ),
+]
 

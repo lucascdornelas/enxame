@@ -44,7 +44,13 @@ from enxame.adapters.embedders import (
 )
 from enxame.adapters.local_storage import LocalStorage
 from enxame.adapters.text_extraction import SUPPORTED_EXTENSIONS, is_supported
-from enxame.api.deps import SessionDep, WorkspaceDep
+from enxame.api.deps import (
+    RequireBuilderDep,
+    RequireOperatorDep,
+    RequireViewerDep,
+    SessionDep,
+    WorkspaceDep,
+)
 from enxame.api.errors import ApiError, ErrorCode
 from enxame.api.schemas import (
     DocumentList,
@@ -136,14 +142,19 @@ async def _require(
 
 
 @router.get("", response_model=KnowledgeBaseList)
-async def list_bases(session: SessionDep, workspace: WorkspaceDep) -> KnowledgeBaseList:
+async def list_bases(
+    session: SessionDep, workspace: WorkspaceDep, _auth: RequireViewerDep
+) -> KnowledgeBaseList:
     rows = await KnowledgeBaseRepository(session).list_with_counts(workspace_id=workspace.id)
     return KnowledgeBaseList(items=[_out(row, count) for row, count in rows])
 
 
 @router.post("", response_model=KnowledgeBaseOut, status_code=status.HTTP_201_CREATED)
 async def create_base(
-    payload: KnowledgeBaseCreate, session: SessionDep, workspace: WorkspaceDep
+    payload: KnowledgeBaseCreate,
+    session: SessionDep,
+    workspace: WorkspaceDep,
+    _auth: RequireBuilderDep,
 ) -> KnowledgeBaseOut:
     """Register a base on an embedding model this deployment can actually call."""
     settings = get_settings()
@@ -191,6 +202,7 @@ async def patch_base(
     payload: KnowledgeBasePatch,
     session: SessionDep,
     workspace: WorkspaceDep,
+    _auth: RequireBuilderDep,
 ) -> KnowledgeBaseOut:
     """Rename a base, or rewrite what the agent reads before deciding to search it.
 
@@ -233,7 +245,12 @@ async def patch_base(
 
 
 @router.delete("/{base_id}", status_code=status.HTTP_204_NO_CONTENT)
-async def delete_base(base_id: uuid.UUID, session: SessionDep, workspace: WorkspaceDep) -> None:
+async def delete_base(
+    base_id: uuid.UUID,
+    session: SessionDep,
+    workspace: WorkspaceDep,
+    _auth: RequireBuilderDep,
+) -> None:
     """Remove a base, its documents, their chunks and their files.
 
     Also the only way to correct a base registered on the wrong embedding model — see the
@@ -279,7 +296,10 @@ async def _remove_files(documents: list[DocumentRow]) -> None:
 
 @router.get("/{base_id}/documents", response_model=DocumentList)
 async def list_documents(
-    base_id: uuid.UUID, session: SessionDep, workspace: WorkspaceDep
+    base_id: uuid.UUID,
+    session: SessionDep,
+    workspace: WorkspaceDep,
+    _auth: RequireViewerDep,
 ) -> DocumentList:
     """What is in the base and how far each file got.
 
@@ -300,6 +320,7 @@ async def upload_document(
     file: UploadFile,
     session: SessionDep,
     workspace: WorkspaceDep,
+    _auth: RequireBuilderDep,
 ) -> DocumentOut:
     """Accept a file, store it, and queue its ingestion.
 
@@ -406,6 +427,7 @@ async def delete_document(
     document_id: uuid.UUID,
     session: SessionDep,
     workspace: WorkspaceDep,
+    _auth: RequireBuilderDep,
 ) -> None:
     """Remove one document, its chunks (by cascade) and its file.
 
@@ -435,6 +457,7 @@ async def reingest_document(
     document_id: uuid.UUID,
     session: SessionDep,
     workspace: WorkspaceDep,
+    _auth: RequireBuilderDep,
 ) -> DocumentOut:
     """Read a document again, from the file already on the volume."""
     await _require(session, base_id, workspace_id=workspace.id)
@@ -483,6 +506,7 @@ async def search_base(
     session: SessionDep,
     workspace: WorkspaceDep,
     query: Annotated[str, Query(min_length=1)],
+    _auth: RequireOperatorDep,
 ) -> SearchResponse:
     """Search one base by hand — the route that tells a bad base from a bad agent."""
     row = await _require(session, base_id, workspace_id=workspace.id)

@@ -17,7 +17,7 @@ from decimal import Decimal
 
 from fastapi import APIRouter, status
 
-from enxame.api.deps import SessionDep, WorkspaceDep
+from enxame.api.deps import RequireViewerDep, SessionDep, WorkspaceDep
 from enxame.api.errors import ApiError, ErrorCode
 from enxame.api.schemas import AgentUsageOut, OverviewOut, OverviewTotals
 from enxame.db.repositories import AgentRepository
@@ -32,7 +32,10 @@ ALL_STATUSES = tuple(str(value) for value in RunStatus)
 
 @router.get("/overview", response_model=OverviewOut)
 async def overview(
-    session: SessionDep, workspace: WorkspaceDep, month: str | None = None
+    session: SessionDep,
+    workspace: WorkspaceDep,
+    _auth: RequireViewerDep,
+    month: str | None = None,
 ) -> OverviewOut:
     """Every agent's month: runs by status, tokens, cost, and the ceiling beside it."""
     label = month or month_window(datetime.now(UTC))[0]

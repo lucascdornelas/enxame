@@ -56,7 +56,11 @@ from fastapi import APIRouter, Header, Query, Request, status
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse, PlainTextResponse
 
-from enxame.api.deps import SessionDep, WorkspaceDep
+from enxame.api.deps import (
+    RequireOperatorDep,
+    SessionDep,
+    WorkspaceDep,
+)
 from enxame.api.errors import ApiError, ErrorCode
 from enxame.api.routes.hooks import read_capped_body
 from enxame.api.schemas import ChannelSimulateRequest, ChannelSimulateResponse
@@ -466,6 +470,7 @@ async def simulate_channel_message(
     body: ChannelSimulateRequest,
     session: SessionDep,
     workspace: WorkspaceDep,
+    _auth: RequireOperatorDep,
 ) -> JSONResponse:
     """Inject a simulated customer turn directly into a channel within the workspace."""
     channel = await _reachable_channel(session, channel_id)

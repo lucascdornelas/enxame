@@ -12,7 +12,13 @@ from fastapi import APIRouter, Query, Request, status
 from sse_starlette.sse import EventSourceResponse
 
 from enxame.adapters.redis_bus import publish_workspace_thread_event
-from enxame.api.deps import BusDep, SessionDep, WorkspaceDep
+from enxame.api.deps import (
+    BusDep,
+    RequireOperatorDep,
+    RequireViewerDep,
+    SessionDep,
+    WorkspaceDep,
+)
 from enxame.api.errors import ApiError, ErrorCode
 from enxame.api.schemas import (
     ThreadAssign,
@@ -62,6 +68,7 @@ async def stream_threads(
     request: Request,
     workspace: WorkspaceDep,
     bus: BusDep,
+    _auth: RequireViewerDep,
 ) -> EventSourceResponse:
     """Stream live thread and message updates for the authenticated workspace."""
     return EventSourceResponse(
@@ -105,6 +112,7 @@ def _out_message(row: ThreadMessageRow) -> ThreadMessageOut:
 async def list_threads(
     session: SessionDep,
     workspace: WorkspaceDep,
+    _auth: RequireViewerDep,
     channel_id: Annotated[uuid.UUID | None, Query()] = None,
     status: Annotated[str | None, Query()] = None,
     limit: Annotated[int, Query(ge=1, le=200)] = 100,
@@ -124,6 +132,7 @@ async def get_thread(
     thread_id: uuid.UUID,
     session: SessionDep,
     workspace: WorkspaceDep,
+    _auth: RequireViewerDep,
 ) -> ThreadOut:
     repo = ThreadRepository(session)
     row = await repo.get(thread_id, workspace_id=workspace.id)
@@ -143,6 +152,7 @@ async def list_thread_messages(
     thread_id: uuid.UUID,
     session: SessionDep,
     workspace: WorkspaceDep,
+    _auth: RequireViewerDep,
     limit: Annotated[int, Query(ge=1, le=200)] = 50,
 ) -> ThreadMessageList:
     repo = ThreadRepository(session)
@@ -166,6 +176,7 @@ async def update_thread_status(
     session: SessionDep,
     workspace: WorkspaceDep,
     bus: BusDep,
+    _auth: RequireOperatorDep,
 ) -> ThreadOut:
     repo = ThreadRepository(session)
     row = await repo.update_status(thread_id, workspace_id=workspace.id, status=body.status)
@@ -205,6 +216,7 @@ async def assign_thread(
     session: SessionDep,
     workspace: WorkspaceDep,
     bus: BusDep,
+    _auth: RequireOperatorDep,
 ) -> ThreadOut:
     """Transfer ownership of a thread between the autonomous AI agent and a human operator."""
     repo = ThreadRepository(session)
@@ -282,6 +294,7 @@ async def reply_thread(
     session: SessionDep,
     workspace: WorkspaceDep,
     bus: BusDep,
+    _auth: RequireOperatorDep,
 ) -> ThreadMessageOut:
     """Send an outbound operator response to the external contact via the channel connector."""
     repo = ThreadRepository(session)

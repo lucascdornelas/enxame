@@ -43,7 +43,7 @@ class Settings(BaseSettings):
     encryption_master_key: SecretStr | None = None
 
     # Authentication settings
-    auth_disabled: bool = False
+    auth_disabled: bool = True
     jwt_secret: SecretStr = SecretStr("enxame-dev-insecure-jwt-secret-key-32-chars-long")
     jwt_algorithm: str = "HS256"
     jwt_expiration_minutes: int = 60 * 24 * 7

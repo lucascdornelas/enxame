@@ -18,7 +18,12 @@ from pydantic import ValidationError
 from sqlalchemy.exc import IntegrityError
 
 from enxame.adapters.tool_dispatch import build_dispatcher
-from enxame.api.deps import SessionDep, WorkspaceDep
+from enxame.api.deps import (
+    RequireBuilderDep,
+    RequireViewerDep,
+    SessionDep,
+    WorkspaceDep,
+)
 from enxame.api.errors import ApiError, ErrorCode
 from enxame.api.schemas import (
     TOOL_WRITE_FIELDS,
@@ -75,7 +80,9 @@ def _out(row: ToolRow) -> ToolOut:
 
 
 @router.get("", response_model=ToolList)
-async def list_tools(session: SessionDep, workspace: WorkspaceDep) -> ToolList:
+async def list_tools(
+    session: SessionDep, workspace: WorkspaceDep, _auth: RequireViewerDep
+) -> ToolList:
     """Every registered tool, newest first and unpaginated.
 
     Uncapped where ``RunRepository.list`` caps at 50, and deliberately: runs accumulate on
@@ -88,7 +95,12 @@ async def list_tools(session: SessionDep, workspace: WorkspaceDep) -> ToolList:
 
 
 @router.post("", response_model=ToolOut, status_code=status.HTTP_201_CREATED)
-async def create_tool(payload: ToolCreate, session: SessionDep, workspace: WorkspaceDep) -> ToolOut:
+async def create_tool(
+    payload: ToolCreate,
+    session: SessionDep,
+    workspace: WorkspaceDep,
+    _auth: RequireBuilderDep,
+) -> ToolOut:
     """Register a tool. ``payload.config`` arrives already parsed by its kind's model."""
     try:
         row = await ToolRepository(session).create(
@@ -117,7 +129,11 @@ async def create_tool(payload: ToolCreate, session: SessionDep, workspace: Works
 
 @router.patch("/{tool_id}", response_model=ToolOut)
 async def patch_tool(
-    tool_id: uuid.UUID, payload: ToolPatch, session: SessionDep, workspace: WorkspaceDep
+    tool_id: uuid.UUID,
+    payload: ToolPatch,
+    session: SessionDep,
+    workspace: WorkspaceDep,
+    _auth: RequireBuilderDep,
 ) -> ToolOut:
     """Edit a registration, or switch the tool off.
 
@@ -187,7 +203,12 @@ async def patch_tool(
 
 
 @router.delete("/{tool_id}", status_code=status.HTTP_204_NO_CONTENT)
-async def delete_tool(tool_id: uuid.UUID, session: SessionDep, workspace: WorkspaceDep) -> None:
+async def delete_tool(
+    tool_id: uuid.UUID,
+    session: SessionDep,
+    workspace: WorkspaceDep,
+    _auth: RequireBuilderDep,
+) -> None:
     repo = ToolRepository(session)
     row = await repo.get(tool_id, workspace_id=workspace.id)
     if row is None:
@@ -210,6 +231,7 @@ async def test_tool(
     payload: ToolTestRequest,
     session: SessionDep,
     workspace: WorkspaceDep,
+    _auth: RequireBuilderDep,
 ) -> ToolTestResponse:
     """Run the tool on its own. This is the main path for debugging a registration."""
     row = await ToolRepository(session).get(tool_id, workspace_id=workspace.id)

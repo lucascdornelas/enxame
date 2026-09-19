@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from fastapi import APIRouter, Query, status
 
+from enxame.api.deps import RequireViewerDep
 from enxame.api.errors import ApiError, ErrorCode
 from enxame.api.schemas import (
     TemplateDetailResponse,
@@ -21,6 +22,7 @@ router = APIRouter(prefix="/blueprints", tags=["blueprints"])
 
 @router.get("/templates", response_model=TemplateListResponse)
 async def list_blueprint_templates(
+    _auth: RequireViewerDep,
     category: str | None = Query(None, description="Filter by category"),
     search: str | None = Query(None, description="Search term in title, summary, tags"),
     tag: str | None = Query(None, description="Filter by tag"),
@@ -47,7 +49,7 @@ async def list_blueprint_templates(
 
 
 @router.get("/templates/{slug}", response_model=TemplateDetailResponse)
-async def get_blueprint_template(slug: str) -> TemplateDetailResponse:
+async def get_blueprint_template(slug: str, _auth: RequireViewerDep) -> TemplateDetailResponse:
     """Retrieves full specification, variables schema, and blueprint YAML for an official template."""
     try:
         detail = get_official_template(slug)

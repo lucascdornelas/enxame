@@ -20,7 +20,7 @@ from __future__ import annotations
 
 from fastapi import APIRouter
 
-from enxame.api.deps import SessionDep
+from enxame.api.deps import RequireViewerDep, SessionDep
 from enxame.api.schemas import (
     TopologyAgentNode,
     TopologyEdge,
@@ -35,7 +35,7 @@ router = APIRouter(prefix="/topology", tags=["topology"])
 
 
 @router.get("", response_model=TopologyOut)
-async def get_topology(session: SessionDep) -> TopologyOut:
+async def get_topology(session: SessionDep, _auth: RequireViewerDep) -> TopologyOut:
     """Every agent and external trigger, wired the way they are registered right now.
 
     Archived agents are included, unlike ``list_agents``'s default (§ this ticket's spec):
