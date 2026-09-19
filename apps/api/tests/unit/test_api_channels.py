@@ -296,3 +296,47 @@ async def test_channel_sandbox_mode(http: AsyncClient) -> None:
     )
     assert patch_res.status_code == 200
     assert patch_res.json()["is_sandbox"] is False
+
+
+@pytest.mark.asyncio
+async def test_channel_credentials_encrypted_at_rest_and_masked_in_api(
+    http: AsyncClient, fake_session: FakeChannelSession
+) -> None:
+    telegram_payload = {
+        "name": "Bot Notificacoes",
+        "type": "telegram",
+        "credentials": {
+            "bot_token": "123456:ABC-DEF1234ghIkl-zyx57W2v1u123ew11",
+            "secret_token": "my-secret-webhook-token",
+        },
+    }
+    res = await http.post("/api/v1/channels", json=telegram_payload, headers={"X-Workspace-ID": "alpha"})
+    assert res.status_code == 201
+    created = res.json()
+    channel_id = uuid.UUID(created["id"])
+
+    # 1. Stored row in the database has encrypted credentials
+    stored_row = fake_session.channels[channel_id]
+    assert stored_row.credentials["bot_token"].startswith("enc:v1:")
+    assert stored_row.credentials["secret_token"].startswith("enc:v1:")
+    assert "ABC-DEF" not in stored_row.credentials["bot_token"]
+
+    # 2. Response in API returns masked credentials
+    assert created["credentials"]["bot_token"] == "********"
+    assert created["credentials"]["secret_token"] == "********"
+
+    # 3. Patch with masked token preserves the original secret in DB
+    patch_res = await http.patch(
+        f"/api/v1/channels/{channel_id}",
+        json={"name": "Bot Renomeado", "credentials": {"bot_token": "********"}},
+        headers={"X-Workspace-ID": "alpha"},
+    )
+    assert patch_res.status_code == 200
+    assert patch_res.json()["name"] == "Bot Renomeado"
+
+    # Verify underlying secret was preserved
+    from enxame.db.repositories import to_channel
+    channel_obj = to_channel(stored_row)
+    assert channel_obj.credentials["bot_token"] == "123456:ABC-DEF1234ghIkl-zyx57W2v1u123ew11"
+    assert channel_obj.credentials["secret_token"] == "my-secret-webhook-token"
+

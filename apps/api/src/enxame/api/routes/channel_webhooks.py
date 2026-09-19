@@ -65,6 +65,7 @@ from enxame.db.models import ChannelRow
 from enxame.db.repositories import ChannelRepository, ThreadRepository
 from enxame.domain.events import ThreadEvent, ThreadEventType
 from enxame.domain.models import ChannelStatus, ChannelType, MessageDirection, MessageRole
+from enxame.security.crypto import decrypt_dict
 from enxame.services.channel_webhook import (
     InboundMessage,
     extract_inbound,
@@ -151,7 +152,7 @@ def _authenticate(channel: ChannelRow, raw_body: bytes, headers: _SignatureHeade
     if getattr(channel, "is_sandbox", False):
         return
 
-    credentials = channel.credentials or {}
+    credentials = decrypt_dict(channel.credentials or {})
     channel_type = ChannelType(channel.type)
 
     if channel_type is ChannelType.WHATSAPP:
@@ -250,7 +251,7 @@ async def verify_webhook(
     # ``secure_equals`` rather than ``!=``: this token is the only thing between a stranger
     # and a confirmed webhook subscription, so it gets the same constant-time treatment as a
     # signature — and the same protection from a header that ``compare_digest`` would choke on.
-    expected = (channel.credentials or {}).get("verify_token")
+    expected = decrypt_dict(channel.credentials or {}).get("verify_token")
     if (
         hub_mode != "subscribe"
         or not hub_challenge

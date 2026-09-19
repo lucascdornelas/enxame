@@ -14,35 +14,15 @@ from enxame.api.schemas import ChannelCreate, ChannelList, ChannelOut, ChannelUp
 from enxame.db.models import ChannelRow
 from enxame.db.repositories import AgentRepository, ChannelRepository
 from enxame.domain.models import CHANNEL_CREDENTIALS_MAP, ChannelMode, ChannelStatus, ChannelType
+from enxame.security.crypto import decrypt_dict, mask_sensitive_dict
 
 router = APIRouter(prefix="/channels", tags=["channels"])
 
 
 def _mask_credentials(creds: dict[str, Any]) -> dict[str, Any]:
-    """Every credential a channel holds, replaced by a placeholder on the way out.
-
-    A denylist rather than an allowlist of safe fields, which is the weaker shape and worth
-    knowing about: a credential added to ``CHANNEL_CREDENTIALS_MAP`` without being added here
-    is served in cleartext. ``test_api_channels`` pins each name, so the failure is at least
-    a test away rather than a leak away.
-    """
-    masked = dict(creds)
-    for secret_key in (
-        "access_token",
-        "api_token",
-        # The Meta app secret and Telegram's shared token authenticate *inbound* webhooks
-        # rather than outbound calls, which is exactly why they are easy to forget here and
-        # exactly why leaking one is worse: it lets anybody forge a delivery.
-        "app_secret",
-        "bot_token",
-        "client_secret",
-        "secret_token",
-        "webhook_signing_secret",
-        "verify_token",
-    ):
-        if masked.get(secret_key):
-            masked[secret_key] = "********"
-    return masked
+    """Every credential a channel holds, decrypted and replaced by a placeholder on the way out."""
+    decrypted = decrypt_dict(creds)
+    return mask_sensitive_dict(decrypted)
 
 
 def _out(row: ChannelRow) -> ChannelOut:
@@ -134,6 +114,14 @@ async def update_channel(
             )
 
     target_is_sandbox = updates.get("is_sandbox", getattr(row, "is_sandbox", False))
+    if "credentials" in updates and isinstance(updates["credentials"], dict):
+        current_creds = decrypt_dict(row.credentials or {})
+        merged_creds = dict(current_creds)
+        for k, v in updates["credentials"].items():
+            if v != "********" or k not in current_creds:
+                merged_creds[k] = v
+        updates["credentials"] = merged_creds
+
     if "credentials" in updates and not target_is_sandbox:
         validator_cls = CHANNEL_CREDENTIALS_MAP.get(ChannelType(row.type))
         if validator_cls:

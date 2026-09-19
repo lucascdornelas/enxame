@@ -88,6 +88,7 @@ from enxame.domain.models import (
     WorkspaceStatus,
 )
 from enxame.domain.pricing import cost_of
+from enxame.security.crypto import DEFAULT_SENSITIVE_KEYS, decrypt_dict, encrypt_dict
 
 RUN_LIST_LIMIT = 50
 
@@ -224,7 +225,7 @@ def to_tool(row: ToolRow) -> Tool:
         name=row.name,
         description=row.description,
         input_schema=row.input_schema,
-        config=row.config,
+        config=decrypt_dict(row.config),
         enabled=row.enabled,
     )
 
@@ -290,8 +291,9 @@ def to_channel(row: ChannelRow) -> Channel:
         type=ChannelType(row.type),
         mode=ChannelMode(row.mode),
         agent_id=row.agent_id,
-        credentials=row.credentials,
+        credentials=decrypt_dict(row.credentials),
         status=ChannelStatus(row.status),
+        is_sandbox=bool(getattr(row, "is_sandbox", False)),
         created_at=row.created_at,
         updated_at=row.updated_at,
     )
@@ -393,12 +395,16 @@ class ChannelRepository:
     async def create(self, **fields: Any) -> ChannelRow:
         if "workspace_id" not in fields:
             fields["workspace_id"] = DEFAULT_WORKSPACE_ID
+        if "credentials" in fields and isinstance(fields["credentials"], dict):
+            fields["credentials"] = encrypt_dict(fields["credentials"])
         row = ChannelRow(**fields)
         self._session.add(row)
         await self._session.flush()
         return row
 
     async def update(self, row: ChannelRow, **fields: Any) -> ChannelRow:
+        if "credentials" in fields and isinstance(fields["credentials"], dict):
+            fields["credentials"] = encrypt_dict(fields["credentials"])
         for k, v in fields.items():
             setattr(row, k, v)
         row.updated_at = datetime.now(UTC)
@@ -828,6 +834,8 @@ class ToolRepository:
         """
         if "workspace_id" not in fields:
             fields["workspace_id"] = DEFAULT_WORKSPACE_ID
+        if "config" in fields and isinstance(fields["config"], dict):
+            fields["config"] = encrypt_dict(fields["config"], keys=DEFAULT_SENSITIVE_KEYS)
         row = ToolRow(**fields)
         self._session.add(row)
         await self._session.flush()

@@ -34,6 +34,12 @@ from enxame.db.base import get_session_factory
 from enxame.db.models import ToolRow
 from enxame.db.repositories import ToolRepository, to_tool
 from enxame.domain.protocols import ToolContext
+from enxame.security.crypto import (
+    DEFAULT_SENSITIVE_KEYS,
+    decrypt_dict,
+    encrypt_dict,
+    mask_sensitive_dict,
+)
 from enxame.services.db_step_reader import DbStepReader
 
 router = APIRouter(prefix="/tools", tags=["tools"])
@@ -54,13 +60,15 @@ def _readable(error: Any) -> str:
 
 
 def _out(row: ToolRow) -> ToolOut:
+    decrypted_config = decrypt_dict(row.config)
+    masked_config = mask_sensitive_dict(decrypted_config)
     return ToolOut(
         id=str(row.id),
         kind=row.kind,
         name=row.name,
         description=row.description,
         input_schema=row.input_schema,
-        config=row.config,
+        config=masked_config,
         enabled=row.enabled,
         created_at=row.created_at,
     )
@@ -141,7 +149,7 @@ async def patch_tool(
             "name": row.name,
             "description": row.description,
             "input_schema": row.input_schema,
-            "config": row.config,
+            "config": decrypt_dict(row.config),
             "enabled": row.enabled,
         }
         try:
@@ -158,7 +166,7 @@ async def patch_tool(
         # The parsed forms, not what arrived: the config carries its defaults filled in, and
         # a ``transform``'s input schema is the one the platform generates (§4.2.3) rather
         # than whatever the row held from an earlier kind of edit.
-        row.config = merged.config
+        row.config = encrypt_dict(merged.config, keys=DEFAULT_SENSITIVE_KEYS)
         row.input_schema = merged.input_schema or row.input_schema
 
     if "enabled" in fields:

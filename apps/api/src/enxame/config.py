@@ -38,6 +38,11 @@ class Settings(BaseSettings):
     database_url: str
     redis_url: str
 
+    # AES-256-GCM master key for encrypting secrets in the database (channels, tools).
+    # 64 hex characters (32 bytes) or passphrase. If absent, an ephemeral development key is used with a warning.
+    encryption_master_key: SecretStr | None = None
+
+    # Origins the browser is allowed to call this API from, comma separated.
     # ``NoDecode`` because pydantic-settings would otherwise read a list-typed setting as
     # JSON and reject `CORS_ORIGINS=https://enxame.example` outright — an env file is a
     # place for plain values, so the splitting is done below instead.

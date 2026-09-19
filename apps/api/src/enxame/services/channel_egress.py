@@ -36,6 +36,7 @@ from enxame.domain.models import (
     MessageRole,
     Thread,
 )
+from enxame.security.crypto import decrypt_dict
 
 logger = structlog.get_logger(__name__)
 
@@ -373,7 +374,7 @@ async def dispatch_channel_message(
         return f"sandbox_{uuid.uuid4()}"
 
     channel_type = ChannelType(channel.type)
-    credentials = channel.credentials or {}
+    credentials = decrypt_dict(channel.credentials or {})
     mode_val: ChannelMode
     if mode is not None:
         mode_val = mode
