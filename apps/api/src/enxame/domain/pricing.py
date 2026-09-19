@@ -71,6 +71,7 @@ def _price(input_dollars: str, output_dollars: str, changes_on: date | None = No
 
 PRICES: Mapping[str, ModelPrice] = {
     # --- Anthropic ---------------------------------------------------------------
+    "claude-fable-5-1": _price("10.00", "50.00"),
     "claude-fable-5": _price("10.00", "50.00"),
     "claude-opus-5": _price("5.00", "25.00"),
     "claude-opus-4-8": _price("5.00", "25.00"),
@@ -87,6 +88,16 @@ PRICES: Mapping[str, ModelPrice] = {
     # Promotional through 2026-12-31, doubling to $1.50/$7.50 on 2027-01-01. Recorded rather
     # than pre-applied because it is the rate being charged today, and ``changes_on`` is what
     # turns the change into a failing test instead of a silent error.
+    # One promotion covers the 3.6, 3.7 and 3.8 Flash line at the same figures, and the
+    # output rate already includes thinking tokens — Google bills reasoning at the ordinary
+    # output rate rather than a separate one, so there is nothing extra to model here.
+    #
+    # ``gemini-3.8-flash-cyber`` is deliberately absent, and not an oversight: it is $1.50 /
+    # $7.50 with no promotional discount, twice what its name-alike charges today. It is not
+    # in the catalogue, and this lookup is exact rather than by prefix, so the two cannot be
+    # confused — but a future reader adding it must give it its own entry.
+    "gemini-3.8-flash": _price("0.75", "3.75", changes_on=date(2027, 1, 1)),
+    "gemini-3.7-flash": _price("0.75", "3.75", changes_on=date(2027, 1, 1)),
     "gemini-3.6-flash": _price("0.75", "3.75", changes_on=date(2027, 1, 1)),
     "gemini-3.5-flash": _price("1.50", "9.00"),
     "gemini-3.5-flash-lite": _price("0.30", "2.50"),
