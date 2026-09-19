@@ -184,25 +184,26 @@ export default function WorkspaceMembersPage() {
   }
 
   return (
-    <div className="container max-w-5xl py-8 space-y-6">
+    <main className="mx-auto w-full max-w-5xl px-6 py-10 space-y-6">
       {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+      <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight text-foreground">
+          <h1 className="text-2xl font-semibold tracking-tight text-foreground">
             {t("members.title")}
           </h1>
-          <p className="text-sm text-muted-foreground mt-1">
+          <p className="mt-1 text-sm text-muted-foreground">
             {t("members.subtitle")}
           </p>
         </div>
 
         {canManageMembers && (
           <Button
+            size="sm"
             onClick={() => {
               setInviteOpen(true);
               setInviteError(null);
             }}
-            className="gap-2 shrink-0 self-start sm:self-auto"
+            className="gap-2"
           >
             <UserPlusIcon className="size-4" />
             {t("members.invite")}
@@ -504,6 +505,6 @@ export default function WorkspaceMembersPage() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
-    </div>
+    </main>
   );
 }
