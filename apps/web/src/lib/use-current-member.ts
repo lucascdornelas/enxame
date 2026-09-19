@@ -34,7 +34,7 @@ export function computeMemberPermissions(role: WorkspaceRole | null) {
     canManageMembers: isAdmin,
     canEditTopology: isBuilder,
     canDelete: isBuilder,
-    canViewSecrets: isAdmin,
+    canViewSecrets: isBuilder,
   };
 }
 

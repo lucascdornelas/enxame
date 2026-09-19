@@ -15,7 +15,7 @@ describe("useCurrentMember permission matrix", () => {
     expect(perms.canViewSecrets).toBe(true);
   });
 
-  it("builder can edit topology and delete, but cannot manage members or view secrets", () => {
+  it("builder can edit topology, delete, and view secrets, but cannot manage members", () => {
     const perms = computeMemberPermissions("builder");
     expect(perms.isAdmin).toBe(false);
     expect(perms.isBuilder).toBe(true);
@@ -24,7 +24,7 @@ describe("useCurrentMember permission matrix", () => {
     expect(perms.canManageMembers).toBe(false);
     expect(perms.canEditTopology).toBe(true);
     expect(perms.canDelete).toBe(true);
-    expect(perms.canViewSecrets).toBe(false);
+    expect(perms.canViewSecrets).toBe(true);
   });
 
   it("operator has operator & viewer rights, but cannot edit topology, delete or manage members", () => {

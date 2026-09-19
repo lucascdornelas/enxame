@@ -86,7 +86,7 @@ export function AppSidebar({ locale, theme, dictionary }: AppSidebarProps) {
                   const Icon = item.icon;
                   const isRestricted = !isRoleAllowed(role, item.minRole);
 
-                  if (isRestricted && role === "operator") {
+                  if (isRestricted) {
                     return (
                       <div
                         key={item.href}

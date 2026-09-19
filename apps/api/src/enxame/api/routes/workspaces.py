@@ -261,6 +261,24 @@ async def invite_workspace_member(
     )
 
 
+async def _ensure_not_last_admin(
+    mem_repo: WorkspaceMembershipRepository,
+    workspace_id: uuid.UUID,
+    membership_role: WorkspaceRole,
+    new_role: WorkspaceRole | None = None,
+) -> None:
+    if membership_role == WorkspaceRole.ADMIN and (
+        new_role is None or new_role != WorkspaceRole.ADMIN
+    ):
+        admin_count = await mem_repo.count_admins(workspace_id)
+        if admin_count <= 1:
+            raise ApiError(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                code=ErrorCode.CANNOT_REMOVE_LAST_ADMIN,
+                message="Cannot remove or demote the last administrator of the workspace",
+            )
+
+
 @router.patch(
     "/{workspace_id}/members/{member_id}",
     response_model=WorkspaceMemberResponse,
@@ -283,14 +301,12 @@ async def update_workspace_member_role(
         )
     membership, user = pair
 
-    if membership.role == WorkspaceRole.ADMIN and body.role != WorkspaceRole.ADMIN:
-        admin_count = await mem_repo.count_admins(workspace.id)
-        if admin_count <= 1:
-            raise ApiError(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                code=ErrorCode.CANNOT_REMOVE_LAST_ADMIN,
-                message="Cannot remove or demote the last administrator of the workspace",
-            )
+    await _ensure_not_last_admin(
+        mem_repo,
+        workspace_id=workspace.id,
+        membership_role=membership.role,
+        new_role=body.role,
+    )
 
     updated_membership = await mem_repo.update_role(member_id, body.role)
     if updated_membership is None:
@@ -335,14 +351,11 @@ async def delete_workspace_member(
         )
     membership, _user = pair
 
-    if membership.role == WorkspaceRole.ADMIN:
-        admin_count = await mem_repo.count_admins(workspace.id)
-        if admin_count <= 1:
-            raise ApiError(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                code=ErrorCode.CANNOT_REMOVE_LAST_ADMIN,
-                message="Cannot remove the last administrator of the workspace",
-            )
+    await _ensure_not_last_admin(
+        mem_repo,
+        workspace_id=workspace.id,
+        membership_role=membership.role,
+    )
 
     deleted = await mem_repo.delete(member_id)
     if not deleted:
