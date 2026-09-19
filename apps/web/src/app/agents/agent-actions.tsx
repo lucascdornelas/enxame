@@ -50,6 +50,7 @@ export function AgentActions({
 }) {
   const router = useRouter();
   const { t } = useI18n();
+  const { canDelete, canEditTopology } = useCurrentMember();
 
   const [editing, setEditing] = useState(false);
   const [pending, setPending] = useState(false);
@@ -77,17 +78,19 @@ export function AgentActions({
     <>
       <Separator className="my-4" />
       <div className="flex flex-wrap gap-2">
-        <Button
-          type="button"
-          size="sm"
-          variant="outline"
-          onClick={() => setEditing((open) => !open)}
-          aria-expanded={editing}
-        >
-          {editing ? t("common.cancel") : t("common.edit")}
-        </Button>
+        {canEditTopology && (
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            onClick={() => setEditing((open) => !open)}
+            aria-expanded={editing}
+          >
+            {editing ? t("common.cancel") : t("common.edit")}
+          </Button>
+        )}
 
-        {!archived && (
+        {!archived && canEditTopology && (
           <Button
             type="button"
             size="sm"
@@ -109,7 +112,7 @@ export function AgentActions({
           </Button>
         )}
 
-        {!archived && (
+        {!archived && canEditTopology && (
           <ConfirmButton
             question={t("agents.confirmArchive", { name: agent.name })}
             confirmLabel={t("agents.archive")}
@@ -121,7 +124,7 @@ export function AgentActions({
           </ConfirmButton>
         )}
 
-        {archived && (
+        {archived && canEditTopology && (
           <Button
             type="button"
             size="sm"
@@ -133,14 +136,16 @@ export function AgentActions({
           </Button>
         )}
 
-        <ConfirmButton
-          question={t("agents.confirmDelete", { name: agent.name })}
-          confirmLabel={t("common.delete")}
-          onConfirm={() => attempt(() => api.deleteAgent(agent.id))}
-          disabled={pending}
-        >
-          {t("common.delete")}
-        </ConfirmButton>
+        {canDelete && (
+          <ConfirmButton
+            question={t("agents.confirmDelete", { name: agent.name })}
+            confirmLabel={t("common.delete")}
+            onConfirm={() => attempt(() => api.deleteAgent(agent.id))}
+            disabled={pending}
+          >
+            {t("common.delete")}
+          </ConfirmButton>
+        )}
       </div>
 
       {editing && (
