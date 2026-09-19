@@ -12,6 +12,7 @@ import { useI18n } from "@/i18n/context";
 import { describeFailure } from "@/i18n/errors";
 import { api, type Tool, type ToolTestResult } from "@/lib/api";
 import { blankInputFor, failureFrom, parseJsonObject } from "@/lib/forms";
+import { useCurrentMember } from "@/lib/use-current-member";
 
 import { ToolForm } from "./tool-form";
 
@@ -31,6 +32,7 @@ export function ToolActions({ tool }: { tool: Tool }) {
   const router = useRouter();
   const fieldId = useId();
   const { t } = useI18n();
+  const { canDelete, canEditTopology } = useCurrentMember();
 
   const [editing, setEditing] = useState(false);
   const [testing, setTesting] = useState(false);
@@ -114,33 +116,39 @@ export function ToolActions({ tool }: { tool: Tool }) {
         >
           {testing ? t("tools.hideTest") : t("tools.test")}
         </Button>
-        <Button
-          type="button"
-          size="sm"
-          variant="outline"
-          onClick={() => setEditing((open) => !open)}
-          aria-expanded={editing}
-        >
-          {editing ? t("common.cancel") : t("common.edit")}
-        </Button>
-        <Button
-          type="button"
-          size="sm"
-          variant="outline"
-          onClick={toggleEnabled}
-          disabled={pending}
-        >
-          {tool.enabled ? t("tools.disable") : t("tools.enable")}
-        </Button>
+        {canEditTopology && (
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            onClick={() => setEditing((open) => !open)}
+            aria-expanded={editing}
+          >
+            {editing ? t("common.cancel") : t("common.edit")}
+          </Button>
+        )}
+        {canEditTopology && (
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            onClick={toggleEnabled}
+            disabled={pending}
+          >
+            {tool.enabled ? t("tools.disable") : t("tools.enable")}
+          </Button>
+        )}
         {/* The only irreversible one on this row, and the only one behind a question. */}
-        <ConfirmButton
-          question={t("tools.confirmDelete", { name })}
-          confirmLabel={t("common.delete")}
-          onConfirm={remove}
-          disabled={pending}
-        >
-          {t("common.delete")}
-        </ConfirmButton>
+        {canDelete && (
+          <ConfirmButton
+            question={t("tools.confirmDelete", { name })}
+            confirmLabel={t("common.delete")}
+            onConfirm={remove}
+            disabled={pending}
+          >
+            {t("common.delete")}
+          </ConfirmButton>
+        )}
       </div>
 
       {editing && (
