@@ -132,6 +132,9 @@ def test_the_routes_are_published_under_the_versioned_prefix(api: ModuleType) ->
     paths = api.create_app().openapi()["paths"]
 
     assert set(paths) == {
+        "/api/v1/auth/register",
+        "/api/v1/auth/login",
+        "/api/v1/auth/me",
         "/api/v1/tools",
         "/api/v1/tools/{tool_id}",
         "/api/v1/tools/{tool_id}/test",

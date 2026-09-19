@@ -42,6 +42,13 @@ class Settings(BaseSettings):
     # 64 hex characters (32 bytes) or passphrase. If absent, an ephemeral development key is used with a warning.
     encryption_master_key: SecretStr | None = None
 
+    # Authentication settings
+    auth_disabled: bool = False
+    jwt_secret: SecretStr = SecretStr("enxame-dev-insecure-jwt-secret-key-32-chars-long")
+    jwt_algorithm: str = "HS256"
+    jwt_expiration_minutes: int = 60 * 24 * 7
+    supabase_jwt_secret: SecretStr | None = None
+
     # Origins the browser is allowed to call this API from, comma separated.
     # ``NoDecode`` because pydantic-settings would otherwise read a list-typed setting as
     # JSON and reject `CORS_ORIGINS=https://enxame.example` outright — an env file is a

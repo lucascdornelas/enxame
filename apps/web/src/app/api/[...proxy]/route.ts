@@ -49,6 +49,15 @@ export function extractWorkspaceId(request: Request): string | undefined {
   return match ? decodeURIComponent(match[1]) : undefined;
 }
 
+export function extractAuthToken(request: Request): string | undefined {
+  const explicit = request.headers.get("authorization");
+  if (explicit) return explicit;
+  const cookieHeader = request.headers.get("cookie");
+  if (!cookieHeader) return undefined;
+  const match = cookieHeader.match(/(?:^|;\s*)enxame_token=([^;]+)/);
+  return match ? `Bearer ${decodeURIComponent(match[1])}` : undefined;
+}
+
 async function forward(request: Request, path: string[]): Promise<Response> {
   // From `request.url` rather than from a `searchParams` prop: this is the whole query
   // string, so `?agent_id=...` survives without this handler having to know which
@@ -62,6 +71,10 @@ async function forward(request: Request, path: string[]): Promise<Response> {
   const workspaceId = extractWorkspaceId(request);
   if (workspaceId) {
     upstreamHeaders["X-Workspace-ID"] = workspaceId;
+  }
+  const authToken = extractAuthToken(request);
+  if (authToken) {
+    upstreamHeaders["authorization"] = authToken;
   }
 
   const upstream = await fetch(target, {

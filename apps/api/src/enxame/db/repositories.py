@@ -54,6 +54,8 @@ from enxame.db.models import (
     ThreadRow,
     ToolRow,
     TriggerRow,
+    UserRow,
+    WorkspaceMembershipRow,
     WorkspaceRow,
 )
 from enxame.domain.events import AgentEvent
@@ -84,7 +86,10 @@ from enxame.domain.models import (
     ToolKind,
     Trigger,
     TriggerType,
+    User,
     Workspace,
+    WorkspaceMembership,
+    WorkspaceRole,
     WorkspaceStatus,
 )
 from enxame.domain.pricing import cost_of
@@ -2040,3 +2045,151 @@ class ContactMemoryRepository:
         result = await self._session.execute(stmt)
         await self._session.flush()
         return result.rowcount
+
+
+def to_user(row: UserRow) -> User:
+    return User(
+        id=row.id,
+        email=row.email,
+        hashed_password=row.hashed_password,
+        name=row.name,
+        avatar_url=row.avatar_url,
+        created_at=getattr(row, "created_at", None) or datetime.now(UTC),
+        updated_at=getattr(row, "updated_at", None) or datetime.now(UTC),
+    )
+
+
+def to_membership(row: WorkspaceMembershipRow) -> WorkspaceMembership:
+    return WorkspaceMembership(
+        id=row.id,
+        user_id=row.user_id,
+        workspace_id=row.workspace_id,
+        role=WorkspaceRole(row.role),
+        created_at=getattr(row, "created_at", None) or datetime.now(UTC),
+        updated_at=getattr(row, "updated_at", None) or datetime.now(UTC),
+    )
+
+
+def _first_scalar(result: Any) -> Any | None:
+    scalars = result.scalars()
+    if hasattr(scalars, "first"):
+        return scalars.first()
+    elif isinstance(scalars, list) and scalars:
+        return scalars[0]
+    return None
+
+
+class UserRepository:
+    def __init__(self, session: AsyncSession) -> None:
+        self._session = session
+
+    async def create(
+        self,
+        email: str,
+        hashed_password: str | None = None,
+        name: str | None = None,
+        avatar_url: str | None = None,
+        user_id: uuid.UUID | None = None,
+    ) -> User:
+        row = UserRow(
+            id=user_id or uuid.uuid4(),
+            email=email.strip().lower(),
+            hashed_password=hashed_password,
+            name=name,
+            avatar_url=avatar_url,
+        )
+        self._session.add(row)
+        await self._session.flush()
+        return to_user(row)
+
+    async def get(self, user_id: uuid.UUID) -> User | None:
+        row = await self._session.get(UserRow, user_id)
+        if not isinstance(row, UserRow):
+            return None
+        return to_user(row)
+
+    async def get_by_email(self, email: str) -> User | None:
+        stmt = select(UserRow).where(UserRow.email == email.strip().lower())
+        res = await self._session.execute(stmt)
+        row = _first_scalar(res)
+        if not isinstance(row, UserRow):
+            return None
+        return to_user(row)
+
+    async def list(self) -> list[User]:
+        stmt = select(UserRow).order_by(UserRow.created_at.asc())
+        res = await self._session.execute(stmt)
+        return [to_user(r) for r in res.scalars().all()]
+
+
+class WorkspaceMembershipRepository:
+    def __init__(self, session: AsyncSession) -> None:
+        self._session = session
+
+    async def create(
+        self,
+        user_id: uuid.UUID,
+        workspace_id: uuid.UUID,
+        role: WorkspaceRole = WorkspaceRole.VIEWER,
+        membership_id: uuid.UUID | None = None,
+    ) -> WorkspaceMembership:
+        row = WorkspaceMembershipRow(
+            id=membership_id or uuid.uuid4(),
+            user_id=user_id,
+            workspace_id=workspace_id,
+            role=role.value,
+        )
+        self._session.add(row)
+        await self._session.flush()
+        return to_membership(row)
+
+    async def get(self, user_id: uuid.UUID, workspace_id: uuid.UUID) -> WorkspaceMembership | None:
+        stmt = select(WorkspaceMembershipRow).where(
+            WorkspaceMembershipRow.user_id == user_id,
+            WorkspaceMembershipRow.workspace_id == workspace_id,
+        )
+        res = await self._session.execute(stmt)
+        row = _first_scalar(res)
+        if not isinstance(row, WorkspaceMembershipRow):
+            return None
+        return to_membership(row)
+
+    async def get_by_id(self, membership_id: uuid.UUID) -> WorkspaceMembership | None:
+        row = await self._session.get(WorkspaceMembershipRow, membership_id)
+        if not isinstance(row, WorkspaceMembershipRow):
+            return None
+        return to_membership(row)
+
+    async def list_for_user(self, user_id: uuid.UUID) -> list[WorkspaceMembership]:
+        stmt = select(WorkspaceMembershipRow).where(
+            WorkspaceMembershipRow.user_id == user_id
+        ).order_by(WorkspaceMembershipRow.created_at.asc())
+        res = await self._session.execute(stmt)
+        return [to_membership(r) for r in res.scalars().all()]
+
+    async def list_for_workspace(self, workspace_id: uuid.UUID) -> list[WorkspaceMembership]:
+        stmt = select(WorkspaceMembershipRow).where(
+            WorkspaceMembershipRow.workspace_id == workspace_id
+        ).order_by(WorkspaceMembershipRow.created_at.asc())
+        res = await self._session.execute(stmt)
+        return [to_membership(r) for r in res.scalars().all()]
+
+    async def update_role(
+        self, membership_id: uuid.UUID, role: WorkspaceRole
+    ) -> WorkspaceMembership | None:
+        row = await self._session.get(WorkspaceMembershipRow, membership_id)
+        if not isinstance(row, WorkspaceMembershipRow):
+            return None
+        row.role = role.value
+        row.updated_at = datetime.now(UTC)
+        await self._session.flush()
+        return to_membership(row)
+
+    async def delete(self, membership_id: uuid.UUID) -> bool:
+        row = await self._session.get(WorkspaceMembershipRow, membership_id)
+        if not isinstance(row, WorkspaceMembershipRow):
+            return False
+        await self._session.delete(row)
+        await self._session.flush()
+        return True
+

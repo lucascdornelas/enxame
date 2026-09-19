@@ -597,5 +597,19 @@
   "templates.close": "Close",
   "templates.loading": "Loading templates...",
   "templates.nodes": "Nodes",
-  "templates.connections": "Connections"
+  "templates.connections": "Connections",
+  "auth.loginTitle": "Sign In to Enxame",
+  "auth.loginDesc": "Enter your credentials to access your workspace.",
+  "auth.registerTitle": "Create an Account",
+  "auth.registerDesc": "Start building and operating AI agent workflows.",
+  "auth.email": "Email address",
+  "auth.password": "Password",
+  "auth.name": "Full name (optional)",
+  "auth.loginAction": "Sign In",
+  "auth.registerAction": "Create Account",
+  "auth.submitting": "Authenticating...",
+  "auth.noAccount": "Don't have an account? Create one",
+  "auth.haveAccount": "Already have an account? Sign in",
+  "auth.successLogin": "Authenticated successfully. Redirecting...",
+  "auth.successRegister": "Account created successfully. Redirecting..."
 }

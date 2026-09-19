@@ -21,6 +21,32 @@ class WorkspaceStatus(StrEnum):
     SUSPENDED = "suspended"
 
 
+class WorkspaceRole(StrEnum):
+    ADMIN = "admin"
+    BUILDER = "builder"
+    OPERATOR = "operator"
+    VIEWER = "viewer"
+
+
+class User(BaseModel):
+    id: uuid.UUID
+    email: str
+    hashed_password: str | None = None
+    name: str | None = None
+    avatar_url: str | None = None
+    created_at: datetime
+    updated_at: datetime | None = None
+
+
+class WorkspaceMembership(BaseModel):
+    id: uuid.UUID
+    user_id: uuid.UUID
+    workspace_id: uuid.UUID
+    role: WorkspaceRole
+    created_at: datetime
+    updated_at: datetime | None = None
+
+
 class Workspace(BaseModel):
     id: uuid.UUID
     slug: str

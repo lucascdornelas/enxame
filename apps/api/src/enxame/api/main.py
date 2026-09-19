@@ -30,6 +30,7 @@ from enxame.adapters.redis_bus import RedisEventBus
 from enxame.api.errors import ApiError, handle_api_error
 from enxame.api.routes import (
     agents,
+    auth,
     blueprints,
     channel_webhooks,
     channels,
@@ -191,6 +192,7 @@ def create_app() -> FastAPI:
     # what ``tests/unit/test_api_errors.py`` builds the real application to rule out.
     app.add_exception_handler(ApiError, handle_api_error)
 
+    app.include_router(auth.router, prefix=API_PREFIX)
     app.include_router(tools.router, prefix=API_PREFIX)
     app.include_router(agents.router, prefix=API_PREFIX)
     app.include_router(runs.router, prefix=API_PREFIX)

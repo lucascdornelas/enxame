@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import AsyncIterator
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Annotated
 
@@ -18,14 +19,42 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from enxame.adapters.redis_bus import RedisEventBus
 from enxame.api.errors import ApiError
+from enxame.config import Settings, get_settings
 from enxame.db.base import get_session_factory
-from enxame.db.repositories import WorkspaceRepository
+from enxame.db.repositories import (
+    UserRepository,
+    WorkspaceMembershipRepository,
+    WorkspaceRepository,
+)
 from enxame.domain.models import (
     DEFAULT_WORKSPACE_ID,
     DEFAULT_WORKSPACE_SLUG,
+    User,
     Workspace,
+    WorkspaceRole,
     WorkspaceStatus,
 )
+from enxame.security.auth import (
+    InvalidTokenError,
+    TokenExpiredError,
+    decode_access_token,
+)
+
+DEV_USER_ID = uuid.UUID("00000000-0000-0000-0000-000000000001")
+DEV_USER = User(
+    id=DEV_USER_ID,
+    email="admin@enxame.local",
+    name="Development Admin",
+    created_at=datetime.fromtimestamp(0, UTC),
+)
+
+
+@dataclass(frozen=True)
+class CurrentMember:
+    user: User
+    workspace: Workspace
+    role: WorkspaceRole
+    membership_id: uuid.UUID | None = None
 
 
 async def get_session() -> AsyncIterator[AsyncSession]:
@@ -104,3 +133,111 @@ async def get_current_workspace(
 
 
 WorkspaceDep = Annotated[Workspace, Depends(get_current_workspace)]
+SettingsDep = Annotated[Settings, Depends(get_settings)]
+
+
+async def get_current_user(
+    request: Request,
+    session: SessionDep,
+    settings: SettingsDep,
+    authorization: Annotated[str | None, Header()] = None,
+) -> User:
+    """Extract and validate the current authenticated user from Bearer JWT."""
+    if settings.auth_disabled:
+        request.state.user = DEV_USER
+        return DEV_USER
+
+    if not authorization or not authorization.startswith("Bearer "):
+        raise ApiError(
+            status_code=401,
+            message="Missing or invalid Authorization header",
+            code="not_authenticated",
+        )
+
+    token = authorization.removeprefix("Bearer ").strip()
+    fallback_secrets: list[str] = []
+    if settings.supabase_jwt_secret:
+        fallback_secrets.append(settings.supabase_jwt_secret.get_secret_value())
+
+    try:
+        payload = decode_access_token(
+            token,
+            secret=settings.jwt_secret.get_secret_value(),
+            fallback_secrets=fallback_secrets,
+            algorithms=[settings.jwt_algorithm],
+        )
+    except TokenExpiredError as exc:
+        raise ApiError(
+            status_code=401,
+            message="Access token has expired",
+            code="token_expired",
+        ) from exc
+    except InvalidTokenError as exc:
+        raise ApiError(
+            status_code=401,
+            message=f"Invalid access token: {exc}",
+            code="invalid_token",
+        ) from exc
+
+    user_repo = UserRepository(session)
+    user = await user_repo.get(payload.user_id)
+    if user is None:
+        # If token was signed with a federated/cloud secret (Supabase), JIT provision user
+        if settings.supabase_jwt_secret:
+            user = await user_repo.create(
+                user_id=payload.user_id,
+                email=payload.email,
+            )
+            await session.commit()
+        else:
+            raise ApiError(
+                status_code=401,
+                message="User not found",
+                code="user_not_found",
+            )
+
+    request.state.user = user
+    return user
+
+
+CurrentUserDep = Annotated[User, Depends(get_current_user)]
+
+
+async def get_current_member(
+    request: Request,
+    session: SessionDep,
+    user: CurrentUserDep,
+    workspace: WorkspaceDep,
+    settings: SettingsDep,
+) -> CurrentMember:
+    """Resolve the active membership and role for the user in the active workspace."""
+    if settings.auth_disabled:
+        member = CurrentMember(
+            user=user,
+            workspace=workspace,
+            role=WorkspaceRole.ADMIN,
+        )
+        request.state.member = member
+        return member
+
+    membership_repo = WorkspaceMembershipRepository(session)
+    membership = await membership_repo.get(user.id, workspace.id)
+    if membership is None:
+        raise ApiError(
+            status_code=403,
+            message="User is not a member of this workspace",
+            code="forbidden_workspace_access",
+        )
+
+    member = CurrentMember(
+        user=user,
+        workspace=workspace,
+        role=membership.role,
+        membership_id=membership.id,
+    )
+    request.state.member = member
+    return member
+
+
+CurrentMemberDep = Annotated[CurrentMember, Depends(get_current_member)]
+

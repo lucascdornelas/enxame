@@ -232,6 +232,36 @@ describe("what comes back", () => {
     expect(headerOf(spy, "x-workspace-id")).toBe("ws-explicit-999");
   });
 
+  test("passes explicit authorization header when supplied", async () => {
+    const spy = respondWith();
+
+    await GET(
+      new Request("http://localhost:3000/api/auth/me", {
+        headers: {
+          authorization: "Bearer my-jwt-token",
+        },
+      }),
+      context("auth", "me"),
+    );
+
+    expect(headerOf(spy, "authorization")).toBe("Bearer my-jwt-token");
+  });
+
+  test("forwards authorization from enxame_token cookie", async () => {
+    const spy = respondWith();
+
+    await GET(
+      new Request("http://localhost:3000/api/auth/me", {
+        headers: {
+          cookie: "enxame_token=cookie-token-123; other=val",
+        },
+      }),
+      context("auth", "me"),
+    );
+
+    expect(headerOf(spy, "authorization")).toBe("Bearer cookie-token-123");
+  });
+
   test("omits X-Workspace-ID when no cookie or header is present", async () => {
     const spy = respondWith();
 

@@ -52,6 +52,7 @@ from enxame.domain.models import (
     RunStatus,
     ToolKind,
     TriggerType,
+    WorkspaceRole,
     WorkspaceStatus,
     validate_cron_expression,
     validate_input_schema,
@@ -1429,3 +1430,45 @@ class ThreadAssign(BaseModel):
 class ThreadReplyCreate(BaseModel):
     content: str = Field(min_length=1)
     media_urls: list[str] = Field(default_factory=list)
+
+
+class UserRegisterRequest(BaseModel):
+    email: str = Field(min_length=3)
+    password: str = Field(min_length=6)
+    name: str | None = None
+
+
+class UserLoginRequest(BaseModel):
+    email: str
+    password: str
+
+
+class UserResponse(BaseModel):
+    id: uuid.UUID
+    email: str
+    name: str | None = None
+    avatar_url: str | None = None
+    created_at: datetime
+
+
+class AuthTokenResponse(BaseModel):
+    access_token: str
+    token_type: str = "bearer"
+    user: UserResponse
+
+
+class WorkspaceMembershipSummary(BaseModel):
+    workspace_id: uuid.UUID
+    role: WorkspaceRole
+
+
+class CurrentUserResponse(BaseModel):
+    id: uuid.UUID
+    email: str
+    name: str | None = None
+    avatar_url: str | None = None
+    created_at: datetime
+    active_workspace_id: uuid.UUID | None = None
+    active_role: WorkspaceRole | None = None
+    memberships: list[WorkspaceMembershipSummary] = Field(default_factory=list)
+

@@ -597,5 +597,19 @@
   "templates.close": "Fechar",
   "templates.loading": "Carregando catálogo...",
   "templates.nodes": "Componentes",
-  "templates.connections": "Conexões"
+  "templates.connections": "Conexões",
+  "auth.loginTitle": "Entrar no Enxame",
+  "auth.loginDesc": "Insira suas credenciais para acessar o seu workspace.",
+  "auth.registerTitle": "Criar uma Conta",
+  "auth.registerDesc": "Comece a construir e operar fluxos com agentes de IA.",
+  "auth.email": "Endereço de e-mail",
+  "auth.password": "Senha",
+  "auth.name": "Nome completo (opcional)",
+  "auth.loginAction": "Entrar",
+  "auth.registerAction": "Criar Conta",
+  "auth.submitting": "Autenticando...",
+  "auth.noAccount": "Não tem uma conta? Crie uma agora",
+  "auth.haveAccount": "Já tem uma conta? Entrar",
+  "auth.successLogin": "Autenticado com sucesso. Redirecionando...",
+  "auth.successRegister": "Conta criada com sucesso. Redirecionando..."
 }
