@@ -41,6 +41,7 @@ import {
   channelTypeLabel,
   validateChannelCredentials,
 } from "@/lib/channels";
+import { useCurrentMember } from "@/lib/use-current-member";
 
 interface ChannelsManagerProps {
   initialChannels: Channel[];
@@ -49,6 +50,7 @@ interface ChannelsManagerProps {
 
 export function ChannelsManager({ initialChannels, agents }: ChannelsManagerProps) {
   const { t } = useI18n();
+  const { canDelete, canViewSecrets } = useCurrentMember();
 
   const [channels, setChannels] = useState<Channel[]>(initialChannels);
   const [createOpen, setCreateOpen] = useState(false);
@@ -245,15 +247,17 @@ export function ChannelsManager({ initialChannels, agents }: ChannelsManagerProp
                       </h3>
                     </div>
 
-                    <Button
-                      variant="ghost"
-                      size="icon-sm"
-                      className="text-muted-foreground hover:text-destructive shrink-0"
-                      onClick={() => setDeletingChannel(channel)}
-                      aria-label={t("channels.delete")}
-                    >
-                      <Trash2Icon className="size-4" />
-                    </Button>
+                    {canDelete && (
+                      <Button
+                        variant="ghost"
+                        size="icon-sm"
+                        className="text-muted-foreground hover:text-destructive shrink-0"
+                        onClick={() => setDeletingChannel(channel)}
+                        aria-label={t("channels.delete")}
+                      >
+                        <Trash2Icon className="size-4" />
+                      </Button>
+                    )}
                   </div>
 
                   <div className="space-y-2 text-xs">
@@ -445,6 +449,11 @@ export function ChannelsManager({ initialChannels, agents }: ChannelsManagerProp
             </div>
 
             {/* Dynamic credentials fields by type */}
+            {!canViewSecrets ? (
+              <div className="rounded-lg border border-border/70 bg-muted/30 p-4 text-xs text-muted-foreground">
+                {t("members.restrictedDesc")}
+              </div>
+            ) : (
             <div className="rounded-lg border border-border/70 bg-muted/30 p-4 space-y-3">
               <h4 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
                 Credenciais: {channelTypeLabel(type)}
@@ -615,6 +624,7 @@ export function ChannelsManager({ initialChannels, agents }: ChannelsManagerProp
                 </>
               )}
             </div>
+            )}
 
             {error && <p className="text-xs text-destructive font-medium">{error}</p>}
 

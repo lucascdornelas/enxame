@@ -20,6 +20,7 @@ import {
   isStillIngesting,
   refuseUpload,
 } from "@/lib/knowledge";
+import { useCurrentMember } from "@/lib/use-current-member";
 
 import { BaseForm } from "./base-form";
 
@@ -59,6 +60,7 @@ export function BaseActions({ base }: { base: KnowledgeBase }) {
   const router = useRouter();
   const fieldId = useId();
   const { t, locale } = useI18n();
+  const { canDelete, canEditTopology } = useCurrentMember();
 
   const [editing, setEditing] = useState(false);
   const [open, setOpen] = useState(false);
@@ -223,24 +225,28 @@ export function BaseActions({ base }: { base: KnowledgeBase }) {
           </label>
         </Button>
 
-        <Button
-          type="button"
-          size="sm"
-          variant="outline"
-          onClick={() => setEditing((current) => !current)}
-          aria-expanded={editing}
-        >
-          {editing ? t("common.cancel") : t("common.edit")}
-        </Button>
+        {canEditTopology && (
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            onClick={() => setEditing((current) => !current)}
+            aria-expanded={editing}
+          >
+            {editing ? t("common.cancel") : t("common.edit")}
+          </Button>
+        )}
 
-        <ConfirmButton
-          question={t("knowledge.confirmDeleteBase", { name })}
-          confirmLabel={t("knowledge.deleteBase")}
-          onConfirm={removeBase}
-          disabled={pending}
-        >
-          {t("knowledge.deleteBase")}
-        </ConfirmButton>
+        {canDelete && (
+          <ConfirmButton
+            question={t("knowledge.confirmDeleteBase", { name })}
+            confirmLabel={t("knowledge.deleteBase")}
+            onConfirm={removeBase}
+            disabled={pending}
+          >
+            {t("knowledge.deleteBase")}
+          </ConfirmButton>
+        )}
       </div>
 
       {editing && (

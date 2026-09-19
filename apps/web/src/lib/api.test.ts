@@ -751,6 +751,61 @@ describe("contact memories", () => {
     });
     expect(result).toEqual(replyMsg);
   });
+
+  test("listWorkspaceMembers sends GET to members endpoint", async () => {
+    const members = [{ id: "mem-1", email: "alice@corp.com", role: "admin" }];
+    const spy = respondWith(json(members));
+
+    const result = await api.listWorkspaceMembers("ws-1");
+
+    const [url, init] = spy.mock.calls[0];
+    expect(url).toBe("http://localhost:8000/api/v1/workspaces/ws-1/members");
+    expect(init?.method).toBeUndefined();
+    expect(result).toEqual(members);
+  });
+
+  test("inviteWorkspaceMember sends POST with email and role", async () => {
+    const created = { id: "mem-2", email: "bob@corp.com", role: "builder" };
+    const spy = respondWith(json(created, 201));
+
+    const result = await api.inviteWorkspaceMember("ws-1", {
+      email: "bob@corp.com",
+      role: "builder",
+    });
+
+    const [url, init] = spy.mock.calls[0];
+    expect(url).toBe("http://localhost:8000/api/v1/workspaces/ws-1/members/invite");
+    expect(init?.method).toBe("POST");
+    expect(JSON.parse(init?.body as string)).toEqual({
+      email: "bob@corp.com",
+      role: "builder",
+    });
+    expect(result).toEqual(created);
+  });
+
+  test("updateWorkspaceMemberRole sends PATCH with role", async () => {
+    const updated = { id: "mem-2", email: "bob@corp.com", role: "operator" };
+    const spy = respondWith(json(updated));
+
+    const result = await api.updateWorkspaceMemberRole("ws-1", "mem-2", "operator");
+
+    const [url, init] = spy.mock.calls[0];
+    expect(url).toBe("http://localhost:8000/api/v1/workspaces/ws-1/members/mem-2");
+    expect(init?.method).toBe("PATCH");
+    expect(JSON.parse(init?.body as string)).toEqual({ role: "operator" });
+    expect(result).toEqual(updated);
+  });
+
+  test("deleteWorkspaceMember sends DELETE to member resource", async () => {
+    const spy = respondWith(new Response(null, { status: 204 }));
+
+    const result = await api.deleteWorkspaceMember("ws-1", "mem-2");
+
+    const [url, init] = spy.mock.calls[0];
+    expect(url).toBe("http://localhost:8000/api/v1/workspaces/ws-1/members/mem-2");
+    expect(init?.method).toBe("DELETE");
+    expect(result).toBeUndefined();
+  });
 });
 
 describe("run statuses", () => {

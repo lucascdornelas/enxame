@@ -19,6 +19,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { useI18n } from "@/i18n/context";
 import { describeFailure } from "@/i18n/errors";
 import { api, type Agent, type ProviderCatalogue, type SubagentEntry } from "@/lib/api";
+import { useCurrentMember } from "@/lib/use-current-member";
 import {
   MAX_SUBAGENTS,
   aliasFromName,
@@ -121,6 +122,7 @@ function AgentDraft({
   const router = useRouter();
   const fieldId = useId();
   const { t } = useI18n();
+  const { canEditTopology } = useCurrentMember();
 
   // Seeded from the agent when there is one, and from this deployment's defaults when there
   // is not. The provider and model of an agent being edited are what it *has*, not what a new
@@ -290,6 +292,7 @@ function AgentDraft({
               value={objective}
               onChange={(event) => setObjective(event.target.value)}
               rows={4}
+              disabled={!canEditTopology || pending}
               required
             />
           </div>
