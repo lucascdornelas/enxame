@@ -1472,3 +1472,47 @@ class CurrentUserResponse(BaseModel):
     active_role: WorkspaceRole | None = None
     memberships: list[WorkspaceMembershipSummary] = Field(default_factory=list)
 
+
+class WorkspaceMemberResponse(BaseModel):
+    id: uuid.UUID
+    user_id: uuid.UUID
+    workspace_id: uuid.UUID
+    role: WorkspaceRole
+    name: str | None = None
+    email: str
+    avatar_url: str | None = None
+    created_at: datetime
+    updated_at: datetime | None = None
+
+
+class WorkspaceMemberInviteRequest(BaseModel):
+    email: str
+    role: WorkspaceRole = WorkspaceRole.VIEWER
+
+
+class WorkspaceMemberUpdateRequest(BaseModel):
+    role: WorkspaceRole
+
+
+class SocialAuthRequest(BaseModel):
+    provider: Literal["google", "github", "supabase", "firebase", "local"]
+    token: str | None = None
+    code: str | None = None
+    redirect_uri: str | None = None
+    email: str | None = None
+    name: str | None = None
+    avatar_url: str | None = None
+    workspace_id: uuid.UUID | None = None
+
+
+class AuthProviderConfigResponse(BaseModel):
+    provider: str
+    auth_disabled: bool
+    google_enabled: bool
+    google_client_id: str | None = None
+    github_enabled: bool
+    github_client_id: str | None = None
+    supabase_enabled: bool
+
+
+

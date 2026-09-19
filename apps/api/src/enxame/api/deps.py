@@ -96,8 +96,9 @@ async def get_current_workspace(
     session: SessionDep,
     x_workspace_id: Annotated[str | None, Header(alias="X-Workspace-ID")] = None,
 ) -> Workspace:
-    """Resolve the active workspace from header or fall back to default."""
-    if not x_workspace_id or x_workspace_id.strip() == "":
+    """Resolve the active workspace from path param, header or fall back to default."""
+    target = request.path_params.get("workspace_id") or x_workspace_id
+    if not target or target.strip() == "":
         ws = Workspace(
             id=DEFAULT_WORKSPACE_ID,
             slug=DEFAULT_WORKSPACE_SLUG,
@@ -111,15 +112,15 @@ async def get_current_workspace(
 
     repo = WorkspaceRepository(session)
     try:
-        ws_id = uuid.UUID(x_workspace_id)
+        ws_id = uuid.UUID(target)
         ws = await repo.get(ws_id)
     except ValueError:
-        ws = await repo.get_by_slug(x_workspace_id)
+        ws = await repo.get_by_slug(target)
 
     if ws is None:
         raise ApiError(
             status_code=404,
-            message=f"Workspace '{x_workspace_id}' not found",
+            message=f"Workspace '{target}' not found",
             code="workspace_not_found",
         )
     if ws.status == WorkspaceStatus.SUSPENDED:

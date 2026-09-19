@@ -2121,6 +2121,22 @@ class UserRepository:
         res = await self._session.execute(stmt)
         return [to_user(r) for r in res.scalars().all()]
 
+    async def update(
+        self,
+        user_id: uuid.UUID,
+        name: str | None = None,
+        avatar_url: str | None = None,
+    ) -> User | None:
+        row = await self._session.get(UserRow, user_id)
+        if not isinstance(row, UserRow):
+            return None
+        if name is not None:
+            row.name = name
+        if avatar_url is not None:
+            row.avatar_url = avatar_url
+        await self._session.flush()
+        return to_user(row)
+
 
 class WorkspaceMembershipRepository:
     def __init__(self, session: AsyncSession) -> None:
@@ -2173,6 +2189,43 @@ class WorkspaceMembershipRepository:
         ).order_by(WorkspaceMembershipRow.created_at.asc())
         res = await self._session.execute(stmt)
         return [to_membership(r) for r in res.scalars().all()]
+
+    async def list_for_workspace_with_users(
+        self, workspace_id: uuid.UUID
+    ) -> list[tuple[WorkspaceMembership, User]]:
+        stmt = (
+            select(WorkspaceMembershipRow, UserRow)
+            .join(UserRow, WorkspaceMembershipRow.user_id == UserRow.id)
+            .where(WorkspaceMembershipRow.workspace_id == workspace_id)
+            .order_by(WorkspaceMembershipRow.created_at.asc())
+        )
+        res = await self._session.execute(stmt)
+        return [(to_membership(m), to_user(u)) for m, u in res.all()]
+
+    async def get_with_user(
+        self, membership_id: uuid.UUID, workspace_id: uuid.UUID | None = None
+    ) -> tuple[WorkspaceMembership, User] | None:
+        stmt = (
+            select(WorkspaceMembershipRow, UserRow)
+            .join(UserRow, WorkspaceMembershipRow.user_id == UserRow.id)
+            .where(WorkspaceMembershipRow.id == membership_id)
+        )
+        if workspace_id is not None:
+            stmt = stmt.where(WorkspaceMembershipRow.workspace_id == workspace_id)
+        res = await self._session.execute(stmt)
+        row = res.first()
+        if not row:
+            return None
+        m, u = row
+        return (to_membership(m), to_user(u))
+
+    async def count_admins(self, workspace_id: uuid.UUID) -> int:
+        stmt = select(func.count(WorkspaceMembershipRow.id)).where(
+            WorkspaceMembershipRow.workspace_id == workspace_id,
+            WorkspaceMembershipRow.role == WorkspaceRole.ADMIN.value,
+        )
+        res = await self._session.execute(stmt)
+        return int(res.scalar() or 0)
 
     async def update_role(
         self, membership_id: uuid.UUID, role: WorkspaceRole

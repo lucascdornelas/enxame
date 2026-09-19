@@ -1,9 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   clearStoredToken,
+  getAuthConfig,
   getCurrentUser,
   getStoredToken,
   loginUser,
+  loginWithSocial,
   registerUser,
   setStoredToken,
 } from "./auth";
@@ -151,6 +153,75 @@ describe("client auth session management", () => {
         headers: expect.objectContaining({
           Authorization: "Bearer valid-token-789",
         }),
+      })
+    );
+  });
+
+  it("loginWithSocial makes POST /api/auth/social and stores token", async () => {
+    const mockResponse = {
+      access_token: "social-token-999",
+      token_type: "bearer",
+      user: {
+        id: "00000000-0000-0000-0000-000000000003",
+        email: "social@enxame.ai",
+        name: "Social User",
+        avatar_url: "https://avatar.example.com/user.png",
+        created_at: new Date().toISOString(),
+      },
+    };
+
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: async () => mockResponse,
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const result = await loginWithSocial({
+      provider: "google",
+      code: "google-code-123",
+    });
+
+    expect(result.access_token).toBe("social-token-999");
+    expect(getStoredToken()).toBe("social-token-999");
+    expect(fetchMock).toHaveBeenCalledWith(
+      expect.stringContaining("/auth/social"),
+      expect.objectContaining({
+        method: "POST",
+        body: JSON.stringify({
+          provider: "google",
+          code: "google-code-123",
+        }),
+      })
+    );
+  });
+
+  it("getAuthConfig makes GET /api/auth/config", async () => {
+    const mockConfig = {
+      provider: "local",
+      auth_disabled: false,
+      google_enabled: true,
+      google_client_id: "google-id.apps.googleusercontent.com",
+      github_enabled: true,
+      github_client_id: "gh-client-id",
+      supabase_enabled: false,
+    };
+
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: async () => mockConfig,
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const config = await getAuthConfig();
+    expect(config.google_enabled).toBe(true);
+    expect(config.google_client_id).toBe("google-id.apps.googleusercontent.com");
+    expect(config.github_enabled).toBe(true);
+    expect(fetchMock).toHaveBeenCalledWith(
+      expect.stringContaining("/auth/config"),
+      expect.objectContaining({
+        method: "GET",
       })
     );
   });

@@ -39,6 +39,27 @@ export type CurrentUserResponse = {
   memberships: WorkspaceMembershipSummary[];
 };
 
+export type SocialAuthRequest = {
+  provider: "google" | "github" | "supabase" | "firebase" | "local";
+  token?: string | null;
+  code?: string | null;
+  redirect_uri?: string | null;
+  email?: string | null;
+  name?: string | null;
+  avatar_url?: string | null;
+  workspace_id?: string | null;
+};
+
+export type AuthProviderConfig = {
+  provider: string;
+  auth_disabled: boolean;
+  google_enabled: boolean;
+  google_client_id?: string | null;
+  github_enabled: boolean;
+  github_client_id?: string | null;
+  supabase_enabled: boolean;
+};
+
 export function getStoredToken(): string | null {
   if (typeof window === "undefined") return null;
   try {
@@ -161,6 +182,56 @@ export async function getCurrentUser(token?: string): Promise<CurrentUserRespons
   }
 
   return (await response.json()) as CurrentUserResponse;
+}
+
+export async function loginWithSocial(
+  payload: SocialAuthRequest
+): Promise<AuthTokenResponse> {
+  const base = apiBase();
+  const response = await fetch(`${base}/auth/social`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(payload),
+    cache: "no-store",
+  });
+
+  if (!response.ok) {
+    let errCode: string | undefined;
+    let errMsg = `HTTP ${response.status}`;
+    try {
+      const data = await response.json();
+      errMsg = data.message || data.detail || errMsg;
+      errCode = data.code;
+    } catch {
+      // Ignored
+    }
+    throw new ApiError(response.status, errMsg, errCode);
+  }
+
+  const data = (await response.json()) as AuthTokenResponse;
+  setStoredToken(data.access_token);
+  return data;
+}
+
+export async function getAuthConfig(): Promise<AuthProviderConfig> {
+  const base = apiBase();
+  const response = await fetch(`${base}/auth/config`, {
+    method: "GET",
+    headers: { "content-type": "application/json" },
+    cache: "no-store",
+  });
+
+  if (!response.ok) {
+    return {
+      provider: "local",
+      auth_disabled: true,
+      google_enabled: false,
+      github_enabled: false,
+      supabase_enabled: false,
+    };
+  }
+
+  return (await response.json()) as AuthProviderConfig;
 }
 
 export function logoutUser(): void {

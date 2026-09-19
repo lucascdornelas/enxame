@@ -8,9 +8,12 @@ from fastapi import APIRouter, Response, status
 from sqlalchemy.exc import IntegrityError
 
 from enxame.api.deps import (
+    DEV_USER,
+    RequireAdminDep,
     RequireBuilderDep,
     RequireViewerDep,
     SessionDep,
+    SettingsDep,
     WorkspaceDep,
 )
 from enxame.api.errors import ApiError, ErrorCode
@@ -18,13 +21,21 @@ from enxame.api.schemas import (
     BlueprintImportRequest,
     BlueprintImportResponse,
     WorkspaceCreate,
+    WorkspaceMemberInviteRequest,
+    WorkspaceMemberResponse,
+    WorkspaceMemberUpdateRequest,
     WorkspaceResponse,
 )
 from enxame.blueprints.catalog import (
     TemplateNotFoundError,
     get_official_template,
 )
-from enxame.db.repositories import WorkspaceRepository
+from enxame.db.repositories import (
+    UserRepository,
+    WorkspaceMembershipRepository,
+    WorkspaceRepository,
+)
+from enxame.domain.models import WorkspaceRole
 from enxame.services.blueprint_exporter import (
     export_workspace_to_blueprint,
     serialize_blueprint_to_yaml,
@@ -153,6 +164,195 @@ async def import_workspace_blueprint(
         channels_created=result.channels_created,
         agent_ids=result.agent_ids,
     )
+
+
+@router.get("/{workspace_id}/members", response_model=list[WorkspaceMemberResponse])
+async def list_workspace_members(
+    workspace: WorkspaceDep,
+    session: SessionDep,
+    settings: SettingsDep,
+    _auth: RequireViewerDep,
+) -> list[WorkspaceMemberResponse]:
+    """List active members of the workspace with their name, email, and role."""
+    mem_repo = WorkspaceMembershipRepository(session)
+    items = await mem_repo.list_for_workspace_with_users(workspace.id)
+    if not items and settings.auth_disabled:
+        return [
+            WorkspaceMemberResponse(
+                id=uuid.UUID("00000000-0000-0000-0000-000000000001"),
+                user_id=DEV_USER.id,
+                workspace_id=workspace.id,
+                role=WorkspaceRole.ADMIN,
+                name=DEV_USER.name,
+                email=DEV_USER.email,
+                avatar_url=DEV_USER.avatar_url,
+                created_at=DEV_USER.created_at,
+            )
+        ]
+    return [
+        WorkspaceMemberResponse(
+            id=m.id,
+            user_id=u.id,
+            workspace_id=m.workspace_id,
+            role=m.role,
+            name=u.name,
+            email=u.email,
+            avatar_url=u.avatar_url,
+            created_at=m.created_at,
+            updated_at=m.updated_at,
+        )
+        for m, u in items
+    ]
+
+
+@router.post(
+    "/{workspace_id}/members/invite",
+    response_model=WorkspaceMemberResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+async def invite_workspace_member(
+    body: WorkspaceMemberInviteRequest,
+    workspace: WorkspaceDep,
+    session: SessionDep,
+    _auth: RequireAdminDep,
+) -> WorkspaceMemberResponse:
+    """Invite a user by email to the workspace with an initial role."""
+    clean_email = body.email.strip().lower()
+    if not clean_email or "@" not in clean_email:
+        raise ApiError(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            code=ErrorCode.MEMBER_INVALID,
+            message="Valid email address is required",
+        )
+
+    user_repo = UserRepository(session)
+    mem_repo = WorkspaceMembershipRepository(session)
+
+    user = await user_repo.get_by_email(clean_email)
+    if user is None:
+        name_hint = clean_email.split("@")[0].replace(".", " ").replace("_", " ").title()
+        user = await user_repo.create(email=clean_email, name=name_hint)
+
+    existing_mem = await mem_repo.get(user.id, workspace.id)
+    if existing_mem is not None:
+        raise ApiError(
+            status_code=status.HTTP_409_CONFLICT,
+            code=ErrorCode.MEMBER_ALREADY_EXISTS,
+            message="User is already a member of this workspace",
+        )
+
+    membership = await mem_repo.create(
+        user_id=user.id,
+        workspace_id=workspace.id,
+        role=body.role,
+    )
+    await session.commit()
+
+    return WorkspaceMemberResponse(
+        id=membership.id,
+        user_id=user.id,
+        workspace_id=workspace.id,
+        role=membership.role,
+        name=user.name,
+        email=user.email,
+        avatar_url=user.avatar_url,
+        created_at=membership.created_at,
+        updated_at=membership.updated_at,
+    )
+
+
+@router.patch(
+    "/{workspace_id}/members/{member_id}",
+    response_model=WorkspaceMemberResponse,
+)
+async def update_workspace_member_role(
+    member_id: uuid.UUID,
+    body: WorkspaceMemberUpdateRequest,
+    workspace: WorkspaceDep,
+    session: SessionDep,
+    _auth: RequireAdminDep,
+) -> WorkspaceMemberResponse:
+    """Update a workspace member's role (admin only). Protects last admin from demotion."""
+    mem_repo = WorkspaceMembershipRepository(session)
+    pair = await mem_repo.get_with_user(member_id, workspace_id=workspace.id)
+    if pair is None:
+        raise ApiError(
+            status_code=status.HTTP_404_NOT_FOUND,
+            code=ErrorCode.MEMBER_NOT_FOUND,
+            message="Workspace member not found",
+        )
+    membership, user = pair
+
+    if membership.role == WorkspaceRole.ADMIN and body.role != WorkspaceRole.ADMIN:
+        admin_count = await mem_repo.count_admins(workspace.id)
+        if admin_count <= 1:
+            raise ApiError(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                code=ErrorCode.CANNOT_REMOVE_LAST_ADMIN,
+                message="Cannot remove or demote the last administrator of the workspace",
+            )
+
+    updated_membership = await mem_repo.update_role(member_id, body.role)
+    if updated_membership is None:
+        raise ApiError(
+            status_code=status.HTTP_404_NOT_FOUND,
+            code=ErrorCode.MEMBER_NOT_FOUND,
+            message="Workspace member not found",
+        )
+    await session.commit()
+
+    return WorkspaceMemberResponse(
+        id=updated_membership.id,
+        user_id=user.id,
+        workspace_id=workspace.id,
+        role=updated_membership.role,
+        name=user.name,
+        email=user.email,
+        avatar_url=user.avatar_url,
+        created_at=updated_membership.created_at,
+        updated_at=updated_membership.updated_at,
+    )
+
+
+@router.delete(
+    "/{workspace_id}/members/{member_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+)
+async def delete_workspace_member(
+    member_id: uuid.UUID,
+    workspace: WorkspaceDep,
+    session: SessionDep,
+    _auth: RequireAdminDep,
+) -> Response:
+    """Revoke a member's access to the workspace (admin only). Protects last admin from removal."""
+    mem_repo = WorkspaceMembershipRepository(session)
+    pair = await mem_repo.get_with_user(member_id, workspace_id=workspace.id)
+    if pair is None:
+        raise ApiError(
+            status_code=status.HTTP_404_NOT_FOUND,
+            code=ErrorCode.MEMBER_NOT_FOUND,
+            message="Workspace member not found",
+        )
+    membership, _user = pair
+
+    if membership.role == WorkspaceRole.ADMIN:
+        admin_count = await mem_repo.count_admins(workspace.id)
+        if admin_count <= 1:
+            raise ApiError(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                code=ErrorCode.CANNOT_REMOVE_LAST_ADMIN,
+                message="Cannot remove the last administrator of the workspace",
+            )
+
+    deleted = await mem_repo.delete(member_id)
+    if not deleted:
+        raise ApiError(
+            status_code=status.HTTP_404_NOT_FOUND,
+            code=ErrorCode.MEMBER_NOT_FOUND,
+            message="Workspace member not found",
+        )
+    await session.commit()
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 @router.get("/{id_or_slug}", response_model=WorkspaceResponse)

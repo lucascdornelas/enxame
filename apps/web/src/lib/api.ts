@@ -512,6 +512,30 @@ export interface WorkspaceCreate {
   slug: string;
 }
 
+export type WorkspaceRole = "admin" | "builder" | "operator" | "viewer";
+
+export interface WorkspaceMember {
+  id: string;
+  user_id: string;
+  workspace_id: string;
+  role: WorkspaceRole;
+  name?: string | null;
+  email: string;
+  avatar_url?: string | null;
+  created_at: string;
+  updated_at?: string | null;
+}
+
+export interface WorkspaceMemberInvite {
+  email: string;
+  role?: WorkspaceRole;
+}
+
+export interface WorkspaceMemberUpdate {
+  role: WorkspaceRole;
+}
+
+
 export type ChannelType = "whatsapp" | "telegram" | "zendesk" | "intercom";
 export type ChannelMode = "autonomous" | "draft_internal_note";
 export type ChannelStatus = "active" | "paused";
@@ -1163,6 +1187,29 @@ export const api = {
       method: "POST",
       body: JSON.stringify(body),
     }),
+  listWorkspaceMembers: (workspaceId: string) =>
+    request<WorkspaceMember[]>(`/workspaces/${encodeURIComponent(workspaceId)}/members`),
+  inviteWorkspaceMember: (workspaceId: string, body: WorkspaceMemberInvite) =>
+    request<WorkspaceMember>(`/workspaces/${encodeURIComponent(workspaceId)}/members/invite`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  updateWorkspaceMemberRole: (workspaceId: string, memberId: string, role: WorkspaceRole) =>
+    request<WorkspaceMember>(
+      `/workspaces/${encodeURIComponent(workspaceId)}/members/${encodeURIComponent(memberId)}`,
+      {
+        method: "PATCH",
+        body: JSON.stringify({ role }),
+      },
+    ),
+  deleteWorkspaceMember: (workspaceId: string, memberId: string) =>
+    request<void>(
+      `/workspaces/${encodeURIComponent(workspaceId)}/members/${encodeURIComponent(memberId)}`,
+      {
+        method: "DELETE",
+      },
+    ),
+
 
   // Channels
   listChannels: () =>

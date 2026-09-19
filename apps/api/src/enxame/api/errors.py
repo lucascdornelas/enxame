@@ -168,6 +168,13 @@ class ErrorCode(StrEnum):
     INSUFFICIENT_PERMISSIONS = "insufficient_permissions"
     FORBIDDEN_WORKSPACE_ACCESS = "forbidden_workspace_access"
 
+    # --- members ------------------------------------------------------------------
+    MEMBER_NOT_FOUND = "member_not_found"
+    MEMBER_ALREADY_EXISTS = "member_already_exists"
+    MEMBER_INVALID = "member_invalid"
+    CANNOT_REMOVE_LAST_ADMIN = "cannot_remove_last_admin"
+
+
 
 class ApiError(Exception):
     """A refusal with a status, a code and a sentence.

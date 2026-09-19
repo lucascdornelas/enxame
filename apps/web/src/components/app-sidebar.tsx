@@ -2,6 +2,7 @@
 
 import {
   BoxesIcon,
+  LockIcon,
   MenuIcon,
   XIcon,
 } from "lucide-react";
@@ -19,7 +20,8 @@ import { ThemeSwitcher } from "@/theme/switcher";
 import type { Theme } from "@/theme/theme";
 
 import { WorkspaceSwitcher } from "@/components/workspace-switcher";
-import { isRouteActive, SIDEBAR_GROUPS } from "./app-sidebar-nav";
+import { useCurrentMember } from "@/lib/use-current-member";
+import { getSidebarGroupsForRole, isRoleAllowed, isRouteActive } from "./app-sidebar-nav";
 
 interface AppSidebarProps {
   locale: Locale;
@@ -30,6 +32,8 @@ interface AppSidebarProps {
 export function AppSidebar({ locale, theme, dictionary }: AppSidebarProps) {
   const pathname = usePathname() || "/";
   const [mobileOpen, setMobileOpen] = useState(false);
+  const { role, user } = useCurrentMember();
+  const groups = getSidebarGroupsForRole(role);
 
   const navContent = (onNavigate?: () => void) => (
     <div className="flex h-full flex-col justify-between p-4">
@@ -71,7 +75,7 @@ export function AppSidebar({ locale, theme, dictionary }: AppSidebarProps) {
 
         {/* Navigation items grouped by domain */}
         <nav className="space-y-5">
-          {SIDEBAR_GROUPS.map((group) => (
+          {groups.map((group) => (
             <div key={group.key} className="space-y-1.5">
               <h3 className="px-2.5 text-[0.68rem] font-semibold uppercase tracking-wider text-muted-foreground/70">
                 {t(dictionary, group.titleKey)}
@@ -80,6 +84,24 @@ export function AppSidebar({ locale, theme, dictionary }: AppSidebarProps) {
                 {group.items.map((item) => {
                   const active = isRouteActive(item.href, pathname);
                   const Icon = item.icon;
+                  const isRestricted = !isRoleAllowed(role, item.minRole);
+
+                  if (isRestricted && role === "operator") {
+                    return (
+                      <div
+                        key={item.href}
+                        className="flex items-center justify-between gap-2.5 rounded-md px-2.5 py-1.5 text-sm text-muted-foreground/50 cursor-not-allowed select-none"
+                        title={t(dictionary, "members.restricted")}
+                      >
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <Icon className="size-4 shrink-0 text-muted-foreground/40" />
+                          <span className="truncate">{t(dictionary, item.labelKey)}</span>
+                        </div>
+                        <LockIcon className="size-3 shrink-0 text-muted-foreground/40" />
+                      </div>
+                    );
+                  }
+
                   return (
                     <Link
                       key={item.href}
@@ -103,8 +125,26 @@ export function AppSidebar({ locale, theme, dictionary }: AppSidebarProps) {
         </nav>
       </div>
 
-      {/* Footer controls: theme and language */}
+      {/* Footer controls: user info, theme and language */}
       <div className="mt-auto border-t border-border/50 pt-3 space-y-2">
+        {role && (
+          <div className="px-2 py-1 flex items-center justify-between gap-2 rounded bg-muted/40 text-xs">
+            <span className="truncate font-mono text-[0.7rem] text-muted-foreground">
+              {user?.email || "user"}
+            </span>
+            <span
+              className={cn(
+                "rounded px-1.5 py-0.2 text-[0.65rem] font-mono font-semibold uppercase tracking-wider shrink-0",
+                role === "admin" && "bg-red-500/15 text-red-700 dark:text-red-400",
+                role === "builder" && "bg-blue-500/15 text-blue-700 dark:text-blue-400",
+                role === "operator" && "bg-emerald-500/15 text-emerald-700 dark:text-emerald-400",
+                role === "viewer" && "bg-zinc-500/15 text-zinc-700 dark:text-zinc-400",
+              )}
+            >
+              {role}
+            </span>
+          </div>
+        )}
         <div className="px-2">
           <ThemeSwitcher theme={theme} dictionary={dictionary} />
         </div>

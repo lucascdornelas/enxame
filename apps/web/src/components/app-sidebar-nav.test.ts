@@ -1,16 +1,18 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  getSidebarGroupsForRole,
+  isRoleAllowed,
   isRouteActive,
   SIDEBAR_GROUPS,
   type SidebarItem,
 } from "./app-sidebar-nav";
 
 describe("Sidebar navigation logic", () => {
-  it("defines 4 logical groups covering the product domains", () => {
-    expect(SIDEBAR_GROUPS).toHaveLength(4);
+  it("defines 5 logical groups covering the product domains", () => {
+    expect(SIDEBAR_GROUPS).toHaveLength(5);
     const groupKeys = SIDEBAR_GROUPS.map((g) => g.key);
-    expect(groupKeys).toEqual(["overview", "service", "automation", "solutions"]);
+    expect(groupKeys).toEqual(["overview", "service", "automation", "solutions", "settings"]);
   });
 
   it("includes all main operational routes across groups", () => {
@@ -27,6 +29,24 @@ describe("Sidebar navigation logic", () => {
     expect(hrefs).toContain("/triggers");
     expect(hrefs).toContain("/knowledge-bases");
     expect(hrefs).toContain("/templates");
+    expect(hrefs).toContain("/settings/members");
+  });
+
+  it("prioritizes service group at the top for operators", () => {
+    const operatorGroups = getSidebarGroupsForRole("operator");
+    expect(operatorGroups[0].key).toBe("service");
+  });
+
+  it("checks role allowances based on RBAC hierarchy", () => {
+    expect(isRoleAllowed("admin", "admin")).toBe(true);
+    expect(isRoleAllowed("builder", "admin")).toBe(false);
+    expect(isRoleAllowed("builder", "builder")).toBe(true);
+    expect(isRoleAllowed("operator", "builder")).toBe(false);
+    expect(isRoleAllowed("operator", "operator")).toBe(true);
+    expect(isRoleAllowed("viewer", "operator")).toBe(false);
+    expect(isRoleAllowed("viewer", "viewer")).toBe(true);
+    expect(isRoleAllowed(null, "viewer")).toBe(false);
+    expect(isRoleAllowed("viewer", undefined)).toBe(true);
   });
 
   describe("isRouteActive", () => {

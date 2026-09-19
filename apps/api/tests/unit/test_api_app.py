@@ -135,6 +135,8 @@ def test_the_routes_are_published_under_the_versioned_prefix(api: ModuleType) ->
         "/api/v1/auth/register",
         "/api/v1/auth/login",
         "/api/v1/auth/me",
+        "/api/v1/auth/config",
+        "/api/v1/auth/social",
         "/api/v1/tools",
         "/api/v1/tools/{tool_id}",
         "/api/v1/tools/{tool_id}/test",
@@ -170,6 +172,9 @@ def test_the_routes_are_published_under_the_versioned_prefix(api: ModuleType) ->
         "/api/v1/workspaces/current",
         "/api/v1/workspaces/export-blueprint",
         "/api/v1/workspaces/import-blueprint",
+        "/api/v1/workspaces/{workspace_id}/members",
+        "/api/v1/workspaces/{workspace_id}/members/invite",
+        "/api/v1/workspaces/{workspace_id}/members/{member_id}",
         "/api/v1/workspaces/{id_or_slug}",
         "/api/v1/blueprints/templates",
         "/api/v1/blueprints/templates/{slug}",
@@ -229,6 +234,9 @@ def test_the_routes_are_published_under_the_versioned_prefix(api: ModuleType) ->
     assert set(paths["/api/v1/workspaces/current"]) == {"get"}
     assert set(paths["/api/v1/workspaces/export-blueprint"]) == {"get"}
     assert set(paths["/api/v1/workspaces/import-blueprint"]) == {"post"}
+    assert set(paths["/api/v1/workspaces/{workspace_id}/members"]) == {"get"}
+    assert set(paths["/api/v1/workspaces/{workspace_id}/members/invite"]) == {"post"}
+    assert set(paths["/api/v1/workspaces/{workspace_id}/members/{member_id}"]) == {"patch", "delete"}
     assert set(paths["/api/v1/workspaces/{id_or_slug}"]) == {"get"}
     assert set(paths["/api/v1/blueprints/templates"]) == {"get"}
     assert set(paths["/api/v1/blueprints/templates/{slug}"]) == {"get"}

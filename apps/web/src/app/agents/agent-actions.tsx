@@ -10,6 +10,7 @@ import { useI18n } from "@/i18n/context";
 import { describeFailure } from "@/i18n/errors";
 import { api, type Agent, type ProviderCatalogue } from "@/lib/api";
 import { failureFrom } from "@/lib/forms";
+import { useCurrentMember } from "@/lib/use-current-member";
 
 import { AgentForm } from "./agent-form";
 
