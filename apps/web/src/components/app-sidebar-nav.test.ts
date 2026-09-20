@@ -28,8 +28,18 @@ describe("Sidebar navigation logic", () => {
     expect(hrefs).toContain("/tools");
     expect(hrefs).toContain("/triggers");
     expect(hrefs).toContain("/knowledge-bases");
+    expect(hrefs).toContain("/architect");
     expect(hrefs).toContain("/templates");
     expect(hrefs).toContain("/settings/members");
+  });
+
+  it("includes /architect under solutions restricted to builder", () => {
+    const solutionsGroup = SIDEBAR_GROUPS.find((g) => g.key === "solutions");
+    expect(solutionsGroup).toBeDefined();
+    const architectItem = solutionsGroup?.items.find((item) => item.href === "/architect");
+    expect(architectItem).toBeDefined();
+    expect(architectItem?.labelKey).toBe("nav.architect");
+    expect(architectItem?.minRole).toBe("builder");
   });
 
   it("prioritizes service group at the top for operators", () => {

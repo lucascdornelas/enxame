@@ -11,6 +11,7 @@ import {
   TrendingUpIcon,
   UsersIcon,
 } from "lucide-react";
+import Link from "next/link";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -124,26 +125,40 @@ export function TemplateCard({
         )}
       </CardContent>
 
-      <CardFooter className="gap-2 pt-0 border-t pt-3">
+      <CardFooter className="flex-col gap-2 border-t pt-3">
+        <div className="flex w-full gap-2">
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            className="flex-1 text-xs gap-1"
+            onClick={() => onPreview(template)}
+          >
+            <EyeIcon className="size-3.5" />
+            {t("templates.viewDetails")}
+          </Button>
+          <Button
+            type="button"
+            size="sm"
+            className="flex-1 text-xs gap-1"
+            onClick={() => onUse(template)}
+          >
+            <SparklesIcon className="size-3.5" />
+            {t("templates.useTemplate")}
+            <ArrowRightIcon className="size-3" />
+          </Button>
+        </div>
         <Button
           type="button"
-          variant="outline"
+          asChild
+          variant="secondary"
           size="sm"
-          className="flex-1 text-xs gap-1"
-          onClick={() => onPreview(template)}
+          className="w-full text-xs gap-1.5"
         >
-          <EyeIcon className="size-3.5" />
-          {t("templates.viewDetails")}
-        </Button>
-        <Button
-          type="button"
-          size="sm"
-          className="flex-1 text-xs gap-1"
-          onClick={() => onUse(template)}
-        >
-          <SparklesIcon className="size-3.5" />
-          {t("templates.useTemplate")}
-          <ArrowRightIcon className="size-3" />
+          <Link href={`/architect?template=${encodeURIComponent(template.slug)}`}>
+            <SparklesIcon className="size-3.5 text-primary" />
+            {t("templates.customizeWithAi")}
+          </Link>
         </Button>
       </CardFooter>
     </Card>

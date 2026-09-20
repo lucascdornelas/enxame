@@ -139,3 +139,99 @@ export function blueprintToTopology(yamlText: string): Topology {
 
   return { nodes, edges };
 }
+
+export type DetectedVariable = {
+  name: string;
+  description?: string;
+  default?: string;
+  required: boolean;
+  secret: boolean;
+};
+
+/**
+ * Extracts declared variables and discovered ${VAR} placeholders from Blueprint YAML.
+ */
+export function extractVariablesFromYaml(yamlText: string): DetectedVariable[] {
+  if (!yamlText || !yamlText.trim()) return [];
+  const varsMap = new Map<string, DetectedVariable>();
+  let match: RegExpExecArray | null;
+
+  let parsedSuccess = false;
+  // 1. Try structured parse first
+  try {
+    const parsed = YAML.parse(yamlText);
+    if (
+      parsed &&
+      typeof parsed === "object" &&
+      Array.isArray((parsed as { variables?: unknown[] }).variables)
+    ) {
+      parsedSuccess = true;
+      for (const item of (parsed as { variables: unknown[] }).variables) {
+        if (item && typeof item === "object") {
+          const varObj = item as Record<string, unknown>;
+          const name = typeof varObj.name === "string" ? varObj.name.trim() : "";
+          if (!name) continue;
+          varsMap.set(name, {
+            name,
+            description:
+              typeof varObj.description === "string" ? varObj.description.trim() : undefined,
+            default:
+              varObj.default !== undefined && varObj.default !== null
+                ? String(varObj.default).trim()
+                : undefined,
+            required: typeof varObj.required === "boolean" ? varObj.required : true,
+            secret: typeof varObj.secret === "boolean" ? varObj.secret : false,
+          });
+        }
+      }
+    }
+  } catch {
+    // If strict YAML parsing fails, regex fallback below handles it
+  }
+
+  // 2. Regex fallback for declared variable blocks if structured parse didn't find variables
+  if (!parsedSuccess) {
+    const variablesSectionMatch = yamlText.match(
+      /(?:^|\n)variables:\s*\n((?:[ \t]+[^\n]*(?:\n|$))+)/i,
+    );
+    const variablesSection = variablesSectionMatch ? variablesSectionMatch[1] : "";
+    if (variablesSection) {
+      const variableBlockRegex =
+        /-\s+name:\s*["']?([A-Za-z0-9_]+)["']?([\s\S]*?)(?=(?:-\s+name:|\n[a-z_]+:|$))/g;
+      while ((match = variableBlockRegex.exec(variablesSection)) !== null) {
+        const varName = match[1];
+        if (varsMap.has(varName)) continue;
+        const block = match[2] || "";
+
+        const descMatch = block.match(/description:\s*["']?([^"'\n\r]+)["']?/);
+        const defaultMatch = block.match(/default:\s*["']?([^"'\n\r]+)["']?/);
+        const requiredMatch = block.match(/required:\s*(true|false)/i);
+        const secretMatch = block.match(/secret:\s*(true|false)/i);
+
+        varsMap.set(varName, {
+          name: varName,
+          description: descMatch ? descMatch[1].trim() : undefined,
+          default: defaultMatch ? defaultMatch[1].trim() : undefined,
+          required: requiredMatch ? requiredMatch[1].toLowerCase() === "true" : true,
+          secret: secretMatch ? secretMatch[1].toLowerCase() === "true" : false,
+        });
+      }
+    }
+  }
+
+  // 3. Fallback: discover any ${VAR} placeholders that were not in the variables block
+  const placeholderRegex = /\$\{([A-Za-z0-9_]+)\}/g;
+  while ((match = placeholderRegex.exec(yamlText)) !== null) {
+    const varName = match[1];
+    if (!varsMap.has(varName)) {
+      const isSecret = /token|secret|key|auth|password/i.test(varName);
+      varsMap.set(varName, {
+        name: varName,
+        required: true,
+        secret: isSecret,
+      });
+    }
+  }
+
+  return Array.from(varsMap.values());
+}

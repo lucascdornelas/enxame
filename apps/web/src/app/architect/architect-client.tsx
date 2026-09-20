@@ -8,6 +8,7 @@ import {
   api,
   type ArchitectMessage,
   type ArchitectSessionSummary,
+  type TemplateDetail,
 } from "@/lib/api";
 import { useCurrentMember } from "@/lib/use-current-member";
 
@@ -16,22 +17,38 @@ import { ArchitectPreview } from "./architect-preview";
 
 export interface ArchitectClientProps {
   initialSessions?: ArchitectSessionSummary[];
+  initialTemplate?: TemplateDetail | null;
 }
 
-export function ArchitectClient({ initialSessions = [] }: ArchitectClientProps) {
+export function ArchitectClient({
+  initialSessions = [],
+  initialTemplate = null,
+}: ArchitectClientProps) {
   const { t } = useI18n();
   const { isBuilder, loading: memberLoading } = useCurrentMember();
   const [sessions, setSessions] = useState<ArchitectSessionSummary[]>(initialSessions);
   const [activeSessionId, setActiveSessionId] = useState<string | null>(
     initialSessions[0]?.id ?? null,
   );
-  const [messages, setMessages] = useState<ArchitectMessage[]>([]);
+  const [messages, setMessages] = useState<ArchitectMessage[]>(() => {
+    if (initialTemplate) {
+      return [
+        {
+          role: "assistant",
+          content: t("architect.templatePreloaded", { template: initialTemplate.title }),
+        },
+      ];
+    }
+    return [];
+  });
   const [draftYaml, setDraftYaml] = useState<string | null>(
-    initialSessions[0]?.draft_yaml ?? null,
+    initialTemplate?.raw_yaml ?? initialSessions[0]?.draft_yaml ?? null,
   );
   const [activeTab, setActiveTab] = useState<"graph" | "yaml">("graph");
   const [sending, setSending] = useState(false);
-  const [initialLoading, setInitialLoading] = useState(initialSessions.length === 0);
+  const [initialLoading, setInitialLoading] = useState(
+    initialSessions.length === 0 && !initialTemplate,
+  );
 
   const bootstrapped = useRef(false);
 
@@ -51,6 +68,32 @@ export function ArchitectClient({ initialSessions = [] }: ArchitectClientProps) 
     bootstrapped.current = true;
 
     async function init() {
+      if (initialTemplate) {
+        try {
+          const created = await api.createArchitectSession({
+            title: initialTemplate.title,
+          });
+          const patched = await api.patchArchitectSession(created.id, {
+            draft_yaml: initialTemplate.raw_yaml,
+          });
+
+          const preloadedMsg: ArchitectMessage = {
+            role: "assistant",
+            content: t("architect.templatePreloaded", { template: initialTemplate.title }),
+          };
+
+          setSessions((prev) => [patched, ...prev.filter((s) => s.id !== patched.id)]);
+          setActiveSessionId(patched.id);
+          setDraftYaml(patched.draft_yaml);
+          setMessages([preloadedMsg]);
+        } catch {
+          // Graceful fallback to initial sessions
+        } finally {
+          setInitialLoading(false);
+        }
+        return;
+      }
+
       if (initialSessions.length === 0) {
         try {
           const created = await api.createArchitectSession({
@@ -74,7 +117,7 @@ export function ArchitectClient({ initialSessions = [] }: ArchitectClientProps) 
     }
 
     init();
-  }, [hydrateSession, initialSessions, t]);
+  }, [hydrateSession, initialSessions, initialTemplate, t]);
 
   const handleSelectSession = async (id: string) => {
     if (id === activeSessionId) return;

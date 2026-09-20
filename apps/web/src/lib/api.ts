@@ -1208,12 +1208,13 @@ export const api = {
   },
 
   /**
-   * Import a declarative Blueprint YAML or template into the active workspace.
+   * Import a declarative Blueprint YAML or template into the active or target workspace.
    */
-  importBlueprint: (body: BlueprintImportRequest) =>
+  importBlueprint: (body: BlueprintImportRequest, workspaceId?: string) =>
     request<BlueprintImportResult>("/workspaces/import-blueprint", {
       method: "POST",
       body: JSON.stringify(body),
+      headers: workspaceId ? { "X-Workspace-ID": workspaceId } : undefined,
     }),
 
   /**

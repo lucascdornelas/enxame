@@ -530,6 +530,32 @@ describe("contact memories", () => {
     expect(result).toEqual(fakeResult);
   });
 
+  test("importBlueprint forwards explicit workspace ID header when targeting another workspace", async () => {
+    const fakeResult = {
+      workspace_id: "ws-target-99",
+      tools_created: 0,
+      knowledge_bases_created: 0,
+      agents_created: 1,
+      delegations_created: 0,
+      triggers_created: 0,
+      channels_created: 0,
+      agent_ids: { agent: "a-99" },
+    };
+    const spy = respondWith(json(fakeResult, 201));
+
+    await api.importBlueprint(
+      {
+        yaml: "version: '3.0'",
+        variable_values: {},
+      },
+      "ws-target-99",
+    );
+
+    const [, init] = spy.mock.calls[0];
+    const headers = init?.headers as Record<string, string>;
+    expect(headers["X-Workspace-ID"]).toBe("ws-target-99");
+  });
+
   test("listTemplates fetches blueprints/templates with filter query parameters", async () => {
     const fakeTemplates = [
       {

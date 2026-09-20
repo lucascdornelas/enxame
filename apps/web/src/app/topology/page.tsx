@@ -1,4 +1,8 @@
+import { SparklesIcon } from "lucide-react";
+import Link from "next/link";
+
 import { ApiFailure } from "@/components/api-failure";
+import { Button } from "@/components/ui/button";
 import { t } from "@/i18n/dictionaries";
 import { messages } from "@/i18n/server";
 import { api, type Topology } from "@/lib/api";
@@ -30,6 +34,12 @@ export default async function TopologyPage() {
           <p className="mt-1 text-sm text-muted-foreground">{say("topology.intro")}</p>
         </div>
         <div className="flex items-center gap-2">
+          <Button asChild variant="default" size="sm">
+            <Link href="/architect">
+              <SparklesIcon className="size-4 mr-1.5" />
+              {say("topology.designWithAi")}
+            </Link>
+          </Button>
           <ImportBlueprintDialog />
           <ExportBlueprintButton />
         </div>

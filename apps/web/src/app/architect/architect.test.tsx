@@ -11,6 +11,13 @@ import { ArchitectChat } from "./architect-chat";
 import { ArchitectClient } from "./architect-client";
 import { ArchitectPreview } from "./architect-preview";
 
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({
+    push: vi.fn(),
+    refresh: vi.fn(),
+  }),
+}));
+
 vi.mock("@/lib/use-current-member", () => ({
   useCurrentMember: vi.fn(() => ({
     user: { id: "u-1", email: "builder@test.com" },
@@ -184,6 +191,41 @@ describe("ArchitectClient component", () => {
 
     expect(html).toContain("Acesso Restrito");
     expect(html).toContain("Apenas desenvolvedores e administradores podem acessar o Solution Architect.");
+  });
+
+  it("renders with initial template preloaded when initialTemplate is passed", () => {
+    const mockTemplate = {
+      slug: "sdr-qualificacao-agendamento",
+      title: "SDR B2B Autônomo",
+      summary: "Qualifica leads inbound.",
+      category: "Vendas",
+      difficulty: "Intermediário",
+      estimated_setup_time: "5 min",
+      required_integrations: ["HubSpot"],
+      roi_highlight: "ROI 40%",
+      tags: ["vendas"],
+      raw_yaml: `
+version: "3.0"
+agents:
+  - name: sdr-agent
+`,
+      variables: [],
+      blueprint: {},
+      architecture_preview: { nodes: [], edges: [] },
+    };
+
+    const html = renderWithI18n(
+      <ArchitectClient
+        initialSessions={[]}
+        initialTemplate={mockTemplate}
+      />,
+    );
+
+    expect(html).toContain("Solution Architect");
+    expect(html).toContain("SDR B2B Autônomo");
+    expect(html).toContain("Aplicar Estrutura");
+    // Verify Apply Structure is enabled because template YAML is preloaded
+    expect(html).not.toMatch(/<button[^>]*disabled=""[^>]*title="Aplicar Estrutura"/);
   });
 });
 

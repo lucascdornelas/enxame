@@ -4,17 +4,17 @@
 
 **Blocked by:** 03: Interface Web do Solution Architect (Split View Chat + Preview em Tempo Real)
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] Modal de Provisionamento de Solução:
+- [x] Modal de Provisionamento de Solução:
   - Disparado pelo botão "Aplicar Estrutura" no `/architect`.
   - Opções de destino: "Aplicar no Workspace atual" ou "Criar e aplicar em novo Workspace".
   - Identificação de variáveis requeridas no Blueprint com campos para preenchimento de tokens/chaves de API.
   - Execução atômica da importação e redirecionamento para o Workspace provisionado.
-- [ ] Integração de Navegação e Atalhos:
+- [x] Integração de Navegação e Atalhos:
   - Adição de item na Sidebar (`/architect`) no grupo `solutions`, utilizando `SparklesIcon` e protegido com `minRole: "builder"`.
   - Botão de atalho "Projetar com IA" no topo da tela de Topologia (`/topology`).
   - Botão de atalho "Customizar com IA" nos cards da galeria de templates (`/templates`), abrindo o arquiteto com o template pré-carregado no chat.
-- [ ] Dicionários de internacionalização (`en-US.json` e `pt-BR.json`):
+- [x] Dicionários de internacionalização (`en-US.json` e `pt-BR.json`):
   - Traduções de todas as labels, botões, inspirações rápidas e mensagens do Solution Architect.
-- [ ] Testes de integração e UI validando o fluxo de provisionamento, preenchimento de variáveis e regras de navegação por papel.
+- [x] Testes de integração e UI validando o fluxo de provisionamento, preenchimento de variáveis e regras de navegação por papel.

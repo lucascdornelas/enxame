@@ -15,6 +15,8 @@ import { Button } from "@/components/ui/button";
 import { useI18n } from "@/i18n/context";
 import { blueprintToTopology } from "@/lib/architect";
 
+import { ProvisionSolutionDialog } from "./provision-solution-dialog";
+
 export interface ArchitectPreviewProps {
   draftYaml: string | null;
   activeTab: "graph" | "yaml";
@@ -28,6 +30,7 @@ export function ArchitectPreview({
 }: ArchitectPreviewProps) {
   const { t } = useI18n();
   const [copied, setCopied] = useState(false);
+  const [provisionOpen, setProvisionOpen] = useState(false);
 
   const topology = useMemo(() => {
     return blueprintToTopology(draftYaml ?? "");
@@ -127,6 +130,20 @@ export function ArchitectPreview({
             <DownloadIcon className="size-3.5" />
             <span className="hidden sm:inline">{t("architect.exportBlueprint")}</span>
           </Button>
+
+          {/* Apply Structure Button */}
+          <Button
+            type="button"
+            variant="default"
+            size="xs"
+            className="h-7 gap-1.5 text-xs"
+            onClick={() => setProvisionOpen(true)}
+            disabled={!draftYaml}
+            title={t("architect.applyStructure")}
+          >
+            <SparklesIcon className="size-3.5" />
+            <span className="font-medium">{t("architect.applyStructure")}</span>
+          </Button>
         </div>
       </div>
 
@@ -161,6 +178,14 @@ export function ArchitectPreview({
           </div>
         )}
       </div>
+
+      {provisionOpen && (
+        <ProvisionSolutionDialog
+          open={provisionOpen}
+          onOpenChange={setProvisionOpen}
+          draftYaml={draftYaml ?? ""}
+        />
+      )}
     </div>
   );
 }

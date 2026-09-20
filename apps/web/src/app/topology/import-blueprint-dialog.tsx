@@ -20,59 +20,7 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { useI18n } from "@/i18n/context";
 import { api } from "@/lib/api";
-
-type DetectedVariable = {
-  name: string;
-  description?: string;
-  default?: string;
-  required: boolean;
-  secret: boolean;
-};
-
-/**
- * Simple client-side regex extraction to discover declared variables and placeholders.
- */
-function extractVariablesFromYaml(yamlText: string): DetectedVariable[] {
-  const varsMap = new Map<string, DetectedVariable>();
-
-  // 1. Check for variables block in YAML
-  const variableBlockRegex = /-\s+name:\s*["']?([A-Za-z0-9_]+)["']?([\s\S]*?)(?=(?:-\s+name:|\n[a-z_]+:|$))/g;
-  let match: RegExpExecArray | null;
-
-  while ((match = variableBlockRegex.exec(yamlText)) !== null) {
-    const varName = match[1];
-    const block = match[2] || "";
-
-    const descMatch = block.match(/description:\s*["']?([^"'\n\r]+)["']?/);
-    const defaultMatch = block.match(/default:\s*["']?([^"'\n\r]+)["']?/);
-    const requiredMatch = block.match(/required:\s*(true|false)/i);
-    const secretMatch = block.match(/secret:\s*(true|false)/i);
-
-    varsMap.set(varName, {
-      name: varName,
-      description: descMatch ? descMatch[1].trim() : undefined,
-      default: defaultMatch ? defaultMatch[1].trim() : undefined,
-      required: requiredMatch ? requiredMatch[1].toLowerCase() === "true" : true,
-      secret: secretMatch ? secretMatch[1].toLowerCase() === "true" : false,
-    });
-  }
-
-  // 2. Fallback: discover any ${VAR} placeholders that were not in the variables block
-  const placeholderRegex = /\$\{([A-Za-z0-9_]+)\}/g;
-  while ((match = placeholderRegex.exec(yamlText)) !== null) {
-    const varName = match[1];
-    if (!varsMap.has(varName)) {
-      const isSecret = /token|secret|key|auth|password/i.test(varName);
-      varsMap.set(varName, {
-        name: varName,
-        required: true,
-        secret: isSecret,
-      });
-    }
-  }
-
-  return Array.from(varsMap.values());
-}
+import { extractVariablesFromYaml, type DetectedVariable } from "@/lib/architect";
 
 export function ImportBlueprintDialog({
   initialYaml,

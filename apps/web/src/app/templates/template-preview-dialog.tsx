@@ -12,6 +12,7 @@ import {
   ZapIcon,
 } from "lucide-react";
 import { useEffect, useState } from "react";
+import Link from "next/link";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -263,6 +264,17 @@ export function TemplatePreviewDialog({
             onClick={() => onOpenChange(false)}
           >
             {t("templates.close")}
+          </Button>
+          <Button
+            type="button"
+            asChild
+            variant="secondary"
+            className="gap-1.5"
+          >
+            <Link href={`/architect?template=${encodeURIComponent(template.slug)}`}>
+              <SparklesIcon className="size-4 text-primary" />
+              {t("templates.customizeWithAi")}
+            </Link>
           </Button>
           <Button
             type="button"

@@ -7,6 +7,7 @@ import {
   MessagesSquareIcon,
   NetworkIcon,
   RadioIcon,
+  SparklesIcon,
   UserCogIcon,
   UsersIcon,
   WrenchIcon,
@@ -62,6 +63,7 @@ export const SIDEBAR_GROUPS: SidebarGroup[] = [
     key: "solutions",
     titleKey: "nav.group.solutions",
     items: [
+      { href: "/architect", labelKey: "nav.architect", icon: SparklesIcon, minRole: "builder" },
       { href: "/templates", labelKey: "nav.templates", icon: FolderGit2Icon, minRole: "builder" },
     ],
   },
