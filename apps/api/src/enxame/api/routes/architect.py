@@ -21,6 +21,7 @@ from typing import TYPE_CHECKING, Annotated
 from fastapi import APIRouter, Depends, status
 
 from enxame.api.deps import (
+    DEV_USER_ID,
     RequireBuilderDep,
     SessionDep,
     WorkspaceDep,
@@ -103,10 +104,12 @@ async def create_session(
     auth: RequireBuilderDep,
 ) -> ArchitectSessionOut:
     """Start a new design. Empty until the chat endpoint (Ticket 02) writes to it."""
+    # Synthetic in-memory dev user (AUTH_DISABLED=true) does not exist in users table
+    user_id = None if auth.user.id == DEV_USER_ID else auth.user.id
     row = await ArchitectSessionRepository(session).create(
         workspace_id=workspace.id,
         title=payload.title or DEFAULT_ARCHITECT_SESSION_TITLE,
-        user_id=auth.user.id,
+        user_id=user_id,
     )
     await session.commit()
     return _out(row)

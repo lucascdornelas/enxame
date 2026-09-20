@@ -157,7 +157,26 @@ export function ArchitectClient({
   };
 
   const handleSendMessage = async (content: string) => {
-    if (!activeSessionId || sending) return;
+    if (sending) return;
+
+    let targetSessionId = activeSessionId;
+    if (!targetSessionId) {
+      try {
+        const created = await api.createArchitectSession({
+          title: content.slice(0, 40) || t("architect.newSession"),
+        });
+        setSessions((prev) => [created, ...prev.filter((s) => s.id !== created.id)]);
+        setActiveSessionId(created.id);
+        targetSessionId = created.id;
+      } catch (err) {
+        const errorMsg: ArchitectMessage = {
+          role: "assistant",
+          content: err instanceof Error ? err.message : t("architect.chatError"),
+        };
+        setMessages((prev) => [...prev, errorMsg]);
+        return;
+      }
+    }
 
     // Optimistically show user message
     const userMsg: ArchitectMessage = { role: "user", content };
@@ -165,7 +184,7 @@ export function ArchitectClient({
     setSending(true);
 
     try {
-      const response = await api.chatArchitectSession(activeSessionId, content);
+      const response = await api.chatArchitectSession(targetSessionId, content);
       const assistantMsg: ArchitectMessage = {
         role: "assistant",
         content: response.reply,
@@ -177,7 +196,7 @@ export function ArchitectClient({
         // Update session in local list
         setSessions((prev) =>
           prev.map((s) =>
-            s.id === activeSessionId ? { ...s, draft_yaml: response.draft_yaml } : s,
+            s.id === targetSessionId ? { ...s, draft_yaml: response.draft_yaml } : s,
           ),
         );
       }

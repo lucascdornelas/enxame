@@ -256,7 +256,7 @@ export function ArchitectChat({
             onChange={(e) => setInputValue(e.target.value)}
             onKeyDown={handleKeyDown}
             placeholder={t("architect.inputPlaceholder")}
-            disabled={sending || !activeSessionId}
+            disabled={sending}
             rows={2}
             className="min-h-[44px] resize-none text-xs"
           />
@@ -264,7 +264,7 @@ export function ArchitectChat({
             type="button"
             size="icon"
             className="size-9 shrink-0"
-            disabled={!inputValue.trim() || sending || !activeSessionId}
+            disabled={!inputValue.trim() || sending}
             onClick={handleSend}
             title={t("architect.send")}
           >
