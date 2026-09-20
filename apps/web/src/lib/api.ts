@@ -822,6 +822,34 @@ export type BlueprintImportRequest = {
   variable_values?: Record<string, string>;
 };
 
+export type ArchitectMessage = {
+  role: "user" | "assistant";
+  content: string;
+};
+
+export type ArchitectSessionSummary = {
+  id: string;
+  workspace_id: string;
+  title: string;
+  draft_yaml: string | null;
+  created_at: string;
+  updated_at: string;
+};
+
+export type ArchitectSessionDetail = ArchitectSessionSummary & {
+  messages: ArchitectMessage[];
+};
+
+export type ArchitectSessionList = {
+  items: ArchitectSessionSummary[];
+};
+
+export type ArchitectChatResponse = {
+  reply: string;
+  draft_yaml: string | null;
+  blueprint: Record<string, unknown> | null;
+};
+
 /** The debug search's answer, in the same shape a run's `retrieval` step records. */
 export type SearchResult = {
   query: string;
@@ -1299,5 +1327,27 @@ export const api = {
     request<ThreadMessage>(`/threads/${encodeURIComponent(threadId)}/reply`, {
       method: "POST",
       body: JSON.stringify({ content, media_urls: mediaUrls }),
+    }),
+  listArchitectSessions: () => request<ArchitectSessionList>("/architect/sessions"),
+  createArchitectSession: (body?: { title?: string }) =>
+    request<ArchitectSessionSummary>("/architect/sessions", {
+      method: "POST",
+      body: JSON.stringify(body ?? {}),
+    }),
+  getArchitectSession: (id: string) =>
+    request<ArchitectSessionDetail>(`/architect/sessions/${encodeURIComponent(id)}`),
+  patchArchitectSession: (id: string, body: { title?: string; draft_yaml?: string }) =>
+    request<ArchitectSessionSummary>(`/architect/sessions/${encodeURIComponent(id)}`, {
+      method: "PATCH",
+      body: JSON.stringify(body),
+    }),
+  deleteArchitectSession: (id: string) =>
+    request<void>(`/architect/sessions/${encodeURIComponent(id)}`, {
+      method: "DELETE",
+    }),
+  chatArchitectSession: (id: string, message: string) =>
+    request<ArchitectChatResponse>(`/architect/sessions/${encodeURIComponent(id)}/chat`, {
+      method: "POST",
+      body: JSON.stringify({ message }),
     }),
 };

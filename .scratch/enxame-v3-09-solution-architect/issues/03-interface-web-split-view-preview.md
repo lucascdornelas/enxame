@@ -4,13 +4,13 @@
 
 **Blocked by:** 02: Motor de Raciocínio do Solution Architect com Introspecção e Geração de Blueprints
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] Métodos e tipos de cliente de API no frontend (`lib/api.ts`):
+- [x] Métodos e tipos de cliente de API no frontend (`lib/api.ts`):
   - Listar, criar, carregar, atualizar e deletar sessões de arquitetura.
   - Enviar mensagem de chat para a sessão de arquitetura ativa.
   - Parser/conversor de Blueprint YAML para nós e arestas de topologia em memória (`TopologyNode[]`, `TopologyEdge[]`).
-- [ ] Nova página `/architect` com layout dividido (Split View responsivo):
+- [x] Nova página `/architect` com layout dividido (Split View responsivo):
   - Painel esquerdo (Chat):
     - Lista de mensagens do arquiteto e do usuário com suporte a markdown e blocos de código.
     - Barra de entrada de texto com botão de envio e indicador de digitação/raciocínio.
@@ -19,4 +19,4 @@
   - Painel direito (Visualizador de Topologia em Tempo Real):
     - Renderização do grafo com base no `draft_yaml` atual.
     - Barra de ferramentas com ações para alternar entre visualização de Grafo e visualização do código YAML bruto, além de botão para copiar YAML.
-- [ ] Testes de componentes frontend e de conversão de Blueprint em nós visuais de topologia.
+- [x] Testes de componentes frontend e de conversão de Blueprint em nós visuais de topologia.

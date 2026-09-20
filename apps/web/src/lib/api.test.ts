@@ -806,6 +806,121 @@ describe("contact memories", () => {
     expect(init?.method).toBe("DELETE");
     expect(result).toBeUndefined();
   });
+
+  test("listArchitectSessions fetches /architect/sessions", async () => {
+    const list = {
+      items: [
+        {
+          id: "session-1",
+          workspace_id: "ws-1",
+          title: "Test Session",
+          draft_yaml: null,
+          created_at: "2026-09-20T00:00:00Z",
+          updated_at: "2026-09-20T00:00:00Z",
+        },
+      ],
+    };
+    const spy = respondWith(Response.json(list));
+
+    const result = await api.listArchitectSessions();
+
+    const [url] = spy.mock.calls[0];
+    expect(url).toBe("http://localhost:8000/api/v1/architect/sessions");
+    expect(result).toEqual(list);
+  });
+
+  test("createArchitectSession posts title to /architect/sessions", async () => {
+    const created = {
+      id: "session-new",
+      workspace_id: "ws-1",
+      title: "New Project",
+      draft_yaml: null,
+      created_at: "2026-09-20T00:00:00Z",
+      updated_at: "2026-09-20T00:00:00Z",
+    };
+    const spy = respondWith(Response.json(created));
+
+    const result = await api.createArchitectSession({ title: "New Project" });
+
+    const [url, init] = spy.mock.calls[0];
+    expect(url).toBe("http://localhost:8000/api/v1/architect/sessions");
+    expect(init?.method).toBe("POST");
+    expect(JSON.parse(init?.body as string)).toEqual({ title: "New Project" });
+    expect(result).toEqual(created);
+  });
+
+  test("getArchitectSession fetches session details with turns", async () => {
+    const detail = {
+      id: "session-1",
+      workspace_id: "ws-1",
+      title: "Test Session",
+      draft_yaml: "version: '3.0'",
+      messages: [{ role: "user", content: "Hi" }],
+      created_at: "2026-09-20T00:00:00Z",
+      updated_at: "2026-09-20T00:00:00Z",
+    };
+    const spy = respondWith(Response.json(detail));
+
+    const result = await api.getArchitectSession("session-1");
+
+    const [url] = spy.mock.calls[0];
+    expect(url).toBe("http://localhost:8000/api/v1/architect/sessions/session-1");
+    expect(result).toEqual(detail);
+  });
+
+  test("patchArchitectSession sends title and draft_yaml", async () => {
+    const updated = {
+      id: "session-1",
+      workspace_id: "ws-1",
+      title: "Updated Title",
+      draft_yaml: "version: '3.0'",
+      created_at: "2026-09-20T00:00:00Z",
+      updated_at: "2026-09-20T00:00:00Z",
+    };
+    const spy = respondWith(Response.json(updated));
+
+    const result = await api.patchArchitectSession("session-1", {
+      title: "Updated Title",
+      draft_yaml: "version: '3.0'",
+    });
+
+    const [url, init] = spy.mock.calls[0];
+    expect(url).toBe("http://localhost:8000/api/v1/architect/sessions/session-1");
+    expect(init?.method).toBe("PATCH");
+    expect(JSON.parse(init?.body as string)).toEqual({
+      title: "Updated Title",
+      draft_yaml: "version: '3.0'",
+    });
+    expect(result).toEqual(updated);
+  });
+
+  test("deleteArchitectSession sends DELETE", async () => {
+    const spy = respondWith(new Response(null, { status: 204 }));
+
+    const result = await api.deleteArchitectSession("session-1");
+
+    const [url, init] = spy.mock.calls[0];
+    expect(url).toBe("http://localhost:8000/api/v1/architect/sessions/session-1");
+    expect(init?.method).toBe("DELETE");
+    expect(result).toBeUndefined();
+  });
+
+  test("chatArchitectSession posts message to session chat endpoint", async () => {
+    const chatRes = {
+      reply: "Here is the proposal",
+      draft_yaml: "version: '3.0'",
+      blueprint: { metadata: { name: "Test" } },
+    };
+    const spy = respondWith(Response.json(chatRes));
+
+    const result = await api.chatArchitectSession("session-1", "Make me a customer support team");
+
+    const [url, init] = spy.mock.calls[0];
+    expect(url).toBe("http://localhost:8000/api/v1/architect/sessions/session-1/chat");
+    expect(init?.method).toBe("POST");
+    expect(JSON.parse(init?.body as string)).toEqual({ message: "Make me a customer support team" });
+    expect(result).toEqual(chatRes);
+  });
 });
 
 describe("run statuses", () => {

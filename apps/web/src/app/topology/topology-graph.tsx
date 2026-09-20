@@ -105,7 +105,13 @@ const NODE_TYPES = { agent: AgentNode, trigger: TriggerNode };
  * cut for a focused view, and this component only orchestrates rendering and the small bit of
  * UI state: which node is selected, and which node (if any) the view is focused on.
  */
-export function TopologyGraph({ topology }: { topology: Topology }) {
+export function TopologyGraph({
+  topology,
+  interactivePanel = true,
+}: {
+  topology: Topology;
+  interactivePanel?: boolean;
+}) {
   const { t } = useI18n();
   const fullGraph = useMemo(() => toFlowGraph(topology), [topology]);
   const [selected, setSelected] = useState<TopologyNode | null>(null);
@@ -134,6 +140,7 @@ export function TopologyGraph({ topology }: { topology: Topology }) {
   }, [topology]);
 
   const onNodeClick: NodeMouseHandler = (_event, node) => {
+    if (!interactivePanel) return;
     setSelected(node.data as TopologyNode);
   };
 
@@ -175,7 +182,7 @@ export function TopologyGraph({ topology }: { topology: Topology }) {
         {/* Beside the canvas rather than over it: closing it is `setSelected(null)`, a local
             state change, which is what keeps the operator on /topology without a route to
             navigate back from — ticket 02's own requirement. */}
-        {selected && (
+        {selected && interactivePanel && (
           <TopologyPanel
             node={selected}
             agentNameById={agentNameById}
