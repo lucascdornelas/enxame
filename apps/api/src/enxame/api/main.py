@@ -30,6 +30,7 @@ from enxame.adapters.redis_bus import RedisEventBus
 from enxame.api.errors import ApiError, handle_api_error
 from enxame.api.routes import (
     agents,
+    architect,
     auth,
     blueprints,
     channel_webhooks,
@@ -207,6 +208,7 @@ def create_app() -> FastAPI:
     app.include_router(channels.router, prefix=API_PREFIX)
     app.include_router(contacts.router, prefix=API_PREFIX)
     app.include_router(threads.router, prefix=API_PREFIX)
+    app.include_router(architect.router, prefix=API_PREFIX)
     # Under the versioned prefix even though an external sender calls it, unlike ``hooks``.
     # The distinction is who writes the URL down: a hook URL is pasted into an arbitrary
     # sender's configuration by an operator, while a channel's webhook URL is registered with

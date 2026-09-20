@@ -692,6 +692,43 @@ class UserRow(Base):
     )
 
 
+class ArchitectSessionRow(Base):
+    """A design-time conversation with the Solution Architect, and its live draft (§ADR-0002).
+
+    ``user_id`` is ``SET NULL`` rather than ``CASCADE``, unlike every other author column in
+    this schema. A deleted user's runs and messages disappear because they belong to a
+    conversation with a *contact*, but a Solution Architect session belongs to the
+    *workspace* it was designing for — the draft Blueprint is still worth reopening after
+    the person who started it leaves.
+
+    ``messages`` carries the whole turn history as JSONB rather than a table of its own: it
+    is read and rewritten as one array on every chat turn, and nothing ever queries a
+    single message by id — the same shape ``AgentRow.provider_params`` takes for a
+    different reason.
+    """
+
+    __tablename__ = "architect_sessions"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=_uuid)
+    workspace_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("workspaces.id", ondelete="CASCADE"),
+        nullable=False,
+        default=lambda: DEFAULT_WORKSPACE_ID,
+        index=True,
+    )
+    user_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    title: Mapped[str] = mapped_column(String(200), nullable=False)
+    messages: Mapped[list[dict[str, Any]]] = mapped_column(JSONB, nullable=False, default=list)
+    draft_yaml: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
+    )
+
+
 class WorkspaceMembershipRow(Base):
     __tablename__ = "workspace_memberships"
     __table_args__ = (

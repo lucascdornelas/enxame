@@ -43,6 +43,7 @@ from enxame.domain.models import (
     MAX_SUBAGENTS,
     RESERVED_TOOL_NAMES,
     TRANSFORM_INPUT_SCHEMA,
+    ArchitectMessageRole,
     ChannelMode,
     ChannelStatus,
     ChannelType,
@@ -1335,6 +1336,67 @@ class ContactMemoryList(BaseModel):
 class ContactPurgeOut(BaseModel):
     purged_count: int
     external_contact_id: str
+
+
+DEFAULT_ARCHITECT_SESSION_TITLE = "Untitled design"
+
+
+class ArchitectSessionCreate(BaseModel):
+    """A new session, with an optional title.
+
+    Left blank, ``routes.architect`` names it ``DEFAULT_ARCHITECT_SESSION_TITLE`` rather
+    than refusing the request: the title is set at the *start* of a design, before there
+    is anything in the conversation worth summarising, and refusing to create a session
+    over a missing label would only push that same guess onto the caller.
+    """
+
+    title: str | None = Field(default=None, min_length=1, max_length=200)
+
+
+class ArchitectSessionPatch(BaseModel):
+    """What may be changed about a session directly: its title, and its draft YAML.
+
+    ``extra="forbid"`` for the same reason ``KnowledgeBasePatch`` uses it: ``messages`` is
+    conspicuously absent, and a client naming it should be refused rather than silently
+    ignored. The turn history is appended by the chat endpoint (Ticket 02), one exchange at
+    a time — a client overwriting it wholesale through this route could lose turns a
+    concurrent chat call is in the middle of writing.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    title: str | None = Field(default=None, min_length=1, max_length=200)
+    draft_yaml: str | None = None
+
+
+class ArchitectMessageOut(BaseModel):
+    role: ArchitectMessageRole
+    content: str
+
+
+class ArchitectSessionOut(BaseModel):
+    id: str
+    workspace_id: str
+    title: str
+    draft_yaml: str | None = None
+    created_at: datetime
+    updated_at: datetime
+
+
+class ArchitectSessionDetailOut(ArchitectSessionOut):
+    """The session with its full turn history, returned only by ``GET /{session_id}``.
+
+    Split from ``ArchitectSessionOut`` for the reason ``RunOut`` is split from a summary
+    elsewhere in this file: the list a drawer renders has no use for every turn of every
+    session, and fetching them all to show a title and a timestamp is the cost a listing
+    screen should never pay.
+    """
+
+    messages: list[ArchitectMessageOut] = Field(default_factory=list)
+
+
+class ArchitectSessionList(BaseModel):
+    items: list[ArchitectSessionOut]
 
 
 class BlueprintImportRequest(BaseModel):

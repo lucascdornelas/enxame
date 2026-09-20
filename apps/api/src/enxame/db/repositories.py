@@ -43,6 +43,7 @@ from enxame.db.models import (
     AgentRow,
     AgentSubagentRow,
     AgentToolRow,
+    ArchitectSessionRow,
     ChannelRow,
     ContactMemoryRow,
     DocumentRow,
@@ -65,6 +66,8 @@ from enxame.domain.models import (
     DEFAULT_WORKSPACE_SLUG,
     WORKER_LOST,
     Agent,
+    ArchitectMessage,
+    ArchitectSession,
     Channel,
     ChannelMode,
     ChannelStatus,
@@ -2245,4 +2248,90 @@ class WorkspaceMembershipRepository:
         await self._session.delete(row)
         await self._session.flush()
         return True
+
+
+def to_architect_session(row: ArchitectSessionRow) -> ArchitectSession:
+    return ArchitectSession(
+        id=row.id,
+        workspace_id=row.workspace_id,
+        user_id=row.user_id,
+        title=row.title,
+        messages=[ArchitectMessage.model_validate(m) for m in row.messages or []],
+        draft_yaml=row.draft_yaml,
+        created_at=row.created_at,
+        updated_at=row.updated_at,
+    )
+
+
+class ArchitectSessionRepository:
+    """Data access for Solution Architect design sessions (§ADR-0002).
+
+    A session's identity is (id, workspace); every method that takes an id also takes the
+    active workspace and returns ``None`` for a row that belongs to another one — the same
+    isolation ``ToolRepository`` and ``KnowledgeBaseRepository`` enforce, so that a session
+    id leaked into the wrong workspace's request is a 404 rather than a cross-tenant read.
+    """
+
+    def __init__(self, session: AsyncSession) -> None:
+        self._session = session
+
+    async def create(
+        self,
+        *,
+        workspace_id: uuid.UUID,
+        title: str,
+        user_id: uuid.UUID | None = None,
+    ) -> ArchitectSessionRow:
+        row = ArchitectSessionRow(
+            workspace_id=workspace_id,
+            user_id=user_id,
+            title=title,
+            messages=[],
+            draft_yaml=None,
+        )
+        self._session.add(row)
+        await self._session.flush()
+        return row
+
+    async def get(
+        self, session_id: uuid.UUID, workspace_id: uuid.UUID | None = None
+    ) -> ArchitectSessionRow | None:
+        row = await self._session.get(ArchitectSessionRow, session_id)
+        if row is None:
+            return None
+        if workspace_id is not None and row.workspace_id != workspace_id:
+            return None
+        return row
+
+    async def list_for_workspace(self, workspace_id: uuid.UUID) -> list[ArchitectSessionRow]:
+        """Every session in the workspace, most recently touched first.
+
+        Ordered by ``updated_at`` rather than ``created_at``: this is the list a developer
+        opens to resume a design, and the draft they were last editing — not the one they
+        started first — is the one they are looking for.
+        """
+        stmt = (
+            select(ArchitectSessionRow)
+            .where(ArchitectSessionRow.workspace_id == workspace_id)
+            .order_by(ArchitectSessionRow.updated_at.desc())
+        )
+        result = await self._session.execute(stmt)
+        return list(result.scalars())
+
+    async def update(
+        self,
+        row: ArchitectSessionRow,
+        *,
+        title: str | None = None,
+        draft_yaml: str | None = None,
+    ) -> ArchitectSessionRow:
+        if title is not None:
+            row.title = title
+        if draft_yaml is not None:
+            row.draft_yaml = draft_yaml
+        await self._session.flush()
+        return row
+
+    async def delete(self, row: ArchitectSessionRow) -> None:
+        await self._session.delete(row)
 

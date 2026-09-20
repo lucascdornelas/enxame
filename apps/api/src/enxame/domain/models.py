@@ -881,3 +881,51 @@ class RunFeedback(BaseModel):
     operator_notes: str | None = None
     created_at: datetime
     updated_at: datetime
+
+
+class ArchitectMessageRole(StrEnum):
+    """Who spoke in a Solution Architect session — narrower than ``MessageRole``.
+
+    A session has exactly two speakers: the developer describing what they want, and the
+    architect proposing a topology. Neither an ``operator`` handover nor a ``system``
+    notice happens here (§ADR-0002) — this is a design conversation, not a customer
+    channel — so the vocabulary is not borrowed from ``MessageRole``.
+    """
+
+    USER = "user"
+    ASSISTANT = "assistant"
+
+
+class ArchitectMessage(BaseModel):
+    """One turn of a Solution Architect conversation, as stored in ``messages`` (JSONB).
+
+    Kept as a plain list of these on the session rather than a table of its own: the
+    history is read and written as a whole on every turn — the chat endpoint appends one
+    turn and rewrites the array — and there is no query that needs a single message by id.
+    """
+
+    role: ArchitectMessageRole
+    content: str
+
+
+class ArchitectSession(BaseModel):
+    """A design-time conversation with the Solution Architect and its live Blueprint draft.
+
+    ``user_id`` is nullable (unlike every other workspace-scoped model here): a session
+    started before authentication was wired, or by a script, still has to be readable by an
+    operator with access to the workspace — a hard requirement on the author would make the
+    whole session unreachable the moment the row was orphaned.
+
+    ``draft_yaml`` is nullable and starts empty. The architect's product is a living draft
+    (§ADR-0002): a session may exist as pure conversation before the model has proposed
+    anything a client could parse as YAML.
+    """
+
+    id: uuid.UUID
+    workspace_id: uuid.UUID
+    user_id: uuid.UUID | None = None
+    title: str = Field(min_length=1, max_length=200)
+    messages: list[ArchitectMessage] = Field(default_factory=list)
+    draft_yaml: str | None = None
+    created_at: datetime
+    updated_at: datetime
