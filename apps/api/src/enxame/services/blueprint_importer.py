@@ -76,6 +76,7 @@ def validate_blueprint_integrity(
     existing_tools: set[str] | None = None,
     existing_kbs: set[str] | None = None,
     existing_agents: set[str] | None = None,
+    check_variable_values: bool = True,
 ) -> None:
     """Validate referential integrity and completeness of required variables."""
     errors: list[str] = []
@@ -105,11 +106,12 @@ def validate_blueprint_integrity(
             )
 
     # 2. Required variable values checks
-    for var in blueprint.variables:
-        if var.required and var.default is None:
-            val = variable_values.get(var.name)
-            if val is None or val.strip() == "":
-                errors.append(f"Required variable '{var.name}' was not provided")
+    if check_variable_values:
+        for var in blueprint.variables:
+            if var.required and var.default is None:
+                val = variable_values.get(var.name)
+                if val is None or val.strip() == "":
+                    errors.append(f"Required variable '{var.name}' was not provided")
 
     # 3. Referential integrity
     available_tools = {t.name for t in blueprint.tools} | (existing_tools or set())
@@ -146,6 +148,7 @@ def validate_blueprint_integrity(
                         "has delegates (delegation depth cannot exceed 1)"
                     )
 
+    chaining_edges: list[tuple[str, str]] = []
     for trigger in blueprint.triggers:
         if trigger.agent not in available_agents:
             errors.append(f"Trigger '{trigger.name}' targets unknown agent '{trigger.agent}'")
@@ -162,6 +165,35 @@ def validate_blueprint_integrity(
                     f"Chaining trigger '{trigger.name}' references unknown source agent "
                     f"'{trigger.source_agent}'"
                 )
+            else:
+                chaining_edges.append((trigger.source_agent, trigger.agent))
+
+    # Cycle detection in chaining graph (DFS)
+    if chaining_edges:
+        adj: dict[str, list[str]] = {}
+        for src, dst in chaining_edges:
+            adj.setdefault(src, []).append(dst)
+
+        visited: dict[str, int] = {}
+
+        def has_cycle(node: str, path: list[str]) -> list[str] | None:
+            visited[node] = 1
+            for neighbor in adj.get(node, []):
+                if visited.get(neighbor) == 1:
+                    return [*path, neighbor]
+                if visited.get(neighbor, 0) == 0:
+                    found = has_cycle(neighbor, [*path, neighbor])
+                    if found:
+                        return found
+            visited[node] = 2
+            return None
+
+        for node in list(adj.keys()):
+            if visited.get(node, 0) == 0:
+                cycle = has_cycle(node, [node])
+                if cycle:
+                    errors.append(f"Chaining cycle detected among agents: {' -> '.join(cycle)}")
+                    break
 
     for channel in blueprint.channels:
         if channel.agent and channel.agent not in available_agents:

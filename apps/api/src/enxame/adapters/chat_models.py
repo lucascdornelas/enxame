@@ -325,6 +325,28 @@ def build_chat_model(agent: Agent) -> BaseChatModel:
     return spec.build(agent.model, key, params)
 
 
+def build_direct_chat_model(
+    provider: str,
+    model: str,
+    settings: Settings | None = None,
+    params: dict[str, Any] | None = None,
+) -> BaseChatModel:
+    """Build a chat model directly by provider and model name.
+
+    Used by the Solution Architect and background reasoning tasks where no persisted
+    Agent row exists.
+    """
+    resolved = settings or get_settings()
+    spec = provider_spec(provider)
+    key = _configured_key(spec, resolved)
+    if key is None:
+        raise ProviderNotConfiguredError(
+            f"provider '{provider}' has no key in this deployment: set {spec.key_env_var}"
+        )
+    merged_params: dict[str, Any] = {**spec.defaults, **(params or {})}
+    return spec.build(model, key, merged_params)
+
+
 async def probe_model(provider: str, model: str) -> None:
     """Ask the vendor whether this key reaches this model. Returns on yes, raises on no.
 

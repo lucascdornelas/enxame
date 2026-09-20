@@ -76,6 +76,19 @@ class Settings(BaseSettings):
     max_iterations: int = 15
     run_soft_time_limit: int = 600
 
+    # Dedicated model configuration for the Solution Architect conversational engine (§ADR-0002).
+    # When omitted, falls back to the deployment's default_provider and default_model.
+    architect_provider: str | None = None
+    architect_model: str | None = None
+
+    @property
+    def resolved_architect_provider(self) -> str:
+        return self.architect_provider or self.default_provider
+
+    @property
+    def resolved_architect_model(self) -> str:
+        return self.architect_model or self.default_model
+
     # What a new knowledge base starts on. Local and keyless by default, so a deployment
     # that configured no credentials can still build one and search it.
     default_embedding_provider: str = "fastembed"

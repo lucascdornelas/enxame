@@ -316,3 +316,104 @@ async def test_deleting_is_governed_by_the_builder_role(
         response = await http.delete(f"/api/v1/architect/sessions/{SESSION_ID}")
 
     assert response.status_code == expected_status
+
+
+@pytest.mark.parametrize(
+    ("role", "expected_status"),
+    [
+        (WorkspaceRole.ADMIN, 200),
+        (WorkspaceRole.BUILDER, 200),
+        (WorkspaceRole.OPERATOR, 403),
+        (WorkspaceRole.VIEWER, 403),
+    ],
+)
+async def test_chat_is_governed_by_the_builder_role(
+    api: ModuleType, role: WorkspaceRole, expected_status: int
+) -> None:
+    from unittest.mock import AsyncMock
+
+    from enxame.api.routes.architect import get_architect_service
+    from enxame.services.architect import ArchitectChatResult
+
+    session = FakeSession(found=make_row())
+    mock_service = AsyncMock()
+    mock_service.chat.return_value = ArchitectChatResult(
+        reply="Proposta criada.", draft_yaml=None, blueprint=None
+    )
+
+    app = api.create_app()
+    app.dependency_overrides[get_session] = lambda: session
+    app.dependency_overrides[get_current_member] = lambda: make_member(role)
+    app.dependency_overrides[get_architect_service] = lambda: mock_service
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as http:
+        response = await http.post(
+            f"/api/v1/architect/sessions/{SESSION_ID}/chat",
+            json={"message": "Quero um agente de suporte"},
+        )
+
+    assert response.status_code == expected_status
+    if expected_status == 403:
+        assert response.json()["code"] == "insufficient_permissions"
+
+
+async def test_chat_returns_reply_and_structured_blueprint(api: ModuleType) -> None:
+    from unittest.mock import AsyncMock
+
+    from enxame.api.routes.architect import get_architect_service
+    from enxame.domain.blueprints import Blueprint, BlueprintMetadata
+    from enxame.services.architect import ArchitectChatResult
+
+    session = FakeSession(found=make_row())
+    bp = Blueprint(
+        metadata=BlueprintMetadata(name="Support Swarm", description="Customer support"),
+        agents=[],
+    )
+    mock_service = AsyncMock()
+    mock_service.chat.return_value = ArchitectChatResult(
+        reply="Proposta de arquitetura:",
+        draft_yaml="version: '3.0'\nmetadata:\n  name: Support Swarm\n  description: Customer support\n",
+        blueprint=bp,
+    )
+
+    app = api.create_app()
+    app.dependency_overrides[get_session] = lambda: session
+    app.dependency_overrides[get_current_member] = lambda: make_member(WorkspaceRole.BUILDER)
+    app.dependency_overrides[get_architect_service] = lambda: mock_service
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as http:
+        response = await http.post(
+            f"/api/v1/architect/sessions/{SESSION_ID}/chat",
+            json={"message": "Preciso de um time de atendimento"},
+        )
+
+    assert response.status_code == 200
+    data = response.json()
+    assert data["reply"] == "Proposta de arquitetura:"
+    assert "Support Swarm" in data["draft_yaml"]
+    assert data["blueprint"]["metadata"]["name"] == "Support Swarm"
+
+
+async def test_chat_missing_session_returns_404(api: ModuleType) -> None:
+    session = FakeSession(found=None)
+
+    async with client(api, session) as http:
+        response = await http.post(
+            f"/api/v1/architect/sessions/{SESSION_ID}/chat",
+            json={"message": "Olá"},
+        )
+
+    assert response.status_code == 404
+    assert response.json()["code"] == "architect_session_not_found"
+
+
+async def test_chat_empty_message_returns_422(api: ModuleType) -> None:
+    session = FakeSession(found=make_row())
+
+    async with client(api, session) as http:
+        response = await http.post(
+            f"/api/v1/architect/sessions/{SESSION_ID}/chat",
+            json={"message": ""},
+        )
+
+    assert response.status_code == 422

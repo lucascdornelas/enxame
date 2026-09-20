@@ -1399,6 +1399,24 @@ class ArchitectSessionList(BaseModel):
     items: list[ArchitectSessionOut]
 
 
+class ArchitectChatRequest(BaseModel):
+    """User input prompt submitted to the Solution Architect conversational engine."""
+
+    message: str = Field(min_length=1)
+
+
+class ArchitectChatResponse(BaseModel):
+    """Response from one reasoning turn with the Solution Architect.
+
+    Returns the assistant's textual reply, the updated Blueprint draft YAML (if generated
+    or refined), and its parsed declarative model representation.
+    """
+
+    reply: str
+    draft_yaml: str | None = None
+    blueprint: Blueprint | None = None
+
+
 class BlueprintImportRequest(BaseModel):
     yaml: str | None = None
     template_slug: str | None = None

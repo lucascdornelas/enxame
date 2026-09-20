@@ -153,10 +153,39 @@ async function failure(response: Response): Promise<ApiError> {
   return new ApiError(response.status, message || `HTTP ${response.status}`, codeOf(body));
 }
 
+/**
+ * The active workspace, read from this request's own cookies, when running on the server.
+ *
+ * A Server Component calls `request` directly rather than through the `/api` proxy — see
+ * the module comment — which means the proxy's `extractWorkspaceId` never runs for it. Its
+ * cookie read (`app/api/[...proxy]/route.ts`) is duplicated here rather than shared: that
+ * file reads a `Request` object the proxy was handed, and a Server Component has no such
+ * object, only `next/headers`. Dynamically imported so the browser bundle — which resolves
+ * `typeof window` at build time and never runs this branch — does not carry a module that
+ * throws when imported outside a request.
+ *
+ * `cookies()` itself throws outside an active request scope — a unit test, a script, a
+ * build step — which is not this function's failure to report: there is simply no workspace
+ * to read in that context, the same answer a request that carries no cookie at all gets.
+ */
+async function serverWorkspaceId(): Promise<string | undefined> {
+  try {
+    const { cookies } = await import("next/headers");
+    return (await cookies()).get("enxame_workspace_id")?.value;
+  } catch {
+    return undefined;
+  }
+}
+
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  const workspaceId = typeof window === "undefined" ? await serverWorkspaceId() : undefined;
   const response = await fetch(`${apiBase()}${path}`, {
     ...init,
-    headers: { "content-type": "application/json", ...(init?.headers ?? {}) },
+    headers: {
+      "content-type": "application/json",
+      ...(workspaceId ? { "X-Workspace-ID": workspaceId } : {}),
+      ...(init?.headers ?? {}),
+    },
     // After the spread, so a caller cannot cache a view of a run that is still moving.
     cache: "no-store",
   });

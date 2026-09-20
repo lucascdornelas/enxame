@@ -2324,11 +2324,14 @@ class ArchitectSessionRepository:
         *,
         title: str | None = None,
         draft_yaml: str | None = None,
+        messages: list[dict[str, Any]] | None = None,
     ) -> ArchitectSessionRow:
         if title is not None:
             row.title = title
         if draft_yaml is not None:
             row.draft_yaml = draft_yaml
+        if messages is not None:
+            row.messages = messages
         await self._session.flush()
         return row
 

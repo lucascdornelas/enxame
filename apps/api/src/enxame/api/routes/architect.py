@@ -16,8 +16,9 @@ and `/agents` governs the sessions that plan them.
 from __future__ import annotations
 
 import uuid
+from typing import TYPE_CHECKING, Annotated
 
-from fastapi import APIRouter, status
+from fastapi import APIRouter, Depends, status
 
 from enxame.api.deps import (
     RequireBuilderDep,
@@ -27,6 +28,8 @@ from enxame.api.deps import (
 from enxame.api.errors import ApiError, ErrorCode
 from enxame.api.schemas import (
     DEFAULT_ARCHITECT_SESSION_TITLE,
+    ArchitectChatRequest,
+    ArchitectChatResponse,
     ArchitectMessageOut,
     ArchitectSessionCreate,
     ArchitectSessionDetailOut,
@@ -37,9 +40,21 @@ from enxame.api.schemas import (
 from enxame.db.models import ArchitectSessionRow
 from enxame.db.repositories import ArchitectSessionRepository
 
+if TYPE_CHECKING:
+    from enxame.services.architect import SolutionArchitectService
+
 router = APIRouter(prefix="/architect/sessions", tags=["architect"])
 
 SESSION_NOT_FOUND = "architect session not found"
+
+
+def get_architect_service(session: SessionDep) -> SolutionArchitectService:
+    from enxame.services.architect import SolutionArchitectService
+
+    return SolutionArchitectService(session)
+
+
+ArchitectServiceDep = Annotated["SolutionArchitectService", Depends(get_architect_service)]
 
 
 def _out(row: ArchitectSessionRow) -> ArchitectSessionOut:
@@ -144,3 +159,30 @@ async def delete_session(
     row = await _require(session, session_id, workspace.id)
     await ArchitectSessionRepository(session).delete(row)
     await session.commit()
+
+
+@router.post("/{session_id}/chat", response_model=ArchitectChatResponse)
+async def chat_session(
+    session_id: uuid.UUID,
+    payload: ArchitectChatRequest,
+    session: SessionDep,
+    workspace: WorkspaceDep,
+    _auth: RequireBuilderDep,
+    service: ArchitectServiceDep,
+) -> ArchitectChatResponse:
+    """Execute a conversation turn with the Solution Architect.
+
+    Feeds the user's prompt into the reasoning model with introspected workspace context,
+    synthesizes or refines the Blueprint draft, validates it, and returns the response.
+    """
+    row = await _require(session, session_id, workspace.id)
+    result = await service.chat(
+        session_row=row,
+        workspace_id=workspace.id,
+        user_message=payload.message,
+    )
+    return ArchitectChatResponse(
+        reply=result.reply,
+        draft_yaml=result.draft_yaml,
+        blueprint=result.blueprint,
+    )

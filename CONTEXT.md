@@ -41,3 +41,11 @@ Conversa pode disparar uma Execução de agente, que consome e atualiza o histó
 Pacote declarativo (JSON/YAML) contendo a definição completa de um fluxo agêntico (agentes,
 prompts, schemas de ferramentas e ligações), usado para templates prontos (SDR, CS, Backoffice)
 e exportação/importação de soluções.
+
+**Solution Architect**:
+O assistente inteligente integrado à plataforma responsável por conceber, planejar e propor
+estruturas completas de automação (multi-agentes, subagentes, ferramentas, bases de conhecimento
+e gatilhos) através de diálogo guiado com o usuário. Produz um rascunho vivo de Blueprint que pode
+ser pré-visualizado em grafo e aplicado atomicamente no Workspace ativo.
+_Avoid_: Meta-Agent (termo genérico e sobrecarregado; Solution Architect expressa com precisão seu papel no design de soluções do Workspace).
+
