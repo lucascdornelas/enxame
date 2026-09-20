@@ -67,6 +67,31 @@ class BlueprintTool(BaseModel):
     config: dict[str, Any]
     enabled: bool = True
 
+    @model_validator(mode="before")
+    @classmethod
+    def _normalize_tool(cls, data: Any) -> Any:
+        if isinstance(data, dict):
+            if not data.get("name") and data.get("id"):
+                data["name"] = data["id"]
+            if data.get("name"):
+                data["name"] = str(data["name"]).lower().replace("-", "_")
+            if not data.get("config") and data.get("configuration"):
+                data["config"] = data["configuration"]
+            elif "config" not in data:
+                data["config"] = {}
+            if not data.get("input_schema") and data.get("parameters"):
+                data["input_schema"] = data["parameters"]
+            elif "input_schema" not in data:
+                data["input_schema"] = {"type": "object", "properties": {}}
+            kind = str(data.get("kind", "")).lower()
+            if kind in ("http_request", "http-request", "rest", "api"):
+                data["kind"] = "http"
+            elif kind in ("python", "code", "script"):
+                data["kind"] = "transform"
+            elif kind:
+                data["kind"] = kind
+        return data
+
 
 class BlueprintKnowledgeBase(BaseModel):
     model_config = ConfigDict(extra="ignore")
@@ -102,6 +127,46 @@ class BlueprintAgent(BaseModel):
     tools: list[str] = Field(default_factory=list)
     knowledge_bases: list[str] = Field(default_factory=list)
     delegates: list[BlueprintDelegate] = Field(default_factory=list)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _normalize_agent(cls, data: Any) -> Any:
+        if isinstance(data, dict):
+            if not data.get("name") and data.get("id"):
+                data["name"] = data["id"]
+            if not data.get("objective") and data.get("role"):
+                data["objective"] = data["role"]
+            if not data.get("guidance") and data.get("prompt"):
+                data["guidance"] = data["prompt"]
+            if not data.get("system_prompt") and data.get("prompt"):
+                data["system_prompt"] = data["prompt"]
+
+            raw_delegates = data.get("delegates") or data.get("delegates_to") or data.get("subagents")
+            if raw_delegates and isinstance(raw_delegates, list):
+                normalized_delegates: list[Any] = []
+                for item in raw_delegates:
+                    if isinstance(item, BlueprintDelegate):
+                        normalized_delegates.append(item)
+                    elif isinstance(item, str):
+                        clean_alias = item.lower().replace("-", "_")[:32]
+                        normalized_delegates.append({
+                            "alias": clean_alias,
+                            "task_hint": f"Delegar tarefas especializadas para {item}",
+                            "agent": item,
+                        })
+                    elif isinstance(item, dict):
+                        agent_name = item.get("agent") or item.get("subagent") or item.get("id") or item.get("name")
+                        alias = item.get("alias") or (str(agent_name).lower().replace("-", "_")[:32] if agent_name else "subagent")
+                        hint = item.get("task_hint") or item.get("hint") or f"Delegar para {agent_name}"
+                        normalized_delegates.append({
+                            "alias": alias,
+                            "task_hint": hint,
+                            "agent": str(agent_name),
+                        })
+                    else:
+                        normalized_delegates.append(item)
+                data["delegates"] = normalized_delegates
+        return data
 
 
 class BlueprintTrigger(BaseModel):

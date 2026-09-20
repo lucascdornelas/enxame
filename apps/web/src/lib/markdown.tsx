@@ -32,9 +32,31 @@ function renderCodeBlock(key: string, lines: string[]): React.ReactNode {
   );
 }
 
+function cleanRawContent(text: string): string {
+  const trimmed = text.trim();
+  if (
+    (trimmed.startsWith("[{'type':") || trimmed.startsWith('[{"type":')) &&
+    trimmed.endsWith("]")
+  ) {
+    const matches =
+      trimmed.match(/'text':\s*'((?:[^'\\]|\\.)*)'/g) ||
+      trimmed.match(/"text":\s*"((?:[^"\\]|\\.)*)"/g);
+    if (matches && matches.length > 0) {
+      return matches
+        .map((m) => {
+          const inner = m.replace(/^['"]text['"]:\s*['"]/, "").slice(0, -1);
+          return inner.replace(/\\n/g, "\n").replace(/\\'/g, "'").replace(/\\"/g, '"');
+        })
+        .join("\n\n");
+    }
+  }
+  return text;
+}
+
 /** Formats simple markdown into JSX elements (paragraphs, code blocks, bold text, lists). */
 export function renderMarkdown(content: string): React.ReactNode {
-  const lines = content.split("\n");
+  const cleaned = cleanRawContent(content);
+  const lines = cleaned.split("\n");
   const nodes: React.ReactNode[] = [];
   let inCodeBlock = false;
   let codeBlockLines: string[] = [];

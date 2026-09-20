@@ -38,6 +38,43 @@ logger = structlog.get_logger(__name__)
 CODE_BLOCK_PATTERN = re.compile(r"```[^\n]*\n(.*?)```", re.DOTALL)
 
 
+def extract_message_text(content: Any) -> str:
+    """Extract clean string text from LangChain message content.
+
+    Handles providers that return content as a string or as a list of content blocks
+    (such as Google Generative AI returning [{'type': 'text', 'text': '...'}]), or
+    stringified representations thereof.
+    """
+    if isinstance(content, list):
+        parts: list[str] = []
+        for block in content:
+            if isinstance(block, str):
+                parts.append(block)
+            elif isinstance(block, dict):
+                if "text" in block and isinstance(block["text"], str):
+                    parts.append(block["text"])
+                elif "content" in block and isinstance(block["content"], str):
+                    parts.append(block["content"])
+            elif hasattr(block, "text") and isinstance(block.text, str):
+                parts.append(block.text)
+        return "\n".join(parts)
+
+    if isinstance(content, str):
+        stripped = content.strip()
+        if stripped.startswith(("[{'type':", '[{"type":')) and stripped.endswith("]"):
+            import ast
+
+            try:
+                parsed = ast.literal_eval(stripped)
+                if isinstance(parsed, list):
+                    return extract_message_text(parsed)
+            except (ValueError, SyntaxError, TypeError):
+                pass
+        return content
+
+    return str(content)
+
+
 def _find_blueprint_block_match(text: str) -> re.Match[str] | None:
     """Finds the regex match of the first code block representing a version 3.0 blueprint."""
     for match in CODE_BLOCK_PATTERN.finditer(text):
@@ -175,9 +212,13 @@ Always communicate in the user's preferred language (e.g. reply in Portuguese if
    - No circular delegation loops or chaining cycles (`agent_completion`).
    - Tools referenced by an agent must be declared in the Blueprint's `tools` list or already exist in the Workspace.
    - Always declare `version: "3.0"`.
-4. **Output Format**:
-   - Whenever proposing or adjusting an architecture, enclose the complete, valid Blueprint definition strictly within a ```yaml ... ``` code fence.
-   - In the accompanying text, provide clear rationale for architectural decisions or ask targeted clarifying questions if critical requirements are ambiguous.
+4. **Blueprint Schema Reference**:
+   When declaring tools, use `kind: http`, `transform`, or `mcp`. Define `config` and `input_schema`.
+   When declaring subagents on an agent, use `delegates: [{{ alias: "string", task_hint: "string", agent: "agent_name" }}]`.
+   Always enclose the complete Blueprint YAML strictly within a ```yaml ... ``` code fence.
+5. **Output Format**:
+   - Accompany the YAML with a clear, concise conversational explanation of the proposed architecture and next steps.
+   - Ask clarifying questions only if critical domain context is missing.
 
 ### Workspace Context Introspection:
 - **Existing Registered Tools in Workspace**:
@@ -234,7 +275,7 @@ Always communicate in the user's preferred language (e.g. reply in Portuguese if
 
         model = self._resolve_chat_model()
         response = await model.ainvoke(messages)
-        raw_reply = str(response.content)
+        raw_reply = extract_message_text(response.content)
 
         extracted_yaml = extract_blueprint_yaml(raw_reply)
         new_draft_yaml = session_row.draft_yaml
@@ -251,14 +292,15 @@ Always communicate in the user's preferred language (e.g. reply in Portuguese if
                     session_id=str(session_row.id),
                     error=str(exc),
                 )
-                reply = raw_reply
+                # Keep conversational reply clean even if draft validation encountered minor issues
+                reply = strip_blueprint_yaml(raw_reply)
                 if session_row.draft_yaml:
                     try:
                         blueprint = validate_blueprint_draft(session_row.draft_yaml)
                     except (BlueprintValidationError, ValueError, yaml.YAMLError, TypeError):
                         blueprint = None
         else:
-            reply = raw_reply
+            reply = strip_blueprint_yaml(raw_reply)
             if session_row.draft_yaml:
                 try:
                     blueprint = validate_blueprint_draft(session_row.draft_yaml)

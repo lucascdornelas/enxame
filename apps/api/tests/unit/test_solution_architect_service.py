@@ -415,3 +415,37 @@ def test_resolve_chat_model_uses_architect_settings(monkeypatch):
     model = service._resolve_chat_model()
     assert model.model == "claude-haiku-4-5"
 
+
+@pytest.mark.asyncio
+async def test_chat_handles_gemini_list_of_blocks_content():
+    """Verify that when Google GenAI returns content as a list of dict blocks, it extracts cleanly."""
+    db_session = FakeDbSession()
+    workspace_id = uuid.uuid4()
+    session_row = _make_session_row(workspace_id)
+    db_session.add(session_row)
+
+    mock_model = AsyncMock()
+    mock_model.ainvoke.return_value = AIMessage(
+        content=[
+            {
+                "type": "text",
+                "text": f"Aqui esta o plano proposto:\n\n```yaml\n{VALID_BLUEPRINT_YAML.strip()}\n```\n\nPronto para prosseguir.",
+                "extras": {"signature": "abc123xyz"},
+            }
+        ]
+    )
+
+    service = SolutionArchitectService(session=db_session, chat_model=mock_model)
+    result = await service.chat(
+        session_row=session_row,
+        workspace_id=workspace_id,
+        user_message="Crie um time de atendimento",
+    )
+
+    assert result.blueprint is not None
+    assert result.blueprint.metadata.name == "Customer Support Swarm"
+    assert "Aqui esta o plano proposto" in result.reply
+    assert "Pronto para prosseguir" in result.reply
+    assert "```yaml" not in result.reply
+    assert not result.reply.startswith("[{")
+
