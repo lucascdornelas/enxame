@@ -694,5 +694,7 @@
   "architect.provision.submitting": "Provisioning solution...",
   "architect.provision.success": "Solution successfully provisioned! Redirecting...",
   "architect.provision.error": "Failed to provision solution.",
-  "architect.provision.missingRequired": "Please fill in all required variables."
+  "architect.provision.missingRequired": "Please fill in all required variables.",
+  "architect.provision.slugInvalid": "Slug must be lowercase alphanumeric with hyphens (e.g. 'my-solution')",
+  "architect.provision.newWorkspacePlaceholder": "e.g. VIP Support"
 }

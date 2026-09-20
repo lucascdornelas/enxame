@@ -102,7 +102,7 @@ export function ProvisionSolutionDialog({
         return;
       }
       if (!isValidWorkspaceSlug(newWorkspaceSlug)) {
-        setError("Slug must be lowercase alphanumeric with hyphens (e.g. 'my-solution')");
+        setError(t("architect.provision.slugInvalid"));
         return;
       }
     }
@@ -256,7 +256,7 @@ export function ProvisionSolutionDialog({
                 </Label>
                 <Input
                   id="new-ws-name"
-                  placeholder="Ex: Suporte VIP"
+                  placeholder={t("architect.provision.newWorkspacePlaceholder")}
                   value={newWorkspaceName}
                   onChange={(e) => handleNameChange(e.target.value)}
                   disabled={submitting}
@@ -271,7 +271,7 @@ export function ProvisionSolutionDialog({
                 </Label>
                 <Input
                   id="new-ws-slug"
-                  placeholder="suporte-vip"
+                  placeholder="vip-support"
                   value={newWorkspaceSlug}
                   onChange={(e) => handleSlugChange(e.target.value)}
                   disabled={submitting}

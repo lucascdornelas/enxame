@@ -28,7 +28,7 @@ export function ArchitectClient({
   const { isBuilder, loading: memberLoading } = useCurrentMember();
   const [sessions, setSessions] = useState<ArchitectSessionSummary[]>(initialSessions);
   const [activeSessionId, setActiveSessionId] = useState<string | null>(
-    initialSessions[0]?.id ?? null,
+    initialTemplate ? null : (initialSessions[0]?.id ?? null),
   );
   const [messages, setMessages] = useState<ArchitectMessage[]>(() => {
     if (initialTemplate) {

@@ -694,5 +694,7 @@
   "architect.provision.submitting": "Provisionando solução...",
   "architect.provision.success": "Solução provisionada com sucesso! Redirecionando...",
   "architect.provision.error": "Falha ao provisionar a solução.",
-  "architect.provision.missingRequired": "Por favor, preencha todas as variáveis obrigatórias."
+  "architect.provision.missingRequired": "Por favor, preencha todas as variáveis obrigatórias.",
+  "architect.provision.slugInvalid": "Slug deve conter apenas letras minúsculas, números e hífens (ex: 'minha-solucao')",
+  "architect.provision.newWorkspacePlaceholder": "Ex: Suporte VIP"
 }
