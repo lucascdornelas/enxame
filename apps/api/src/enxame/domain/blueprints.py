@@ -77,8 +77,20 @@ class BlueprintTool(BaseModel):
                 data["name"] = str(data["name"]).lower().replace("-", "_")
             if not data.get("config") and data.get("configuration"):
                 data["config"] = data["configuration"]
-            elif "config" not in data:
+            elif "config" not in data or not isinstance(data.get("config"), dict):
                 data["config"] = {}
+
+            # Map top-level url or config url/endpoint to url_template
+            cfg = data["config"]
+            if not cfg.get("url_template"):
+                found_url = cfg.get("url") or cfg.get("endpoint") or data.get("url") or data.get("endpoint")
+                if found_url:
+                    cfg["url_template"] = found_url
+            if "method" in cfg and isinstance(cfg["method"], str):
+                cfg["method"] = cfg["method"].upper()
+            elif "method" not in cfg:
+                cfg["method"] = "POST" if cfg.get("body_template") or cfg.get("body") else "GET"
+
             if not data.get("input_schema") and data.get("parameters"):
                 data["input_schema"] = data["parameters"]
             elif "input_schema" not in data:
@@ -119,7 +131,7 @@ class BlueprintAgent(BaseModel):
     guidance: str | None = None
     system_prompt: str | None = None
     provider: str = "google"
-    model: str = "gemini-3.5-flash"
+    model: str = "gemini-3.6-flash"
     provider_params: dict[str, Any] = Field(default_factory=dict)
     max_iterations: int = 15
     monthly_cap_cents: Decimal | int | None = None
@@ -134,6 +146,8 @@ class BlueprintAgent(BaseModel):
         if isinstance(data, dict):
             if not data.get("name") and data.get("id"):
                 data["name"] = data["id"]
+            if data.get("model") == "gemini-3.5-flash":
+                data["model"] = "gemini-3.6-flash"
             if not data.get("objective"):
                 data["objective"] = (
                     data.get("role")

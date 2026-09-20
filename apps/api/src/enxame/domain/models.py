@@ -236,6 +236,16 @@ class HttpToolConfig(BaseModel):
     response_path: str | None = None
     timeout_seconds: int = 30
 
+    @model_validator(mode="before")
+    @classmethod
+    def _normalize_http_fields(cls, data: Any) -> Any:
+        if isinstance(data, dict):
+            if not data.get("url_template") and (data.get("url") or data.get("endpoint")):
+                data["url_template"] = data.get("url") or data.get("endpoint")
+            if "method" in data and isinstance(data["method"], str):
+                data["method"] = data["method"].upper()
+        return data
+
     @field_validator("url_template")
     @classmethod
     def must_be_https(cls, value: str) -> str:

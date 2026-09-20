@@ -229,6 +229,7 @@ Always communicate in the user's preferred language (e.g. reply in Portuguese if
 4. **Blueprint Schema Reference**:
    When declaring tools, use `kind: http`, `transform`, or `mcp`. Define `config` and `input_schema`.
    When declaring subagents on an agent, use `delegates: [{{ alias: "string", task_hint: "string", agent: "agent_name" }}]`.
+   When selecting models for agents, prefer `provider: google` and `model: gemini-3.6-flash`.
    Always enclose the complete Blueprint YAML strictly within a ```yaml ... ``` code fence.
 5. **Output Format**:
    - Accompany the YAML with a clear, concise conversational explanation of the proposed architecture and next steps.
