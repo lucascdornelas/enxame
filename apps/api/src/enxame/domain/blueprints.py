@@ -134,8 +134,14 @@ class BlueprintAgent(BaseModel):
         if isinstance(data, dict):
             if not data.get("name") and data.get("id"):
                 data["name"] = data["id"]
-            if not data.get("objective") and data.get("role"):
-                data["objective"] = data["role"]
+            if not data.get("objective"):
+                data["objective"] = (
+                    data.get("role")
+                    or data.get("description")
+                    or data.get("goal")
+                    or data.get("summary")
+                    or f"Atuar como {data.get('name', 'agente')} operacional"
+                )
             if not data.get("guidance") and data.get("prompt"):
                 data["guidance"] = data["prompt"]
             if not data.get("system_prompt") and data.get("prompt"):
@@ -206,3 +212,34 @@ class Blueprint(BaseModel):
     agents: list[BlueprintAgent] = Field(default_factory=list)
     triggers: list[BlueprintTrigger] = Field(default_factory=list)
     channels: list[BlueprintChannel] = Field(default_factory=list)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _normalize_blueprint(cls, data: Any) -> Any:
+        if isinstance(data, dict):
+            # Normalize version if given as number or unquoted
+            if "version" in data:
+                ver_str = str(data["version"]).strip().strip("'\"")
+                if ver_str in ("3", "3.0"):
+                    data["version"] = "3.0"
+            else:
+                data["version"] = "3.0"
+
+            # Normalize metadata if missing or placed at root level
+            if not data.get("metadata"):
+                data["metadata"] = {
+                    "name": data.get("name") or data.get("title") or "Solucao Proposta",
+                    "description": (
+                        data.get("description")
+                        or data.get("summary")
+                        or "Arquitetura multi-agentes gerada pelo Solution Architect"
+                    ),
+                    "tags": data.get("tags") or [],
+                    "category": data.get("category"),
+                }
+            elif isinstance(data["metadata"], dict):
+                if not data["metadata"].get("name") and (data.get("name") or data.get("title")):
+                    data["metadata"]["name"] = data.get("name") or data.get("title")
+                if not data["metadata"].get("description") and (data.get("description") or data.get("summary")):
+                    data["metadata"]["description"] = data.get("description") or data.get("summary")
+        return data

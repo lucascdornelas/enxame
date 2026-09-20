@@ -99,15 +99,29 @@ def extract_blueprint_yaml(text: str) -> str | None:
 def strip_blueprint_yaml(text: str) -> str:
     """Removes the Blueprint YAML code fence from the text for a clean conversational reply.
 
-    If removing the block leaves only empty whitespace, provides a clean confirmation.
+    Replaces the code block with an informative notice guiding the user to the side panel.
     """
     match = _find_blueprint_block_match(text)
     if not match:
         return text.strip()
 
-    cleaned = text[: match.start()] + text[match.end() :]
-    cleaned = cleaned.strip()
-    return cleaned or "Blueprint draft generated successfully."
+    before = text[: match.start()]
+    after = text[match.end() :]
+
+    # Clean up orphan headers like "### Blueprint YAML (v3.0)" right before the block
+    before_cleaned = re.sub(
+        r"(?:#{1,6}\s*(?:Blueprint|Especificação).*?|(?:\*\*|\b)(?:Blueprint|Especificação).*?(?:\*\*|\b)):?\s*$",
+        "",
+        before.rstrip(),
+        flags=re.IGNORECASE,
+    ).rstrip()
+
+    notice = (
+        "> 📋 *O Blueprint foi sintetizado e está disponível no painel à direita para visualização e edição.*"
+    )
+
+    parts = [p for p in [before_cleaned, notice, after.strip()] if p]
+    return "\n\n".join(parts)
 
 
 def validate_blueprint_draft(
@@ -285,20 +299,21 @@ Always communicate in the user's preferred language (e.g. reply in Portuguese if
             try:
                 blueprint = validate_blueprint_draft(extracted_yaml)
                 new_draft_yaml = extracted_yaml
-                reply = strip_blueprint_yaml(raw_reply)
             except (BlueprintValidationError, ValueError, yaml.YAMLError, TypeError) as exc:
                 logger.warning(
                     "architect.draft_validation_failed",
                     session_id=str(session_row.id),
                     error=str(exc),
                 )
-                # Keep conversational reply clean even if draft validation encountered minor issues
-                reply = strip_blueprint_yaml(raw_reply)
-                if session_row.draft_yaml:
+                if not session_row.draft_yaml:
+                    # Provide extracted YAML so developer can inspect in UI even if minor schema issues
+                    new_draft_yaml = extracted_yaml
+                else:
                     try:
                         blueprint = validate_blueprint_draft(session_row.draft_yaml)
                     except (BlueprintValidationError, ValueError, yaml.YAMLError, TypeError):
                         blueprint = None
+            reply = strip_blueprint_yaml(raw_reply)
         else:
             reply = strip_blueprint_yaml(raw_reply)
             if session_row.draft_yaml:
