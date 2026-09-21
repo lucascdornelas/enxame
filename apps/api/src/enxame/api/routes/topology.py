@@ -20,7 +20,7 @@ from __future__ import annotations
 
 from fastapi import APIRouter
 
-from enxame.api.deps import RequireViewerDep, SessionDep
+from enxame.api.deps import RequireViewerDep, SessionDep, WorkspaceDep
 from enxame.api.schemas import (
     TopologyAgentNode,
     TopologyEdge,
@@ -35,15 +35,21 @@ router = APIRouter(prefix="/topology", tags=["topology"])
 
 
 @router.get("", response_model=TopologyOut)
-async def get_topology(session: SessionDep, _auth: RequireViewerDep) -> TopologyOut:
+async def get_topology(
+    session: SessionDep,
+    workspace: WorkspaceDep,
+    _auth: RequireViewerDep,
+) -> TopologyOut:
     """Every agent and external trigger, wired the way they are registered right now.
 
     Archived agents are included, unlike ``list_agents``'s default (§ this ticket's spec):
     an archived agent's delegations and chains are still facts about how the swarm is wired,
     and hiding the node would leave an edge pointing at nothing the graph can show.
     """
-    agents = await AgentRepository(session).list(include_archived=True)
-    triggers = await TriggerRepository(session).list()
+    agents = await AgentRepository(session).list(
+        workspace_id=workspace.id, include_archived=True
+    )
+    triggers = await TriggerRepository(session).list(workspace_id=workspace.id)
 
     nodes: list[TopologyNode] = [
         TopologyAgentNode(
