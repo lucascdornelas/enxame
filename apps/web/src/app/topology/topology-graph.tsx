@@ -36,6 +36,13 @@ function AgentNode({ data }: NodeProps) {
   const { t } = useI18n();
   const agent = data as unknown as TopologyAgentNode;
 
+  const modelDisplay =
+    typeof agent.model === "object" && agent.model !== null
+      ? ((agent.model as Record<string, unknown>).model as string) || "default"
+      : String(agent.model || "default");
+  const providerDisplay =
+    typeof agent.provider === "string" ? agent.provider : "default";
+
   return (
     <div className="w-[220px] rounded-lg border bg-card p-3 text-card-foreground shadow-sm ring-1 ring-foreground/10">
       <Handle type="target" position={Position.Top} />
@@ -48,7 +55,7 @@ function AgentNode({ data }: NodeProps) {
         )}
       </div>
       <p className="mt-0.5 truncate font-mono text-xs text-muted-foreground">
-        {agent.provider}/{agent.model}
+        {providerDisplay}/{modelDisplay}
       </p>
       <div className="mt-2 flex items-center gap-3 text-xs text-muted-foreground">
         <span className="inline-flex items-center gap-1" title={t("topology.tools")}>

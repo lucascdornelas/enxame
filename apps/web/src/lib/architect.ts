@@ -17,7 +17,7 @@ interface BlueprintDelegate {
 interface BlueprintAgent {
   name: string;
   provider?: string;
-  model?: string;
+  model?: string | Record<string, unknown>;
   tools?: string[];
   knowledge_bases?: string[];
   delegates?: BlueprintDelegate[];
@@ -76,13 +76,27 @@ export function blueprintToTopology(yamlText: string): Topology {
     const knowledgeBases = Array.isArray(agent.knowledge_bases) ? agent.knowledge_bases : [];
     const delegates = Array.isArray(agent.delegates) ? agent.delegates : [];
 
+    let modelName = "gemini-3.6-flash";
+    let providerName = agent.provider || "google";
+    if (typeof agent.model === "string" && agent.model.trim()) {
+      modelName = agent.model.trim();
+    } else if (agent.model && typeof agent.model === "object") {
+      const modelObj = agent.model as Record<string, unknown>;
+      if (typeof modelObj.model === "string" && modelObj.model.trim()) {
+        modelName = modelObj.model.trim();
+      }
+      if (typeof modelObj.provider === "string" && modelObj.provider.trim()) {
+        providerName = modelObj.provider.trim();
+      }
+    }
+
     nodes.push({
       kind: "agent",
       id: agent.name,
       name: agent.name,
       status: "active",
-      provider: agent.provider || "google",
-      model: agent.model || "gemini-3.5-flash",
+      provider: providerName,
+      model: modelName,
       tool_count: tools.length,
       knowledge_base_count: knowledgeBases.length,
       subagent_count: delegates.length,

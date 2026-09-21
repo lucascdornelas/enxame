@@ -148,6 +148,13 @@ class BlueprintAgent(BaseModel):
         if isinstance(data, dict):
             if not data.get("name") and data.get("id"):
                 data["name"] = data["id"]
+            if isinstance(data.get("model"), dict):
+                model_dict = data["model"]
+                if model_dict.get("provider") and not data.get("provider"):
+                    data["provider"] = model_dict["provider"]
+                if model_dict.get("temperature") and not data.get("provider_params"):
+                    data["provider_params"] = {"temperature": model_dict["temperature"]}
+                data["model"] = model_dict.get("model") or "gemini-3.6-flash"
             if data.get("model") == "gemini-3.5-flash":
                 data["model"] = "gemini-3.6-flash"
             if not data.get("objective"):
