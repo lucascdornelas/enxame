@@ -959,4 +959,3 @@ async def test_simulate_channel_message_when_thread_is_human_skips_agent(
     assert data["queued"] is False
     assert len(fake_session.messages) == 1
     assert len(enqueued) == 0
-

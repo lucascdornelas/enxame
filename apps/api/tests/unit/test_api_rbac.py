@@ -199,6 +199,7 @@ async def test_full_app_role_matrix_enforcement(monkeypatch: pytest.MonkeyPatch)
     monkeypatch.setenv("AUTH_DISABLED", "false")
 
     from enxame.api import main
+
     app = main.create_app()
 
     # Test viewer trying to create an agent -> 403
@@ -217,7 +218,12 @@ async def test_full_app_role_matrix_enforcement(monkeypatch: pytest.MonkeyPatch)
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
         res = await client.post(
             "/api/v1/tools",
-            json={"kind": "transform", "name": "tool1", "description": "desc", "config": {"expression": "x"}},
+            json={
+                "kind": "transform",
+                "name": "tool1",
+                "description": "desc",
+                "config": {"expression": "x"},
+            },
             headers={"Authorization": "Bearer dummy"},
         )
         assert res.status_code == 403
@@ -233,7 +239,3 @@ async def test_full_app_role_matrix_enforcement(monkeypatch: pytest.MonkeyPatch)
         )
         assert res.status_code == 403
         assert res.json()["code"] == ErrorCode.INSUFFICIENT_PERMISSIONS
-
-
-
-

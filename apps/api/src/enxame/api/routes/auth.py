@@ -67,19 +67,13 @@ async def social_login(
     Performs Just-in-Time (JIT) provisioning for new users and assigns default or target workspace memberships.
     """
     google_secret_str = (
-        settings.google_client_secret.get_secret_value()
-        if settings.google_client_secret
-        else None
+        settings.google_client_secret.get_secret_value() if settings.google_client_secret else None
     )
     github_secret_str = (
-        settings.github_client_secret.get_secret_value()
-        if settings.github_client_secret
-        else None
+        settings.github_client_secret.get_secret_value() if settings.github_client_secret else None
     )
     supabase_secret_str = (
-        settings.supabase_jwt_secret.get_secret_value()
-        if settings.supabase_jwt_secret
-        else None
+        settings.supabase_jwt_secret.get_secret_value() if settings.supabase_jwt_secret else None
     )
 
     try:

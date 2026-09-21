@@ -167,9 +167,7 @@ async def test_register_duplicate_email_returns_409(
 
 
 @pytest.mark.asyncio
-async def test_login_success_and_failure(
-    client: AsyncClient, fake_db: InMemorySession
-) -> None:
+async def test_login_success_and_failure(client: AsyncClient, fake_db: InMemorySession) -> None:
     user_id = uuid.uuid4()
     user = UserRow(
         id=user_id,
@@ -201,9 +199,7 @@ async def test_login_success_and_failure(
 
 
 @pytest.mark.asyncio
-async def test_get_me_flow(
-    client: AsyncClient, fake_db: InMemorySession
-) -> None:
+async def test_get_me_flow(client: AsyncClient, fake_db: InMemorySession) -> None:
     # 1. Register
     reg = await client.post(
         "/api/v1/auth/register",

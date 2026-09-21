@@ -1593,6 +1593,3 @@ class AuthProviderConfigResponse(BaseModel):
     github_enabled: bool
     github_client_id: str | None = None
     supabase_enabled: bool
-
-
-

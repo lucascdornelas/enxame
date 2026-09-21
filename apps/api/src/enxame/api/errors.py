@@ -178,7 +178,6 @@ class ErrorCode(StrEnum):
     CANNOT_REMOVE_LAST_ADMIN = "cannot_remove_last_admin"
 
 
-
 class ApiError(Exception):
     """A refusal with a status, a code and a sentence.
 

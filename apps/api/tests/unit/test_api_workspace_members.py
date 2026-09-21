@@ -115,10 +115,7 @@ class InMemoryMembersDb:
 
         # Count admins
         if "count" in stmt_str and "workspace_memberships" in stmt_str:
-            admins = [
-                m for m in self.memberships.values()
-                if m.role == WorkspaceRole.ADMIN.value
-            ]
+            admins = [m for m in self.memberships.values() if m.role == WorkspaceRole.ADMIN.value]
             return FakeScalarResult(len(admins))
 
         # Join between WorkspaceMembershipRow and UserRow
@@ -167,7 +164,9 @@ class InMemoryMembersDb:
                 compiled = statement.compile()
                 params = getattr(compiled, "params", {})
                 target_uid = next((v for k, v in params.items() if "user_id" in k.lower()), None)
-                target_wid = next((v for k, v in params.items() if "workspace_id" in k.lower()), None)
+                target_wid = next(
+                    (v for k, v in params.items() if "workspace_id" in k.lower()), None
+                )
                 res = list(self.memberships.values())
                 if target_uid:
                     res = [m for m in res if m.user_id == target_uid]
@@ -275,7 +274,9 @@ async def test_list_members_authenticated(
     app: Any, client: AsyncClient, fake_db: InMemoryMembersDb
 ) -> None:
     admin_user, _ = seed_user_and_membership(fake_db, WorkspaceRole.ADMIN)
-    seed_user_and_membership(fake_db, WorkspaceRole.VIEWER, email="viewer@corp.com", name="Viewer User")
+    seed_user_and_membership(
+        fake_db, WorkspaceRole.VIEWER, email="viewer@corp.com", name="Viewer User"
+    )
 
     headers = auth_header_for(admin_user)
     resp = await client.get(f"/api/v1/workspaces/{DEFAULT_WORKSPACE_ID}/members", headers=headers)
@@ -458,7 +459,9 @@ async def test_delete_member_success(
     app: Any, client: AsyncClient, fake_db: InMemoryMembersDb
 ) -> None:
     admin_user, _ = seed_user_and_membership(fake_db, WorkspaceRole.ADMIN)
-    _, target_mem = seed_user_and_membership(fake_db, WorkspaceRole.VIEWER, email="remove-me@corp.com")
+    _, target_mem = seed_user_and_membership(
+        fake_db, WorkspaceRole.VIEWER, email="remove-me@corp.com"
+    )
 
     headers = auth_header_for(admin_user)
     resp = await client.delete(

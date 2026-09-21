@@ -76,7 +76,9 @@ def _make_workspace() -> Workspace:
 
 @pytest.mark.asyncio
 async def test_auth_disabled_returns_dev_user_and_admin_member() -> None:
-    settings = Settings(auth_disabled=True, database_url="sqlite+aiosqlite://", redis_url="redis://")
+    settings = Settings(
+        auth_disabled=True, database_url="sqlite+aiosqlite://", redis_url="redis://"
+    )
     request = _make_request()
     session = FakeAsyncSession()
     workspace = _make_workspace()
@@ -105,7 +107,9 @@ async def test_auth_disabled_returns_dev_user_and_admin_member() -> None:
 
 @pytest.mark.asyncio
 async def test_auth_enabled_missing_header_raises_401() -> None:
-    settings = Settings(auth_disabled=False, database_url="sqlite+aiosqlite://", redis_url="redis://")
+    settings = Settings(
+        auth_disabled=False, database_url="sqlite+aiosqlite://", redis_url="redis://"
+    )
     request = _make_request()
     session = FakeAsyncSession()
 

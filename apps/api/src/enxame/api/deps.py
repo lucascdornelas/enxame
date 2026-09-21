@@ -248,8 +248,7 @@ class RequireRole:
 
     def __init__(self, *allowed_roles: WorkspaceRole | str) -> None:
         self.allowed_roles = {
-            r if isinstance(r, WorkspaceRole) else WorkspaceRole(str(r))
-            for r in allowed_roles
+            r if isinstance(r, WorkspaceRole) else WorkspaceRole(str(r)) for r in allowed_roles
         }
 
     async def __call__(
@@ -283,4 +282,3 @@ RequireViewerDep = Annotated[
         )
     ),
 ]
-

@@ -116,9 +116,7 @@ def strip_blueprint_yaml(text: str) -> str:
         flags=re.IGNORECASE,
     ).rstrip()
 
-    notice = (
-        "> 📋 *O Blueprint foi sintetizado e está disponível no painel à direita para visualização e edição.*"
-    )
+    notice = "> 📋 *O Blueprint foi sintetizado e está disponível no painel à direita para visualização e edição.*"
 
     parts = [p for p in [before_cleaned, notice, after.strip()] if p]
     return "\n\n".join(parts)
@@ -185,22 +183,27 @@ class SolutionArchitectService:
         """Assembles a specialized prompt with rich workspace introspection and guidelines."""
         tool_repo = ToolRepository(self.session)
         tools = await tool_repo.list(workspace_id=workspace_id)
-        tools_desc = "\n".join(
-            f"- `{t.name}` ({t.kind}): {t.description}" for t in tools
-        ) or "(no tools registered yet)"
+        tools_desc = (
+            "\n".join(f"- `{t.name}` ({t.kind}): {t.description}" for t in tools)
+            or "(no tools registered yet)"
+        )
 
         channel_repo = ChannelRepository(self.session)
         channels = await channel_repo.list(workspace_id=workspace_id)
-        channels_desc = "\n".join(
-            f"- `{c.name}` ({c.type}, mode: {c.mode})" for c in channels
-        ) or "(no channels configured yet)"
+        channels_desc = (
+            "\n".join(f"- `{c.name}` ({c.type}, mode: {c.mode})" for c in channels)
+            or "(no channels configured yet)"
+        )
         supported_channel_types = ", ".join(t.value for t in ChannelType)
 
         templates = list_official_templates()
-        templates_desc = "\n".join(
-            f"- `{tmpl.slug}`: {tmpl.title} ({tmpl.category}) — {tmpl.summary}"
-            for tmpl in templates
-        ) or "(no templates available)"
+        templates_desc = (
+            "\n".join(
+                f"- `{tmpl.slug}`: {tmpl.title} ({tmpl.category}) — {tmpl.summary}"
+                for tmpl in templates
+            )
+            or "(no templates available)"
+        )
 
         draft_section = ""
         if current_draft_yaml:

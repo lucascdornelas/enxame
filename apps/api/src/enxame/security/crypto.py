@@ -134,7 +134,9 @@ def decrypt_string(ciphertext_str: str, key: bytes | str | None = None) -> str:
         decrypted_bytes = aesgcm.decrypt(nonce, ciphertext_with_tag, None)
         return decrypted_bytes.decode("utf-8")
     except InvalidTag as exc:
-        raise DecryptionError("Failed to decrypt ciphertext: integrity check failed or invalid key") from exc
+        raise DecryptionError(
+            "Failed to decrypt ciphertext: integrity check failed or invalid key"
+        ) from exc
     except Exception as exc:
         raise DecryptionError(f"Decryption failed: {exc}") from exc
 

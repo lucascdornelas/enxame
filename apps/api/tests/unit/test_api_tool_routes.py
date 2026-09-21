@@ -521,6 +521,6 @@ async def test_tool_sensitive_config_encrypted_in_db_and_masked_in_api(api: Modu
 
     # Verify that to_tool decrypts for runtime execution
     from enxame.db.repositories import to_tool
+
     tool_domain = to_tool(added_tool)
     assert tool_domain.config["auth_header"] == "Bearer secret_mcp_jwt_token_12345"
-

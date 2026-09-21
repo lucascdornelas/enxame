@@ -310,7 +310,9 @@ async def test_channel_credentials_encrypted_at_rest_and_masked_in_api(
             "secret_token": "my-secret-webhook-token",
         },
     }
-    res = await http.post("/api/v1/channels", json=telegram_payload, headers={"X-Workspace-ID": "alpha"})
+    res = await http.post(
+        "/api/v1/channels", json=telegram_payload, headers={"X-Workspace-ID": "alpha"}
+    )
     assert res.status_code == 201
     created = res.json()
     channel_id = uuid.UUID(created["id"])
@@ -336,7 +338,7 @@ async def test_channel_credentials_encrypted_at_rest_and_masked_in_api(
 
     # Verify underlying secret was preserved
     from enxame.db.repositories import to_channel
+
     channel_obj = to_channel(stored_row)
     assert channel_obj.credentials["bot_token"] == "123456:ABC-DEF1234ghIkl-zyx57W2v1u123ew11"
     assert channel_obj.credentials["secret_token"] == "my-secret-webhook-token"
-

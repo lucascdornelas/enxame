@@ -83,7 +83,9 @@ class BlueprintTool(BaseModel):
             # Map top-level url or config url/endpoint to url_template
             cfg = data["config"]
             if not cfg.get("url_template"):
-                found_url = cfg.get("url") or cfg.get("endpoint") or data.get("url") or data.get("endpoint")
+                found_url = (
+                    cfg.get("url") or cfg.get("endpoint") or data.get("url") or data.get("endpoint")
+                )
                 if found_url:
                     cfg["url_template"] = found_url
             if "method" in cfg and isinstance(cfg["method"], str):
@@ -161,7 +163,9 @@ class BlueprintAgent(BaseModel):
             if not data.get("system_prompt") and data.get("prompt"):
                 data["system_prompt"] = data["prompt"]
 
-            raw_delegates = data.get("delegates") or data.get("delegates_to") or data.get("subagents")
+            raw_delegates = (
+                data.get("delegates") or data.get("delegates_to") or data.get("subagents")
+            )
             if raw_delegates and isinstance(raw_delegates, list):
                 normalized_delegates: list[Any] = []
                 for item in raw_delegates:
@@ -169,20 +173,37 @@ class BlueprintAgent(BaseModel):
                         normalized_delegates.append(item)
                     elif isinstance(item, str):
                         clean_alias = item.lower().replace("-", "_")[:32]
-                        normalized_delegates.append({
-                            "alias": clean_alias,
-                            "task_hint": f"Delegar tarefas especializadas para {item}",
-                            "agent": item,
-                        })
+                        normalized_delegates.append(
+                            {
+                                "alias": clean_alias,
+                                "task_hint": f"Delegar tarefas especializadas para {item}",
+                                "agent": item,
+                            }
+                        )
                     elif isinstance(item, dict):
-                        agent_name = item.get("agent") or item.get("subagent") or item.get("id") or item.get("name")
-                        alias = item.get("alias") or (str(agent_name).lower().replace("-", "_")[:32] if agent_name else "subagent")
-                        hint = item.get("task_hint") or item.get("hint") or f"Delegar para {agent_name}"
-                        normalized_delegates.append({
-                            "alias": alias,
-                            "task_hint": hint,
-                            "agent": str(agent_name),
-                        })
+                        agent_name = (
+                            item.get("agent")
+                            or item.get("subagent")
+                            or item.get("id")
+                            or item.get("name")
+                        )
+                        alias = item.get("alias") or (
+                            str(agent_name).lower().replace("-", "_")[:32]
+                            if agent_name
+                            else "subagent"
+                        )
+                        hint = (
+                            item.get("task_hint")
+                            or item.get("hint")
+                            or f"Delegar para {agent_name}"
+                        )
+                        normalized_delegates.append(
+                            {
+                                "alias": alias,
+                                "task_hint": hint,
+                                "agent": str(agent_name),
+                            }
+                        )
                     else:
                         normalized_delegates.append(item)
                 data["delegates"] = normalized_delegates
@@ -254,6 +275,8 @@ class Blueprint(BaseModel):
             elif isinstance(data["metadata"], dict):
                 if not data["metadata"].get("name") and (data.get("name") or data.get("title")):
                     data["metadata"]["name"] = data.get("name") or data.get("title")
-                if not data["metadata"].get("description") and (data.get("description") or data.get("summary")):
+                if not data["metadata"].get("description") and (
+                    data.get("description") or data.get("summary")
+                ):
                     data["metadata"]["description"] = data.get("description") or data.get("summary")
         return data

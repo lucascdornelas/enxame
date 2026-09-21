@@ -2180,16 +2180,20 @@ class WorkspaceMembershipRepository:
         return to_membership(row)
 
     async def list_for_user(self, user_id: uuid.UUID) -> list[WorkspaceMembership]:
-        stmt = select(WorkspaceMembershipRow).where(
-            WorkspaceMembershipRow.user_id == user_id
-        ).order_by(WorkspaceMembershipRow.created_at.asc())
+        stmt = (
+            select(WorkspaceMembershipRow)
+            .where(WorkspaceMembershipRow.user_id == user_id)
+            .order_by(WorkspaceMembershipRow.created_at.asc())
+        )
         res = await self._session.execute(stmt)
         return [to_membership(r) for r in res.scalars().all()]
 
     async def list_for_workspace(self, workspace_id: uuid.UUID) -> list[WorkspaceMembership]:
-        stmt = select(WorkspaceMembershipRow).where(
-            WorkspaceMembershipRow.workspace_id == workspace_id
-        ).order_by(WorkspaceMembershipRow.created_at.asc())
+        stmt = (
+            select(WorkspaceMembershipRow)
+            .where(WorkspaceMembershipRow.workspace_id == workspace_id)
+            .order_by(WorkspaceMembershipRow.created_at.asc())
+        )
         res = await self._session.execute(stmt)
         return [to_membership(r) for r in res.scalars().all()]
 
@@ -2337,4 +2341,3 @@ class ArchitectSessionRepository:
 
     async def delete(self, row: ArchitectSessionRow) -> None:
         await self._session.delete(row)
-

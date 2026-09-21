@@ -239,7 +239,10 @@ def test_the_routes_are_published_under_the_versioned_prefix(api: ModuleType) ->
     assert set(paths["/api/v1/workspaces/import-blueprint"]) == {"post"}
     assert set(paths["/api/v1/workspaces/{workspace_id}/members"]) == {"get"}
     assert set(paths["/api/v1/workspaces/{workspace_id}/members/invite"]) == {"post"}
-    assert set(paths["/api/v1/workspaces/{workspace_id}/members/{member_id}"]) == {"patch", "delete"}
+    assert set(paths["/api/v1/workspaces/{workspace_id}/members/{member_id}"]) == {
+        "patch",
+        "delete",
+    }
     assert set(paths["/api/v1/workspaces/{id_or_slug}"]) == {"get"}
     assert set(paths["/api/v1/blueprints/templates"]) == {"get"}
     assert set(paths["/api/v1/blueprints/templates/{slug}"]) == {"get"}

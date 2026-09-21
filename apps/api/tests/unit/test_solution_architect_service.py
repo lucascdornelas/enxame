@@ -64,6 +64,7 @@ class FakeDbSession:
     async def commit(self) -> None:
         self.committed = True
 
+
 VALID_BLUEPRINT_YAML = """
 version: "3.0"
 metadata:
@@ -122,7 +123,7 @@ def test_extract_blueprint_yaml_without_lang_tag():
     text = f"```\n{VALID_BLUEPRINT_YAML.strip()}\n```"
     extracted = extract_blueprint_yaml(text)
     assert extracted is not None
-    assert "version: \"3.0\"" in extracted
+    assert 'version: "3.0"' in extracted
 
 
 def test_extract_blueprint_yaml_none_when_no_yaml():
@@ -269,7 +270,9 @@ async def test_build_system_prompt_includes_workspace_introspection():
     assert "crm_search_client" in prompt
     assert "Search customer in internal CRM" in prompt
     assert "whatsapp" in prompt.lower()
-    assert "templates" in prompt.lower() or "catálogo" in prompt.lower() or "catalog" in prompt.lower()
+    assert (
+        "templates" in prompt.lower() or "catálogo" in prompt.lower() or "catalog" in prompt.lower()
+    )
 
 
 @pytest.mark.asyncio
@@ -302,7 +305,10 @@ async def test_chat_turn_generates_blueprint_and_updates_session():
     assert session_row.draft_yaml is not None
     assert len(session_row.messages) == 2
     assert session_row.messages[0]["role"] == "user"
-    assert session_row.messages[0]["content"] == "Preciso de um time de atendimento ao cliente com triagem e cobrança."
+    assert (
+        session_row.messages[0]["content"]
+        == "Preciso de um time de atendimento ao cliente com triagem e cobrança."
+    )
     assert session_row.messages[1]["role"] == "assistant"
     assert "Tenho uma proposta" in session_row.messages[1]["content"]
 
@@ -448,4 +454,3 @@ async def test_chat_handles_gemini_list_of_blocks_content():
     assert "Pronto para prosseguir" in result.reply
     assert "```yaml" not in result.reply
     assert not result.reply.startswith("[{")
-

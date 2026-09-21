@@ -490,4 +490,3 @@ async def test_reply_thread_not_found(http: AsyncClient) -> None:
     )
     assert resp.status_code == 404
     assert resp.json()["code"] == "thread_not_found"
-
