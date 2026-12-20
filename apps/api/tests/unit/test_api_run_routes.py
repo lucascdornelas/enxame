@@ -942,7 +942,7 @@ async def test_the_list_can_be_narrowed_to_one_agent(api: ModuleType) -> None:
 
     assert response.status_code == 200
     assert str(AGENT_ID) in str(filtered.selects[0].compile().params)
-    assert unfiltered.selects[0].whereclause is None
+    assert str(AGENT_ID) not in str(unfiltered.selects[0].compile().params)
 
 
 async def test_a_malformed_agent_filter_is_a_422(api: ModuleType) -> None:

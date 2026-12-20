@@ -17,7 +17,7 @@ import json
 import warnings
 from typing import Any
 
-from langchain_core.messages import AIMessage
+from langchain_core.messages import AIMessage, HumanMessage
 
 from enxame.adapters.langgraph_runtime import LangGraphRuntime
 from enxame.domain.events import AgentEvent, StepType, Usage
@@ -345,6 +345,42 @@ async def test_the_retrieval_payload_is_the_query_and_its_hits() -> None:
     assert retrieval.payload == {
         "query": "how do I restart",
         "hits": [{"document": "runbook.md", "score": 0.81, "excerpt": "Restart the worker."}],
+    }
+
+
+async def test_retrieval_payload_preserves_promoted_source_run_id() -> None:
+    """When a retrieval hit originated from a promoted case, the timeline event keeps source_run_id."""
+    promoted_run_id = "0192f0c0-1234-7000-8000-000000000001"
+    runtime = LangGraphRuntime(
+        chat_model=FakeChatModel(
+            responses=[searches("how do I reset config"), AIMessage(content="ok")]
+        ),
+        dispatcher=StubDispatcher(),
+        searcher=StubSearcher(
+            hits=[
+                {
+                    "document": "Case 123.md",
+                    "score": 0.93,
+                    "excerpt": "Config reset instructions.",
+                    "source_run_id": promoted_run_id,
+                }
+            ]
+        ),
+    )
+
+    events = await collect(runtime, agent=reading_agent())
+    retrieval = next(event for event in events if event.type == StepType.RETRIEVAL)
+
+    assert retrieval.payload == {
+        "query": "how do I reset config",
+        "hits": [
+            {
+                "document": "Case 123.md",
+                "score": 0.93,
+                "excerpt": "Config reset instructions.",
+                "source_run_id": promoted_run_id,
+            }
+        ],
     }
 
 
@@ -804,3 +840,28 @@ async def test_a_run_does_not_carry_the_previous_run_s_delegations() -> None:
 
     assert result.payload["steps"] == 1
     assert result.payload["output"] == "Second run's subagent."
+
+
+async def test_stream_with_initial_conversation_messages_passes_history_to_model() -> None:
+    model = FakeChatModel(responses=[AIMessage(content="Your name is Lucas.")])
+    runtime = LangGraphRuntime(chat_model=model, dispatcher=StubDispatcher())
+    agent = make_agent()
+
+    history = [
+        HumanMessage(content="My name is Lucas."),
+        AIMessage(content="Hello Lucas, how can I help?"),
+        HumanMessage(content="What is my name?"),
+    ]
+
+    events: list[AgentEvent] = []
+    async for event in runtime.stream(agent, "What is my name?", "run-1", messages=history):
+        events.append(event)
+
+    assert runtime.final_output == "Your name is Lucas."
+    assert len(model.calls) == 1
+    sent_messages = model.calls[0]
+    # Leading system message, followed by the 3 history messages
+    assert len(sent_messages) == 4
+    assert sent_messages[1].content == "My name is Lucas."
+    assert sent_messages[2].content == "Hello Lucas, how can I help?"
+    assert sent_messages[3].content == "What is my name?"

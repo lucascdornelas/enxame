@@ -12,9 +12,28 @@ def test_defaults_are_applied(monkeypatch):
 
     assert settings.default_provider == "google"
     assert settings.default_model == "gemini-3.5-flash"
+    assert settings.architect_provider is None
+    assert settings.architect_model is None
+    assert settings.resolved_architect_provider == "google"
+    assert settings.resolved_architect_model == "gemini-3.5-flash"
     assert settings.max_iterations == 15
     assert settings.tool_timeout == 30
     assert settings.tool_allow_private_ips is False
+
+
+def test_architect_settings_explicit_override(monkeypatch):
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-test")
+    monkeypatch.setenv("DATABASE_URL", "postgresql+asyncpg://u:p@db/enxame")
+    monkeypatch.setenv("REDIS_URL", "redis://redis:6379/0")
+    monkeypatch.setenv("ARCHITECT_PROVIDER", "anthropic")
+    monkeypatch.setenv("ARCHITECT_MODEL", "claude-sonnet-4-6")
+
+    settings = Settings(_env_file=None)
+
+    assert settings.architect_provider == "anthropic"
+    assert settings.architect_model == "claude-sonnet-4-6"
+    assert settings.resolved_architect_provider == "anthropic"
+    assert settings.resolved_architect_model == "claude-sonnet-4-6"
 
 
 def test_no_provider_key_is_required_to_boot(monkeypatch):

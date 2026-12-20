@@ -47,13 +47,31 @@ function DialogOverlay({
   )
 }
 
+export type DialogSize = "sm" | "md" | "lg" | "xl" | "2xl" | "full";
+
+export const DIALOG_SIZE_CLASSES: Record<DialogSize, string> = {
+  sm: "sm:max-w-sm",
+  md: "sm:max-w-md",
+  lg: "sm:max-w-lg",
+  xl: "sm:max-w-2xl",
+  "2xl": "sm:max-w-4xl",
+  full: "sm:max-w-[calc(100vw-4rem)] max-h-[calc(100vh-4rem)]",
+};
+
+export function dialogSizeClass(size?: DialogSize): string {
+  if (!size) return DIALOG_SIZE_CLASSES.sm;
+  return DIALOG_SIZE_CLASSES[size] ?? DIALOG_SIZE_CLASSES.sm;
+}
+
 function DialogContent({
   className,
   children,
+  size = "sm",
   showCloseButton = true,
   ...props
 }: React.ComponentProps<typeof DialogPrimitive.Content> & {
-  showCloseButton?: boolean
+  size?: DialogSize;
+  showCloseButton?: boolean;
 }) {
   return (
     <DialogPortal>
@@ -61,7 +79,8 @@ function DialogContent({
       <DialogPrimitive.Content
         data-slot="dialog-content"
         className={cn(
-          "fixed top-1/2 left-1/2 z-50 grid w-full max-w-[calc(100%-2rem)] -translate-x-1/2 -translate-y-1/2 gap-4 rounded-xl bg-popover p-4 text-sm text-popover-foreground ring-1 ring-foreground/10 duration-100 outline-none sm:max-w-sm data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95",
+          "fixed top-1/2 left-1/2 z-50 grid w-full max-w-[calc(100%-2rem)] -translate-x-1/2 -translate-y-1/2 gap-4 rounded-xl bg-popover p-4 text-sm text-popover-foreground ring-1 ring-foreground/10 duration-100 outline-none data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95",
+          dialogSizeClass(size),
           className
         )}
         {...props}

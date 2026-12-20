@@ -1,0 +1,189 @@
+version: "3.0"
+metadata:
+  name: "Triagem de Alertas e Resolução N1 para SRE"
+  title: "Triagem de Alertas e Resolução N1 para SRE"
+  slug: "sre-oncall-incident-responder"
+  description: "Recebe alertas de incidentes, correlaciona commits recentes, consulta runbooks no RAG e executa remediações N1 seguras."
+  summary: "Recebe alertas de incidentes, correlaciona commits recentes, consulta runbooks no RAG e executa remediações N1 seguras."
+  author: "Enxame Official"
+  category: "DevOps"
+  difficulty: "Avançado"
+  estimated_setup_time: "15 minutos"
+  required_integrations:
+    - "Datadog / PagerDuty / Sentry"
+    - "GitHub API"
+    - "Slack War-Room"
+  roi_highlight: "Reduza o MTTR de incidentes em até 70% com diagnóstico autônomo e remediação N1 instantânea."
+  tags:
+    - "devops"
+    - "sre"
+    - "incidentes"
+    - "kubernetes"
+    - "datadog"
+  architecture_preview:
+    nodes:
+      - id: "sre_alert_webhook"
+        label: "Webhook Alerta PagerDuty/Datadog"
+        type: "trigger"
+      - id: "sre_incident_commander"
+        label: "Comandante de Incidentes"
+        type: "agent"
+      - id: "sre_diagnostic_agent"
+        label: "Diagnóstico & Telemetria"
+        type: "agent"
+      - id: "sre_runbooks_kb"
+        label: "Runbooks de Infraestrutura"
+        type: "knowledge_base"
+      - id: "observability_logs_api"
+        label: "API Logs Datadog"
+        type: "tool"
+      - id: "github_recent_commits_api"
+        label: "API Commits GitHub"
+        type: "tool"
+      - id: "kubernetes_restart_worker_api"
+        label: "Restart Worker K8s"
+        type: "tool"
+      - id: "slack_warroom_briefing"
+        label: "War-room Slack Briefing"
+        type: "tool"
+    edges:
+      - from: "sre_alert_webhook"
+        to: "sre_incident_commander"
+      - from: "sre_incident_commander"
+        to: "sre_runbooks_kb"
+      - from: "sre_incident_commander"
+        to: "sre_diagnostic_agent"
+      - from: "sre_incident_commander"
+        to: "kubernetes_restart_worker_api"
+      - from: "sre_incident_commander"
+        to: "slack_warroom_briefing"
+      - from: "sre_diagnostic_agent"
+        to: "observability_logs_api"
+      - from: "sre_diagnostic_agent"
+        to: "github_recent_commits_api"
+
+variables:
+  - name: "GITHUB_API_TOKEN"
+    description: "Personal Access Token do GitHub para inspecionar deploys e commits"
+    required: true
+    secret: true
+  - name: "OBSERVABILITY_API_URL"
+    description: "URL base da API de logs e telemetria (Datadog ou Grafana)"
+    default: "https://api.datadoghq.com/api/v1"
+    required: false
+    secret: false
+  - name: "OBSERVABILITY_API_KEY"
+    description: "Chave de autenticação na plataforma de observabilidade"
+    required: true
+    secret: true
+  - name: "KUBERNETES_API_TOKEN"
+    description: "Token de service account para comandos controlados no cluster Kubernetes"
+    required: true
+    secret: true
+  - name: "SLACK_WARROOM_WEBHOOK"
+    description: "Webhook do canal #war-room de engenharia no Slack"
+    required: true
+    secret: true
+
+tools:
+  - name: "observability_logs_api"
+    kind: "http"
+    description: "Busca logs de erro, picos de latência e stack traces recentes no Datadog"
+    input_schema:
+      type: "object"
+      properties:
+        service_name:
+          type: "string"
+      required:
+        - "service_name"
+    config:
+      method: "GET"
+      url_template: "${OBSERVABILITY_API_URL}/logs?service={service_name}"
+      headers:
+        Authorization: "Bearer ${OBSERVABILITY_API_KEY}"
+  - name: "github_recent_commits_api"
+    kind: "http"
+    description: "Lista últimos commits e pull requests deployados no repositório do serviço"
+    input_schema:
+      type: "object"
+      properties:
+        repository:
+          type: "string"
+      required:
+        - "repository"
+    config:
+      method: "GET"
+      url_template: "https://api.github.com/repos/{repository}/commits"
+      headers:
+        Authorization: "Bearer ${GITHUB_API_TOKEN}"
+        User-Agent: "Enxame-SRE-Bot"
+  - name: "kubernetes_restart_worker_api"
+    kind: "http"
+    description: "Executa reinício gracioso (rolling restart) de pods ou workers específicos"
+    input_schema:
+      type: "object"
+      properties:
+        deployment_name:
+          type: "string"
+        namespace:
+          type: "string"
+      required:
+        - "deployment_name"
+        - "namespace"
+    config:
+      method: "POST"
+      url_template: "https://k8s-proxy.example.com/apis/apps/v1/namespaces/{namespace}/deployments/{deployment_name}/restart"
+      headers:
+        Authorization: "Bearer ${KUBERNETES_API_TOKEN}"
+        Content-Type: "application/json"
+  - name: "slack_warroom_briefing"
+    kind: "http"
+    description: "Publica resumo consolidado do incidente e plano de ação na war-room"
+    input_schema:
+      type: "object"
+      properties:
+        incident_summary:
+          type: "string"
+      required:
+        - "incident_summary"
+    config:
+      method: "POST"
+      url_template: "${SLACK_WARROOM_WEBHOOK}"
+      headers:
+        Content-Type: "application/json"
+
+knowledge_bases:
+  - name: "sre_runbooks_kb"
+    description: "Procedimentos operacionais padrão (SOPs), runbooks de falha e topologia dos microsserviços"
+    embedding_provider: "fastembed"
+    embedding_model: "BAAI/bge-small-en-v1.5"
+    embedding_dim: 384
+
+agents:
+  - name: "sre_incident_commander"
+    objective: "Orquestrar a resposta a incidentes críticos, consultar runbooks e coordenar mitigação"
+    guidance: "Ao receber um alerta, oriente o agente de diagnóstico a coletar logs e commits. Consulte a base de runbooks. Se houver remediação segura homologada (como restart de worker), execute-a e publique o briefing no canal da war-room."
+    provider: "google"
+    model: "gemini-3.5-flash"
+    knowledge_bases:
+      - "sre_runbooks_kb"
+    tools:
+      - "kubernetes_restart_worker_api"
+      - "slack_warroom_briefing"
+    delegates:
+      - alias: "diagnostician"
+        task_hint: "Buscar logs de erro e commits recentes no GitHub"
+        agent: "sre_diagnostic_agent"
+  - name: "sre_diagnostic_agent"
+    objective: "Extrair telemetria de observabilidade e histórico recente de deploys"
+    provider: "google"
+    model: "gemini-3.5-flash"
+    tools:
+      - "observability_logs_api"
+      - "github_recent_commits_api"
+
+triggers:
+  - name: "sre_alert_webhook"
+    type: "webhook"
+    agent: "sre_incident_commander"
+    input_template: "Alerta de incidente crítico recebido: {{payload}}"

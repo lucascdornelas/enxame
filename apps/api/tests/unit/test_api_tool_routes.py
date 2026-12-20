@@ -491,3 +491,36 @@ async def test_patching_an_unknown_tool_is_a_404(api: ModuleType) -> None:
         response = await http.patch(f"/api/v1/tools/{TOOL_ID}", json={"enabled": False})
 
     assert response.status_code == 404
+
+
+async def test_tool_sensitive_config_encrypted_in_db_and_masked_in_api(api: ModuleType) -> None:
+    session = FakeSession()
+    payload = {
+        "kind": "mcp",
+        "name": "custom_mcp_tool",
+        "description": "Call secure MCP server",
+        "input_schema": {"type": "object", "properties": {}},
+        "config": {
+            "server_url": "https://mcp.example.com/sse",
+            "tool_name": "secure_query",
+            "auth_header": "Bearer secret_mcp_jwt_token_12345",
+        },
+    }
+
+    async with client(api, session) as http:
+        response = await http.post("/api/v1/tools", json=payload)
+
+    assert response.status_code == 201
+    out = response.json()
+    assert out["config"]["auth_header"] == "********"
+
+    # Verify that in session.added ToolRow, the auth_header is encrypted
+    added_tool = session.added[0]
+    assert added_tool.config["auth_header"].startswith("enc:v1:")
+    assert "secret_mcp_jwt_token" not in added_tool.config["auth_header"]
+
+    # Verify that to_tool decrypts for runtime execution
+    from enxame.db.repositories import to_tool
+
+    tool_domain = to_tool(added_tool)
+    assert tool_domain.config["auth_header"] == "Bearer secret_mcp_jwt_token_12345"

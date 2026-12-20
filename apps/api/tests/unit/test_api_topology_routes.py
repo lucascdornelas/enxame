@@ -93,10 +93,18 @@ class FakeSession:
     """Answers the two reads the route makes: the agents, and the triggers."""
 
     def __init__(
-        self, *, agents: list[AgentRow] | None = None, triggers: list[TriggerRow] | None = None
+        self,
+        *,
+        agents: list[AgentRow] | None = None,
+        triggers: list[TriggerRow] | None = None,
+        workspaces: list[Any] | None = None,
     ) -> None:
         self._agents = agents or []
         self._triggers = triggers or []
+        self._workspaces = {getattr(w, "id", None): w for w in (workspaces or [])}
+
+    async def get(self, entity: Any, identity: Any, **_: Any) -> Any | None:
+        return self._workspaces.get(identity)
 
     async def execute(self, statement: Any) -> FakeResult:
         assert isinstance(statement, Select)
@@ -124,9 +132,11 @@ def client(api: ModuleType, session: FakeSession) -> AsyncClient:
     return AsyncClient(transport=ASGITransport(app=app), base_url="http://test")
 
 
-async def get_topology(api: ModuleType, session: FakeSession) -> dict[str, Any]:
+async def get_topology(
+    api: ModuleType, session: FakeSession, headers: dict[str, str] | None = None
+) -> dict[str, Any]:
     async with client(api, session) as http:
-        response = await http.get("/api/v1/topology")
+        response = await http.get("/api/v1/topology", headers=headers)
     assert response.status_code == 200
     return response.json()
 
@@ -330,3 +340,40 @@ async def test_archived_agents_are_included(api: ModuleType) -> None:
     body = await get_topology(api, FakeSession(agents=[archived]))
 
     assert body["nodes"][0]["status"] == "archived"
+
+
+async def test_topology_is_isolated_to_active_workspace(api: ModuleType) -> None:
+    """Agents from other workspaces must not leak into the active workspace topology."""
+    from enxame.db.models import WorkspaceRow
+
+    ws1_id = uuid.UUID("0192f0c0-0000-7000-8000-000000000001")
+    ws2_id = uuid.UUID("0192f0c0-0000-7000-8000-000000000002")
+
+    ws1 = WorkspaceRow(
+        id=ws1_id,
+        slug="ws1",
+        name="Workspace 1",
+        status="active",
+        created_at=CREATED_AT,
+        updated_at=CREATED_AT,
+    )
+    ws2 = WorkspaceRow(
+        id=ws2_id,
+        slug="ws2",
+        name="Workspace 2",
+        status="active",
+        created_at=CREATED_AT,
+        updated_at=CREATED_AT,
+    )
+
+    agent_ws1 = make_agent_row(AGENT_ID, workspace_id=ws1_id, name="ws1-agent")
+    agent_ws2 = make_agent_row(OTHER_ID, workspace_id=ws2_id, name="ws2-agent")
+
+    body_ws1 = await get_topology(
+        api,
+        FakeSession(agents=[agent_ws1, agent_ws2], workspaces=[ws1, ws2]),
+        headers={"X-Workspace-ID": str(ws1_id)},
+    )
+    node_names = [n["name"] for n in body_ws1["nodes"] if n["kind"] == "agent"]
+    assert "ws1-agent" in node_names
+    assert "ws2-agent" not in node_names

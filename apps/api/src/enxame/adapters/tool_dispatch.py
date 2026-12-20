@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Any, Protocol
 
 from enxame.adapters.http_tool import ExecutionResult, HttpToolExecutor
+from enxame.adapters.mcp_tool import McpToolExecutor
 from enxame.adapters.transform_tool import StepReader, TransformExecutor
 from enxame.domain.models import Tool, ToolKind
 from enxame.domain.protocols import ToolContext
@@ -77,5 +78,6 @@ def build_dispatcher(steps: StepReader) -> ToolDispatcher:
         executors={
             ToolKind.HTTP: HttpToolExecutor(),
             ToolKind.TRANSFORM: TransformExecutor(steps=steps),
+            ToolKind.MCP: McpToolExecutor(),
         }
     )

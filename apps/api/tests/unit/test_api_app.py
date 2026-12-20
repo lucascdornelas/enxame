@@ -132,6 +132,11 @@ def test_the_routes_are_published_under_the_versioned_prefix(api: ModuleType) ->
     paths = api.create_app().openapi()["paths"]
 
     assert set(paths) == {
+        "/api/v1/auth/register",
+        "/api/v1/auth/login",
+        "/api/v1/auth/me",
+        "/api/v1/auth/config",
+        "/api/v1/auth/social",
         "/api/v1/tools",
         "/api/v1/tools/{tool_id}",
         "/api/v1/tools/{tool_id}/test",
@@ -141,8 +146,12 @@ def test_the_routes_are_published_under_the_versioned_prefix(api: ModuleType) ->
         "/api/v1/agents/{agent_id}/resume",
         "/api/v1/runs",
         "/api/v1/runs/{run_id}",
+        "/api/v1/runs/{run_id}/feedback",
+        "/api/v1/runs/{run_id}/promote-to-knowledge",
         "/api/v1/runs/{run_id}/events",
         "/api/v1/runs/{run_id}/cancel",
+        "/api/v1/contacts/{contact_id}/memories",
+        "/api/v1/contacts/{contact_id}/memories/{memory_id}",
         "/api/v1/providers",
         "/api/v1/providers/{provider}/probe",
         "/api/v1/triggers",
@@ -159,6 +168,30 @@ def test_the_routes_are_published_under_the_versioned_prefix(api: ModuleType) ->
         "/api/v1/embedding-providers",
         "/api/v1/stats/overview",
         "/api/v1/topology",
+        "/api/v1/workspaces",
+        "/api/v1/workspaces/current",
+        "/api/v1/workspaces/export-blueprint",
+        "/api/v1/workspaces/import-blueprint",
+        "/api/v1/workspaces/{workspace_id}/members",
+        "/api/v1/workspaces/{workspace_id}/members/invite",
+        "/api/v1/workspaces/{workspace_id}/members/{member_id}",
+        "/api/v1/workspaces/{id_or_slug}",
+        "/api/v1/blueprints/templates",
+        "/api/v1/blueprints/templates/{slug}",
+        "/api/v1/channels",
+        "/api/v1/channels/{channel_id}",
+        "/api/v1/channels/{channel_id}/webhook",
+        "/api/v1/channels/{channel_id}/simulate",
+        "/api/v1/threads",
+        "/api/v1/threads/stream",
+        "/api/v1/threads/{thread_id}",
+        "/api/v1/threads/{thread_id}/messages",
+        "/api/v1/threads/{thread_id}/status",
+        "/api/v1/threads/{thread_id}/assign",
+        "/api/v1/threads/{thread_id}/reply",
+        "/api/v1/architect/sessions",
+        "/api/v1/architect/sessions/{session_id}",
+        "/api/v1/architect/sessions/{session_id}/chat",
         # Outside the versioned prefix on purpose (§6.4): this one is pasted into somebody
         # else's webhook configuration, so it is not a path to renumber.
         "/hooks/{token}",
@@ -172,8 +205,16 @@ def test_the_routes_are_published_under_the_versioned_prefix(api: ModuleType) ->
     assert set(paths["/api/v1/agents/{agent_id}/resume"]) == {"post"}
     assert set(paths["/api/v1/runs"]) == {"get"}
     assert set(paths["/api/v1/runs/{run_id}"]) == {"get"}
+    assert set(paths["/api/v1/runs/{run_id}/feedback"]) == {"get", "post"}
+    assert set(paths["/api/v1/runs/{run_id}/promote-to-knowledge"]) == {"post"}
     assert set(paths["/api/v1/runs/{run_id}/events"]) == {"get"}
     assert set(paths["/api/v1/runs/{run_id}/cancel"]) == {"post"}
+    assert set(paths["/api/v1/contacts/{contact_id}/memories"]) == {"get", "post", "delete"}
+    assert set(paths["/api/v1/contacts/{contact_id}/memories/{memory_id}"]) == {
+        "patch",
+        "put",
+        "delete",
+    }
     assert set(paths["/api/v1/providers"]) == {"get"}
     assert set(paths["/api/v1/providers/{provider}/probe"]) == {"post"}
     assert set(paths["/api/v1/triggers"]) == {"get", "post"}
@@ -192,6 +233,26 @@ def test_the_routes_are_published_under_the_versioned_prefix(api: ModuleType) ->
     assert set(paths["/api/v1/embedding-providers"]) == {"get"}
     assert set(paths["/api/v1/stats/overview"]) == {"get"}
     assert set(paths["/api/v1/topology"]) == {"get"}
+    assert set(paths["/api/v1/workspaces"]) == {"get", "post"}
+    assert set(paths["/api/v1/workspaces/current"]) == {"get"}
+    assert set(paths["/api/v1/workspaces/export-blueprint"]) == {"get"}
+    assert set(paths["/api/v1/workspaces/import-blueprint"]) == {"post"}
+    assert set(paths["/api/v1/workspaces/{workspace_id}/members"]) == {"get"}
+    assert set(paths["/api/v1/workspaces/{workspace_id}/members/invite"]) == {"post"}
+    assert set(paths["/api/v1/workspaces/{workspace_id}/members/{member_id}"]) == {
+        "patch",
+        "delete",
+    }
+    assert set(paths["/api/v1/workspaces/{id_or_slug}"]) == {"get"}
+    assert set(paths["/api/v1/blueprints/templates"]) == {"get"}
+    assert set(paths["/api/v1/blueprints/templates/{slug}"]) == {"get"}
+    assert set(paths["/api/v1/channels"]) == {"get", "post"}
+    assert set(paths["/api/v1/channels/{channel_id}"]) == {"get", "patch", "delete"}
+    assert set(paths["/api/v1/channels/{channel_id}/webhook"]) == {"get", "post"}
+    assert set(paths["/api/v1/channels/{channel_id}/simulate"]) == {"post"}
+    assert set(paths["/api/v1/architect/sessions"]) == {"get", "post"}
+    assert set(paths["/api/v1/architect/sessions/{session_id}"]) == {"get", "patch", "delete"}
+    assert set(paths["/api/v1/architect/sessions/{session_id}/chat"]) == {"post"}
     assert set(paths["/hooks/{token}"]) == {"post"}
 
 

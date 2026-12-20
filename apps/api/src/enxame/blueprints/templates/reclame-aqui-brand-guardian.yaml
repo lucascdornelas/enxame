@@ -1,0 +1,140 @@
+version: "3.0"
+metadata:
+  name: "Monitoramento de Crise e Resposta a Reclamações Públicas"
+  title: "Monitoramento de Crise e Resposta a Reclamações Públicas"
+  slug: "reclame-aqui-brand-guardian"
+  description: "Detecta queixas públicas no Reclame Aqui ou redes sociais, investiga no CRM e redige resposta com alinhamento jurídico."
+  summary: "Detecta queixas públicas no Reclame Aqui ou redes sociais, investiga no CRM e redige resposta com alinhamento jurídico."
+  author: "Enxame Official"
+  category: "Atendimento"
+  difficulty: "Intermediário"
+  estimated_setup_time: "10 minutos"
+  required_integrations:
+    - "Reclame Aqui / Social API"
+    - "Slack / Teams"
+    - "CRM"
+  roi_highlight: "Proteja a reputação da marca respondendo a queixas públicas em minutos com alinhamento jurídico."
+  tags:
+    - "atendimento"
+    - "reclame-aqui"
+    - "crise"
+    - "reputacao"
+    - "compliance"
+  architecture_preview:
+    nodes:
+      - id: "public_complaint_webhook"
+        label: "Webhook Nova Reclamação"
+        type: "trigger"
+      - id: "brand_guardian_coordinator"
+        label: "Guardião de Marca & Compliance"
+        type: "agent"
+      - id: "customer_history_investigator"
+        label: "Investigador CRM"
+        type: "agent"
+      - id: "compliance_guidelines_kb"
+        label: "Diretrizes Jurídicas & CDC"
+        type: "knowledge_base"
+      - id: "crm_customer_history"
+        label: "API Histórico CRM"
+        type: "tool"
+      - id: "slack_approvals_api"
+        label: "Aprovação Slack Gerência"
+        type: "tool"
+    edges:
+      - from: "public_complaint_webhook"
+        to: "brand_guardian_coordinator"
+      - from: "brand_guardian_coordinator"
+        to: "compliance_guidelines_kb"
+      - from: "brand_guardian_coordinator"
+        to: "customer_history_investigator"
+      - from: "brand_guardian_coordinator"
+        to: "slack_approvals_api"
+      - from: "customer_history_investigator"
+        to: "crm_customer_history"
+
+variables:
+  - name: "CRM_API_URL"
+    description: "URL da API do CRM para consulta de clientes"
+    default: "https://crm.example.com/api"
+    required: false
+    secret: false
+  - name: "CRM_API_KEY"
+    description: "Chave de acesso à API do CRM"
+    required: true
+    secret: true
+  - name: "SLACK_APPROVALS_WEBHOOK"
+    description: "Webhook do canal de aprovações da gerência no Slack"
+    required: true
+    secret: true
+
+tools:
+  - name: "crm_customer_history"
+    kind: "http"
+    description: "Busca compras passadas, chamados abertos e histórico de satisfação do cliente"
+    input_schema:
+      type: "object"
+      properties:
+        document_number:
+          type: "string"
+      required:
+        - "document_number"
+    config:
+      method: "GET"
+      url_template: "${CRM_API_URL}/customers/{document_number}/history"
+      headers:
+        Authorization: "Bearer ${CRM_API_KEY}"
+  - name: "slack_approvals_api"
+    kind: "http"
+    description: "Envia o rascunho de resposta corporativa para aprovação formal da liderança"
+    input_schema:
+      type: "object"
+      properties:
+        complaint_url:
+          type: "string"
+        draft_response:
+          type: "string"
+        severity:
+          type: "string"
+      required:
+        - "complaint_url"
+        - "draft_response"
+        - "severity"
+    config:
+      method: "POST"
+      url_template: "${SLACK_APPROVALS_WEBHOOK}"
+      headers:
+        Content-Type: "application/json"
+
+knowledge_bases:
+  - name: "compliance_guidelines_kb"
+    description: "Manual de comunicação de crise, regras do Código de Defesa do Consumidor e tom de voz institucional"
+    embedding_provider: "fastembed"
+    embedding_model: "BAAI/bge-small-en-v1.5"
+    embedding_dim: 384
+
+agents:
+  - name: "brand_guardian_coordinator"
+    objective: "Analisar queixas públicas, investigar histórico e preparar respostas empáticas e juridicamente seguras"
+    guidance: "Identifique a severidade do dano à imagem. Peça ao investigador o histórico do cliente no CRM. Consulte a base jurídica para garantir conformidade e submeta o rascunho para aprovação da liderança no Slack."
+    provider: "google"
+    model: "gemini-3.5-flash"
+    knowledge_bases:
+      - "compliance_guidelines_kb"
+    tools:
+      - "slack_approvals_api"
+    delegates:
+      - alias: "historian"
+        task_hint: "Buscar compras anteriores e chamados do reclamante"
+        agent: "customer_history_investigator"
+  - name: "customer_history_investigator"
+    objective: "Recuperar dossiê do reclamante nos registros corporativos de CRM"
+    provider: "google"
+    model: "gemini-3.5-flash"
+    tools:
+      - "crm_customer_history"
+
+triggers:
+  - name: "public_complaint_webhook"
+    type: "webhook"
+    agent: "brand_guardian_coordinator"
+    input_template: "Nova queixa pública detectada: {{payload}}"

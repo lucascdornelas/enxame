@@ -36,16 +36,25 @@ from enxame.adapters.chat_models import (
     configured_providers,
 )
 from enxame.config import get_settings
+from enxame.domain.blueprints import Blueprint, BlueprintVariable
 from enxame.domain.models import (
     CONFIG_BY_KIND,
     DELEGATE_TOOL_PREFIX,
     MAX_SUBAGENTS,
     RESERVED_TOOL_NAMES,
     TRANSFORM_INPUT_SCHEMA,
+    ArchitectMessageRole,
+    ChannelMode,
+    ChannelStatus,
+    ChannelType,
+    ContactMemoryCategory,
     Hit,
+    RunFeedbackRating,
     RunStatus,
     ToolKind,
     TriggerType,
+    WorkspaceRole,
+    WorkspaceStatus,
     validate_cron_expression,
     validate_input_schema,
     validate_timezone,
@@ -958,6 +967,7 @@ class RunOut(BaseModel):
     # The interface formats it; it never does arithmetic on it.
     cost_cents: str = "0"
     cache_read_tokens: int = 0
+    promoted_to_knowledge_at: datetime | None = None
     created_at: datetime
     steps: list[RunStepOut] = Field(default_factory=list)
 
@@ -986,6 +996,35 @@ class RunStatusOut(BaseModel):
 
     status: str
     iterations: int
+
+
+class RunFeedbackCreate(BaseModel):
+    """Human-in-the-loop evaluation and optional correction payload."""
+
+    rating: RunFeedbackRating
+    corrected_output: str | None = None
+    operator_notes: str | None = None
+
+
+class RunFeedbackOut(BaseModel):
+    """Evaluation, corrected output, and audit notes recorded for a run."""
+
+    id: str
+    workspace_id: str
+    run_id: str
+    rating: RunFeedbackRating
+    corrected_output: str | None = None
+    operator_notes: str | None = None
+    created_at: datetime
+    updated_at: datetime
+
+
+class RunPromoteToKnowledgeCreate(BaseModel):
+    """Payload to curate and promote a run to a knowledge base."""
+
+    knowledge_base_id: uuid.UUID
+    title: str | None = None
+    content: str = Field(min_length=1)
 
 
 class KnowledgeBaseCreate(BaseModel):
@@ -1083,6 +1122,7 @@ class DocumentOut(BaseModel):
     status: str
     error: str | None
     chunk_count: int
+    source_run_id: str | None = None
     created_at: datetime
 
 
@@ -1174,3 +1214,382 @@ class TopologyOut(BaseModel):
 
     nodes: list[TopologyNode]
     edges: list[TopologyEdge]
+
+
+class WorkspaceCreate(BaseModel):
+    name: str = Field(min_length=1, max_length=128)
+    slug: str = Field(min_length=1, max_length=64, pattern=r"^[a-z0-9-]+$")
+
+
+class WorkspaceResponse(BaseModel):
+    id: uuid.UUID
+    slug: str
+    name: str
+    status: WorkspaceStatus = WorkspaceStatus.ACTIVE
+    created_at: datetime
+    updated_at: datetime
+
+
+class ChannelCreate(BaseModel):
+    name: str = Field(min_length=1, max_length=128)
+    type: ChannelType
+    mode: ChannelMode = ChannelMode.AUTONOMOUS
+    agent_id: uuid.UUID | None = None
+    credentials: dict[str, Any] = Field(default_factory=dict)
+    is_sandbox: bool = False
+
+
+class ChannelUpdate(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=128)
+    mode: ChannelMode | None = None
+    agent_id: uuid.UUID | None = None
+    status: ChannelStatus | None = None
+    is_sandbox: bool | None = None
+    credentials: dict[str, Any] | None = None
+
+
+class ChannelOut(BaseModel):
+    id: str
+    name: str
+    type: ChannelType
+    mode: ChannelMode
+    agent_id: str | None = None
+    credentials: dict[str, Any]
+    status: ChannelStatus
+    is_sandbox: bool = False
+    created_at: datetime
+    updated_at: datetime
+
+
+class ChannelList(BaseModel):
+    items: list[ChannelOut]
+
+
+class ChannelSimulateRequest(BaseModel):
+    external_contact_id: str = Field(min_length=1, max_length=128)
+    content: str = ""
+    media_urls: list[str] = Field(default_factory=list)
+    contact_metadata: dict[str, Any] = Field(default_factory=dict)
+
+
+class ChannelSimulateResponse(BaseModel):
+    status: str
+    thread_id: str
+    message_id: str
+    queued: bool
+
+
+class ContactMemoryCreate(BaseModel):
+    fact: str
+    category: ContactMemoryCategory
+    channel_id: uuid.UUID | None = None
+    source_run_id: uuid.UUID | None = None
+
+    @field_validator("fact")
+    @classmethod
+    def validate_fact(cls, v: str) -> str:
+        stripped = v.strip()
+        if not stripped:
+            raise ValueError("fact cannot be blank")
+        return stripped
+
+
+class ContactMemoryUpdate(BaseModel):
+    fact: str | None = None
+    category: ContactMemoryCategory | None = None
+
+    @field_validator("fact")
+    @classmethod
+    def validate_fact(cls, v: str | None) -> str | None:
+        if v is not None:
+            stripped = v.strip()
+            if not stripped:
+                raise ValueError("fact cannot be blank")
+            return stripped
+        return None
+
+    @model_validator(mode="after")
+    def validate_has_updates(self) -> ContactMemoryUpdate:
+        if self.fact is None and self.category is None:
+            raise ValueError("at least one of fact or category must be provided")
+        return self
+
+
+class ContactMemoryOut(BaseModel):
+    id: str
+    workspace_id: str
+    external_contact_id: str
+    channel_id: str | None = None
+    fact: str
+    category: ContactMemoryCategory
+    source_run_id: str | None = None
+    created_at: datetime
+    updated_at: datetime
+
+
+class ContactMemoryList(BaseModel):
+    items: list[ContactMemoryOut]
+    next_cursor: str | None = None
+    has_more: bool = False
+
+
+class ContactPurgeOut(BaseModel):
+    purged_count: int
+    external_contact_id: str
+
+
+DEFAULT_ARCHITECT_SESSION_TITLE = "Untitled design"
+
+
+class ArchitectSessionCreate(BaseModel):
+    """A new session, with an optional title.
+
+    Left blank, ``routes.architect`` names it ``DEFAULT_ARCHITECT_SESSION_TITLE`` rather
+    than refusing the request: the title is set at the *start* of a design, before there
+    is anything in the conversation worth summarising, and refusing to create a session
+    over a missing label would only push that same guess onto the caller.
+    """
+
+    title: str | None = Field(default=None, min_length=1, max_length=200)
+
+
+class ArchitectSessionPatch(BaseModel):
+    """What may be changed about a session directly: its title, and its draft YAML.
+
+    ``extra="forbid"`` for the same reason ``KnowledgeBasePatch`` uses it: ``messages`` is
+    conspicuously absent, and a client naming it should be refused rather than silently
+    ignored. The turn history is appended by the chat endpoint (Ticket 02), one exchange at
+    a time — a client overwriting it wholesale through this route could lose turns a
+    concurrent chat call is in the middle of writing.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    title: str | None = Field(default=None, min_length=1, max_length=200)
+    draft_yaml: str | None = None
+
+
+class ArchitectMessageOut(BaseModel):
+    role: ArchitectMessageRole
+    content: str
+
+
+class ArchitectSessionOut(BaseModel):
+    id: str
+    workspace_id: str
+    title: str
+    draft_yaml: str | None = None
+    created_at: datetime
+    updated_at: datetime
+
+
+class ArchitectSessionDetailOut(ArchitectSessionOut):
+    """The session with its full turn history, returned only by ``GET /{session_id}``.
+
+    Split from ``ArchitectSessionOut`` for the reason ``RunOut`` is split from a summary
+    elsewhere in this file: the list a drawer renders has no use for every turn of every
+    session, and fetching them all to show a title and a timestamp is the cost a listing
+    screen should never pay.
+    """
+
+    messages: list[ArchitectMessageOut] = Field(default_factory=list)
+
+
+class ArchitectSessionList(BaseModel):
+    items: list[ArchitectSessionOut]
+
+
+class ArchitectChatRequest(BaseModel):
+    """User input prompt submitted to the Solution Architect conversational engine."""
+
+    message: str = Field(min_length=1)
+
+
+class ArchitectChatResponse(BaseModel):
+    """Response from one reasoning turn with the Solution Architect.
+
+    Returns the assistant's textual reply, the updated Blueprint draft YAML (if generated
+    or refined), and its parsed declarative model representation.
+    """
+
+    reply: str
+    draft_yaml: str | None = None
+    blueprint: Blueprint | None = None
+
+
+class BlueprintImportRequest(BaseModel):
+    yaml: str | None = None
+    template_slug: str | None = None
+    variable_values: dict[str, str] = Field(default_factory=dict)
+
+    @model_validator(mode="after")
+    def check_source_present(self) -> BlueprintImportRequest:
+        if not self.yaml and not self.template_slug:
+            raise ValueError("either 'yaml' or 'template_slug' must be provided")
+        return self
+
+
+class BlueprintImportResponse(BaseModel):
+    workspace_id: uuid.UUID
+    tools_created: int
+    knowledge_bases_created: int
+    agents_created: int
+    delegations_created: int
+    triggers_created: int
+    channels_created: int
+    agent_ids: dict[str, uuid.UUID]
+
+
+class TemplateSummaryResponse(BaseModel):
+    slug: str
+    title: str
+    summary: str
+    category: str
+    difficulty: str
+    estimated_setup_time: str
+    required_integrations: list[str] = Field(default_factory=list)
+    roi_highlight: str | None = None
+    tags: list[str] = Field(default_factory=list)
+    author: str | None = None
+    architecture_preview: dict[str, Any] | None = None
+
+
+class TemplateListResponse(BaseModel):
+    items: list[TemplateSummaryResponse]
+
+
+class TemplateDetailResponse(TemplateSummaryResponse):
+    variables: list[BlueprintVariable] = Field(default_factory=list)
+    blueprint: Blueprint
+    raw_yaml: str
+
+
+class ThreadOut(BaseModel):
+    id: str
+    workspace_id: str
+    channel_id: str
+    external_contact_id: str
+    contact_metadata: dict[str, Any]
+    status: str
+    assigned_to: Literal["agent", "human"] = "agent"
+    last_message_at: datetime
+    created_at: datetime
+    updated_at: datetime
+
+
+class ThreadList(BaseModel):
+    items: list[ThreadOut]
+
+
+class ThreadMessageOut(BaseModel):
+    id: str
+    thread_id: str
+    workspace_id: str
+    channel_id: str
+    direction: str
+    external_message_id: str
+    role: str
+    content: str
+    media_urls: list[str] = Field(default_factory=list)
+    run_id: str | None = None
+    created_at: datetime
+
+
+class ThreadMessageList(BaseModel):
+    items: list[ThreadMessageOut]
+
+
+class ThreadStatusUpdate(BaseModel):
+    status: str
+
+
+class ThreadAssign(BaseModel):
+    assigned_to: Literal["agent", "human"]
+
+
+class ThreadReplyCreate(BaseModel):
+    content: str = Field(min_length=1)
+    media_urls: list[str] = Field(default_factory=list)
+
+
+class UserRegisterRequest(BaseModel):
+    email: str = Field(min_length=3)
+    password: str = Field(min_length=6)
+    name: str | None = None
+
+
+class UserLoginRequest(BaseModel):
+    email: str
+    password: str
+
+
+class UserResponse(BaseModel):
+    id: uuid.UUID
+    email: str
+    name: str | None = None
+    avatar_url: str | None = None
+    created_at: datetime
+
+
+class AuthTokenResponse(BaseModel):
+    access_token: str
+    token_type: str = "bearer"
+    user: UserResponse
+
+
+class WorkspaceMembershipSummary(BaseModel):
+    workspace_id: uuid.UUID
+    role: WorkspaceRole
+
+
+class CurrentUserResponse(BaseModel):
+    id: uuid.UUID
+    email: str
+    name: str | None = None
+    avatar_url: str | None = None
+    created_at: datetime
+    active_workspace_id: uuid.UUID | None = None
+    active_role: WorkspaceRole | None = None
+    memberships: list[WorkspaceMembershipSummary] = Field(default_factory=list)
+
+
+class WorkspaceMemberResponse(BaseModel):
+    id: uuid.UUID
+    user_id: uuid.UUID
+    workspace_id: uuid.UUID
+    role: WorkspaceRole
+    name: str | None = None
+    email: str
+    avatar_url: str | None = None
+    created_at: datetime
+    updated_at: datetime | None = None
+
+
+class WorkspaceMemberInviteRequest(BaseModel):
+    email: str
+    role: WorkspaceRole = WorkspaceRole.VIEWER
+
+
+class WorkspaceMemberUpdateRequest(BaseModel):
+    role: WorkspaceRole
+
+
+class SocialAuthRequest(BaseModel):
+    provider: Literal["google", "github", "supabase", "firebase", "local"]
+    token: str | None = None
+    code: str | None = None
+    redirect_uri: str | None = None
+    email: str | None = None
+    name: str | None = None
+    avatar_url: str | None = None
+    workspace_id: uuid.UUID | None = None
+
+
+class AuthProviderConfigResponse(BaseModel):
+    provider: str
+    auth_disabled: bool
+    google_enabled: bool
+    google_client_id: str | None = None
+    github_enabled: bool
+    github_client_id: str | None = None
+    supabase_enabled: bool

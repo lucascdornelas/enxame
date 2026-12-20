@@ -92,6 +92,7 @@ class ErrorCode(StrEnum):
     # --- runs ---------------------------------------------------------------------
     RUN_NOT_FOUND = "run_not_found"
     RUN_NOT_QUEUED = "run_not_queued"
+    FEEDBACK_NOT_FOUND = "feedback_not_found"
     CURSOR_INVALID = "cursor_invalid"
     # A ``month`` parameter that is not ``YYYY-MM``. Refused rather than answered for the
     # current month: a screen quietly showing a period nobody asked about is worse than an
@@ -107,6 +108,10 @@ class ErrorCode(StrEnum):
     TOOL_IN_USE = "tool_in_use"
     # An edit that would leave a registration a create would have been refused for.
     TOOL_INVALID = "tool_invalid"
+
+    # --- channels -----------------------------------------------------------------
+    CHANNEL_NOT_FOUND = "channel_not_found"
+    CHANNEL_INVALID = "channel_invalid"
 
     # --- triggers -----------------------------------------------------------------
     TRIGGER_NOT_FOUND = "trigger_not_found"
@@ -138,6 +143,39 @@ class ErrorCode(StrEnum):
     WEBHOOK_NOT_FOUND = "webhook_not_found"
     WEBHOOK_BODY_TOO_LARGE = "webhook_body_too_large"
     WEBHOOK_BODY_NOT_JSON = "webhook_body_not_json"
+    # A channel delivery whose signature does not match what the channel's own secret
+    # produces over the raw body. Answered with 401: the delivery is unauthenticated, not
+    # malformed, and a sender retrying it will get the same answer until it is signed.
+    WEBHOOK_SIGNATURE_INVALID = "webhook_signature_invalid"
+    # The Meta subscription handshake, refused. Distinct from the code above because the
+    # handshake carries no body and therefore no signature — an operator grepping for a
+    # signature fault after a failed subscription would be chasing something that cannot
+    # exist. 403 rather than 401: there is no credential to re-send, only a token to correct.
+    WEBHOOK_VERIFY_TOKEN_INVALID = "webhook_verify_token_invalid"
+
+    # --- threads ------------------------------------------------------------------
+    THREAD_NOT_FOUND = "thread_not_found"
+
+    # --- contacts / memory --------------------------------------------------------
+    MEMORY_NOT_FOUND = "memory_not_found"
+    MEMORY_INVALID = "memory_invalid"
+
+    # --- blueprints ---------------------------------------------------------------
+    BLUEPRINT_VALIDATION_FAILED = "blueprint_validation_failed"
+    TEMPLATE_NOT_FOUND = "template_not_found"
+
+    # --- solution architect ---------------------------------------------------------
+    ARCHITECT_SESSION_NOT_FOUND = "architect_session_not_found"
+
+    # --- auth / rbac --------------------------------------------------------------
+    INSUFFICIENT_PERMISSIONS = "insufficient_permissions"
+    FORBIDDEN_WORKSPACE_ACCESS = "forbidden_workspace_access"
+
+    # --- members ------------------------------------------------------------------
+    MEMBER_NOT_FOUND = "member_not_found"
+    MEMBER_ALREADY_EXISTS = "member_already_exists"
+    MEMBER_INVALID = "member_invalid"
+    CANNOT_REMOVE_LAST_ADMIN = "cannot_remove_last_admin"
 
 
 class ApiError(Exception):

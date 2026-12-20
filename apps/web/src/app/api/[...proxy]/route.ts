@@ -40,6 +40,24 @@ async function body(request: Request): Promise<ArrayBuffer | undefined> {
   return bytes.byteLength > 0 ? bytes : undefined;
 }
 
+export function extractWorkspaceId(request: Request): string | undefined {
+  const explicit = request.headers.get("x-workspace-id");
+  if (explicit) return explicit;
+  const cookieHeader = request.headers.get("cookie");
+  if (!cookieHeader) return undefined;
+  const match = cookieHeader.match(/(?:^|;\s*)enxame_workspace_id=([^;]+)/);
+  return match ? decodeURIComponent(match[1]) : undefined;
+}
+
+export function extractAuthToken(request: Request): string | undefined {
+  const explicit = request.headers.get("authorization");
+  if (explicit) return explicit;
+  const cookieHeader = request.headers.get("cookie");
+  if (!cookieHeader) return undefined;
+  const match = cookieHeader.match(/(?:^|;\s*)enxame_token=([^;]+)/);
+  return match ? `Bearer ${decodeURIComponent(match[1])}` : undefined;
+}
+
 async function forward(request: Request, path: string[]): Promise<Response> {
   // From `request.url` rather than from a `searchParams` prop: this is the whole query
   // string, so `?agent_id=...` survives without this handler having to know which
@@ -47,12 +65,24 @@ async function forward(request: Request, path: string[]): Promise<Response> {
   const { search } = new URL(request.url);
   const target = `${serverApiBase()}/${path.join("/")}${search}`;
 
+  const upstreamHeaders: Record<string, string> = {
+    "content-type": request.headers.get("content-type") ?? "application/json",
+  };
+  const workspaceId = extractWorkspaceId(request);
+  if (workspaceId) {
+    upstreamHeaders["X-Workspace-ID"] = workspaceId;
+  }
+  const authToken = extractAuthToken(request);
+  if (authToken) {
+    upstreamHeaders["authorization"] = authToken;
+  }
+
   const upstream = await fetch(target, {
     method: request.method,
     // Passed on as it arrived. A multipart body's `content-type` carries the boundary the
     // API needs to split it into parts, and a value invented here would leave it with a body
     // it cannot read. The fallback is for a request that declared nothing at all.
-    headers: { "content-type": request.headers.get("content-type") ?? "application/json" },
+    headers: upstreamHeaders,
     body: await body(request),
     cache: "no-store",
   });
@@ -60,9 +90,17 @@ async function forward(request: Request, path: string[]): Promise<Response> {
   // `upstream.status` is passed on, and that is the point of writing this by hand: without
   // it a 404 or a 409 arrives as a 200 with the refusal in the body, and the client — which
   // decides on `response.ok` — reports success for a request the API rejected.
+  const responseHeaders: Record<string, string> = {
+    "content-type": upstream.headers.get("content-type") ?? "application/json",
+  };
+  const disposition = upstream.headers.get("content-disposition");
+  if (disposition) {
+    responseHeaders["content-disposition"] = disposition;
+  }
+
   return new Response(upstream.body, {
     status: upstream.status,
-    headers: { "content-type": upstream.headers.get("content-type") ?? "application/json" },
+    headers: responseHeaders,
   });
 }
 

@@ -9,6 +9,7 @@ from pgvector.sqlalchemy import Vector
 from sqlalchemy import (
     BigInteger,
     Boolean,
+    CheckConstraint,
     DateTime,
     ForeignKey,
     Index,
@@ -24,18 +25,40 @@ from sqlalchemy.dialects.postgresql import ARRAY, JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from enxame.db.base import Base
+from enxame.domain.models import DEFAULT_WORKSPACE_ID
 
 
 def _uuid() -> uuid.UUID:
     return uuid.uuid4()
 
 
-class ToolRow(Base):
-    __tablename__ = "tools"
+class WorkspaceRow(Base):
+    __tablename__ = "workspaces"
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=_uuid)
+    slug: Mapped[str] = mapped_column(String(64), nullable=False, unique=True, index=True)
+    name: Mapped[str] = mapped_column(String(128), nullable=False)
+    status: Mapped[str] = mapped_column(String(32), nullable=False, default="active")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
+    )
+
+
+class ToolRow(Base):
+    __tablename__ = "tools"
+    __table_args__ = (UniqueConstraint("workspace_id", "name", name="uq_tools_workspace_name"),)
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=_uuid)
+    workspace_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("workspaces.id", ondelete="CASCADE"),
+        nullable=False,
+        default=lambda: DEFAULT_WORKSPACE_ID,
+        index=True,
+    )
     kind: Mapped[str] = mapped_column(String(32), nullable=False)
-    name: Mapped[str] = mapped_column(String(64), nullable=False, unique=True)
+    name: Mapped[str] = mapped_column(String(64), nullable=False)
     description: Mapped[str] = mapped_column(Text, nullable=False)
     input_schema: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
     config: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
@@ -48,9 +71,17 @@ class ToolRow(Base):
 
 class AgentRow(Base):
     __tablename__ = "agents"
+    __table_args__ = (UniqueConstraint("workspace_id", "name", name="uq_agents_workspace_name"),)
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=_uuid)
-    name: Mapped[str] = mapped_column(String(128), nullable=False, unique=True)
+    workspace_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("workspaces.id", ondelete="CASCADE"),
+        nullable=False,
+        default=lambda: DEFAULT_WORKSPACE_ID,
+        index=True,
+    )
+    name: Mapped[str] = mapped_column(String(128), nullable=False)
     objective: Mapped[str] = mapped_column(Text, nullable=False)
     guidance: Mapped[str | None] = mapped_column(Text)
     # Python-side defaults, so this needs no migration and rewrites no stored row: they only
@@ -121,6 +152,13 @@ class AgentToolRow(Base):
     tool_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True), ForeignKey("tools.id", ondelete="RESTRICT"), primary_key=True
     )
+    workspace_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("workspaces.id", ondelete="CASCADE"),
+        nullable=False,
+        default=lambda: DEFAULT_WORKSPACE_ID,
+        index=True,
+    )
 
 
 class AgentSubagentRow(Base):
@@ -143,6 +181,13 @@ class AgentSubagentRow(Base):
     )
     subagent_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True), ForeignKey("agents.id", ondelete="RESTRICT"), primary_key=True
+    )
+    workspace_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("workspaces.id", ondelete="CASCADE"),
+        nullable=False,
+        default=lambda: DEFAULT_WORKSPACE_ID,
+        index=True,
     )
     alias: Mapped[str] = mapped_column(Text, nullable=False)
     task_hint: Mapped[str] = mapped_column(Text, nullable=False)
@@ -167,6 +212,13 @@ class TriggerRow(Base):
     __tablename__ = "triggers"
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=_uuid)
+    workspace_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("workspaces.id", ondelete="CASCADE"),
+        nullable=False,
+        default=lambda: DEFAULT_WORKSPACE_ID,
+        index=True,
+    )
     name: Mapped[str] = mapped_column(Text, nullable=False)
     type: Mapped[str] = mapped_column(String(32), nullable=False)
     agent_id: Mapped[uuid.UUID] = mapped_column(
@@ -200,10 +252,177 @@ class TriggerRow(Base):
     )
 
 
+class ChannelRow(Base):
+    """A communication channel configuration bound to a workspace."""
+
+    __tablename__ = "channels"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=_uuid)
+    workspace_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("workspaces.id", ondelete="CASCADE"),
+        nullable=False,
+        default=lambda: DEFAULT_WORKSPACE_ID,
+    )
+    name: Mapped[str] = mapped_column(String(128), nullable=False)
+    type: Mapped[str] = mapped_column(String(32), nullable=False)
+    mode: Mapped[str] = mapped_column(String(32), nullable=False, default="autonomous")
+    agent_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("agents.id", ondelete="SET NULL")
+    )
+    credentials: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
+    status: Mapped[str] = mapped_column(String(16), nullable=False, default="active")
+    is_sandbox: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=text("false")
+    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
+    )
+
+    __table_args__ = (
+        Index("ix_channels_workspace_type", "workspace_id", "type"),
+        Index("ix_channels_workspace_id", "workspace_id", "id"),
+    )
+
+
+class ThreadRow(Base):
+    """A persistent conversation session with an external contact in a channel.
+
+    ``workspace_id`` is carried here as well as on ``channels`` rather than joined for: every
+    tenant-scoped query in the platform filters on it directly, and a thread that has to reach
+    through its channel to prove which tenant it belongs to is one join away from an isolation
+    bug on the day somebody forgets it.
+    """
+
+    __tablename__ = "threads"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=_uuid)
+    workspace_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("workspaces.id", ondelete="CASCADE"),
+        nullable=False,
+        default=lambda: DEFAULT_WORKSPACE_ID,
+        index=True,
+    )
+    # No index of its own: ``uq_threads_channel_contact`` leads with ``channel_id``, and
+    # PostgreSQL serves a lookup on a composite index's leading column from that index. A
+    # second B-tree would be written on every inbound turn and read by nothing.
+    channel_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("channels.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    external_contact_id: Mapped[str] = mapped_column(String(128), nullable=False, index=True)
+    contact_metadata: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, default=dict)
+    status: Mapped[str] = mapped_column(String(16), nullable=False, default="open")
+    assigned_to: Mapped[str] = mapped_column(String(16), nullable=False, default="agent")
+    last_message_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
+    )
+
+    # No index on ``workspace_id`` alone here: ``index=True`` on the column already declares
+    # ``ix_threads_workspace_id``, and repeating the name in ``__table_args__`` builds two
+    # ``Index`` objects that collide the moment anything emits DDL from the metadata.
+    __table_args__ = (
+        UniqueConstraint("channel_id", "external_contact_id", name="uq_threads_channel_contact"),
+    )
+
+
+class ThreadMessageRow(Base):
+    """An individual inbound or outbound message within a thread.
+
+    ``run_id`` is ``SET NULL`` where ``thread_id`` and ``channel_id`` are ``CASCADE``, and the
+    asymmetry is the point: deleting a channel deletes the conversations that only existed
+    inside it, but deleting a run must not delete what the contact said — the message is the
+    record of the conversation and the run is only what the platform did about it.
+    """
+
+    __tablename__ = "thread_messages"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=_uuid)
+    # Covered by ``ix_thread_messages_thread_created``, which leads with this column.
+    thread_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("threads.id", ondelete="CASCADE"), nullable=False
+    )
+    workspace_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("workspaces.id", ondelete="CASCADE"),
+        nullable=False,
+        default=lambda: DEFAULT_WORKSPACE_ID,
+        index=True,
+    )
+    # Covered by ``uq_thread_messages_channel_message``, which leads with this column — and
+    # that constraint is the deduplication key, so it is on the hottest write path there is.
+    channel_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("channels.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    direction: Mapped[str] = mapped_column(String(16), nullable=False)
+    external_message_id: Mapped[str] = mapped_column(String(256), nullable=False)
+    role: Mapped[str] = mapped_column(String(32), nullable=False)
+    content: Mapped[str] = mapped_column(Text, nullable=False)
+    media_urls: Mapped[list[str]] = mapped_column(ARRAY(Text), nullable=False, default=list)
+    run_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("runs.id", ondelete="SET NULL")
+    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+    __table_args__ = (
+        UniqueConstraint(
+            "channel_id", "external_message_id", name="uq_thread_messages_channel_message"
+        ),
+        Index("ix_thread_messages_thread_created", "thread_id", "created_at"),
+    )
+
+
+class ContactMemoryRow(Base):
+    """A retained fact or preference about an external contact within a workspace."""
+
+    __tablename__ = "contact_memories"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=_uuid)
+    workspace_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("workspaces.id", ondelete="CASCADE"),
+        nullable=False,
+        default=lambda: DEFAULT_WORKSPACE_ID,
+    )
+    external_contact_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    channel_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("channels.id", ondelete="SET NULL"), nullable=True
+    )
+    fact: Mapped[str] = mapped_column(Text, nullable=False)
+    category: Mapped[str] = mapped_column(String(32), nullable=False)
+    source_run_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("runs.id", ondelete="SET NULL"), nullable=True
+    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
+    )
+
+    __table_args__ = (
+        Index("ix_contact_memories_workspace_contact", "workspace_id", "external_contact_id"),
+    )
+
+
 class RunRow(Base):
     __tablename__ = "runs"
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=_uuid)
+    workspace_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("workspaces.id", ondelete="CASCADE"),
+        nullable=False,
+        default=lambda: DEFAULT_WORKSPACE_ID,
+        index=True,
+    )
     agent_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True), ForeignKey("agents.id", ondelete="CASCADE"), nullable=False
     )
@@ -235,6 +454,7 @@ class RunRow(Base):
     cost_cents: Mapped[float] = mapped_column(Numeric(12, 4), nullable=False, default=0)
     started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    promoted_to_knowledge_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
     __table_args__ = (
@@ -260,9 +480,19 @@ class KnowledgeBaseRow(Base):
     """
 
     __tablename__ = "knowledge_bases"
+    __table_args__ = (
+        UniqueConstraint("workspace_id", "name", name="uq_knowledge_bases_workspace_name"),
+    )
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=_uuid)
-    name: Mapped[str] = mapped_column(Text, nullable=False, unique=True)
+    workspace_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("workspaces.id", ondelete="CASCADE"),
+        nullable=False,
+        default=lambda: DEFAULT_WORKSPACE_ID,
+        index=True,
+    )
+    name: Mapped[str] = mapped_column(Text, nullable=False)
     # Read by the agent when deciding whether to search, so it carries the same weight as a
     # tool's description — the platform puts it in front of the model verbatim.
     description: Mapped[str] = mapped_column(Text, nullable=False)
@@ -290,6 +520,13 @@ class AgentKnowledgeBaseRow(Base):
         ForeignKey("knowledge_bases.id", ondelete="RESTRICT"),
         primary_key=True,
     )
+    workspace_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("workspaces.id", ondelete="CASCADE"),
+        nullable=False,
+        default=lambda: DEFAULT_WORKSPACE_ID,
+        index=True,
+    )
 
 
 class DocumentRow(Base):
@@ -303,6 +540,13 @@ class DocumentRow(Base):
     __tablename__ = "documents"
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=_uuid)
+    workspace_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("workspaces.id", ondelete="CASCADE"),
+        nullable=False,
+        default=lambda: DEFAULT_WORKSPACE_ID,
+        index=True,
+    )
     knowledge_base_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True),
         ForeignKey("knowledge_bases.id", ondelete="CASCADE"),
@@ -315,6 +559,9 @@ class DocumentRow(Base):
     status: Mapped[str] = mapped_column(String(16), nullable=False, default="pending")
     error: Mapped[str | None] = mapped_column(Text)
     chunk_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    source_run_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("runs.id", ondelete="SET NULL"), nullable=True, index=True
+    )
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
@@ -341,6 +588,13 @@ def _chunk_model(dim: int) -> type[Base]:
         {
             "__tablename__": f"chunks_{dim}",
             "id": mapped_column(UUID(as_uuid=True), primary_key=True, default=_uuid),
+            "workspace_id": mapped_column(
+                UUID(as_uuid=True),
+                ForeignKey("workspaces.id", ondelete="CASCADE"),
+                nullable=False,
+                default=lambda: DEFAULT_WORKSPACE_ID,
+                index=True,
+            ),
             "document_id": mapped_column(
                 UUID(as_uuid=True),
                 ForeignKey("documents.id", ondelete="CASCADE"),
@@ -368,6 +622,13 @@ class RunStepRow(Base):
     __tablename__ = "run_steps"
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=_uuid)
+    workspace_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("workspaces.id", ondelete="CASCADE"),
+        nullable=False,
+        default=lambda: DEFAULT_WORKSPACE_ID,
+        index=True,
+    )
     run_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True), ForeignKey("runs.id", ondelete="CASCADE"), nullable=False
     )
@@ -382,3 +643,117 @@ class RunStepRow(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
     __table_args__ = (UniqueConstraint("run_id", "ordinal", name="uq_run_steps_ordinal"),)
+
+
+class RunFeedbackRow(Base):
+    """Human-in-the-loop evaluation and correction of an agent run."""
+
+    __tablename__ = "run_feedbacks"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=_uuid)
+    workspace_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("workspaces.id", ondelete="CASCADE"),
+        nullable=False,
+        default=lambda: DEFAULT_WORKSPACE_ID,
+        index=True,
+    )
+    run_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("runs.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    rating: Mapped[str] = mapped_column(String(16), nullable=False)
+    corrected_output: Mapped[str | None] = mapped_column(Text)
+    operator_notes: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
+    )
+
+    __table_args__ = (
+        UniqueConstraint("run_id", name="uq_run_feedbacks_run_id"),
+        CheckConstraint("rating IN ('positive', 'negative')", name="ck_run_feedbacks_rating"),
+    )
+
+
+class UserRow(Base):
+    __tablename__ = "users"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=_uuid)
+    email: Mapped[str] = mapped_column(String(255), nullable=False, unique=True, index=True)
+    hashed_password: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    name: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    avatar_url: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
+    )
+
+
+class ArchitectSessionRow(Base):
+    """A design-time conversation with the Solution Architect, and its live draft (§ADR-0002).
+
+    ``user_id`` is ``SET NULL`` rather than ``CASCADE``, unlike every other author column in
+    this schema. A deleted user's runs and messages disappear because they belong to a
+    conversation with a *contact*, but a Solution Architect session belongs to the
+    *workspace* it was designing for — the draft Blueprint is still worth reopening after
+    the person who started it leaves.
+
+    ``messages`` carries the whole turn history as JSONB rather than a table of its own: it
+    is read and rewritten as one array on every chat turn, and nothing ever queries a
+    single message by id — the same shape ``AgentRow.provider_params`` takes for a
+    different reason.
+    """
+
+    __tablename__ = "architect_sessions"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=_uuid)
+    workspace_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("workspaces.id", ondelete="CASCADE"),
+        nullable=False,
+        default=lambda: DEFAULT_WORKSPACE_ID,
+        index=True,
+    )
+    user_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    title: Mapped[str] = mapped_column(String(200), nullable=False)
+    messages: Mapped[list[dict[str, Any]]] = mapped_column(JSONB, nullable=False, default=list)
+    draft_yaml: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
+    )
+
+
+class WorkspaceMembershipRow(Base):
+    __tablename__ = "workspace_memberships"
+    __table_args__ = (
+        UniqueConstraint("user_id", "workspace_id", name="uq_workspace_memberships_user_workspace"),
+        CheckConstraint(
+            "role IN ('admin', 'builder', 'operator', 'viewer')",
+            name="ck_workspace_memberships_role",
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=_uuid)
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("users.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    workspace_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("workspaces.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    role: Mapped[str] = mapped_column(String(32), nullable=False, default="viewer")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
+    )

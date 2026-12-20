@@ -59,15 +59,39 @@ from fastapi.concurrency import run_in_threadpool
 from sqlalchemy.ext.asyncio import AsyncSession
 from sse_starlette.sse import EventSourceResponse
 
-from enxame.api.deps import BusDep, SessionDep
+from enxame.adapters.local_storage import LocalStorage
+from enxame.api.deps import (
+    BusDep,
+    RequireBuilderDep,
+    RequireOperatorDep,
+    RequireViewerDep,
+    SessionDep,
+    WorkspaceDep,
+)
 from enxame.api.errors import ApiError, ErrorCode
 from enxame.api.pagination import decode_cursor, encode_cursor
-from enxame.api.schemas import RunList, RunOut, RunStatusOut, RunStepOut
+from enxame.api.schemas import (
+    DocumentOut,
+    RunFeedbackCreate,
+    RunFeedbackOut,
+    RunList,
+    RunOut,
+    RunPromoteToKnowledgeCreate,
+    RunStatusOut,
+    RunStepOut,
+)
+from enxame.config import get_settings
 from enxame.db.base import get_session_factory
-from enxame.db.models import RunRow, RunStepRow
-from enxame.db.repositories import RUN_LIST_LIMIT, RunRepository
+from enxame.db.models import DocumentRow, RunFeedbackRow, RunRow, RunStepRow
+from enxame.db.repositories import (
+    RUN_LIST_LIMIT,
+    DocumentRepository,
+    KnowledgeBaseRepository,
+    RunFeedbackRepository,
+    RunRepository,
+)
 from enxame.domain.events import AgentEvent
-from enxame.domain.models import RunStatus
+from enxame.domain.models import DocumentStatus, RunStatus
 from enxame.domain.protocols import EventBus
 
 logger = structlog.get_logger(__name__)
@@ -191,6 +215,7 @@ def _out(row: RunRow, steps: list[RunStepOut] | None = None) -> RunOut:
         # asyncpg hands back a ``Decimal`` for a ``NUMERIC`` column and this publishes it
         # without passing through a type that cannot hold it exactly.
         cost_cents=str(row.cost_cents if row.cost_cents is not None else 0),
+        promoted_to_knowledge_at=row.promoted_to_knowledge_at,
         created_at=row.created_at,
         steps=steps or [],
     )
@@ -318,6 +343,8 @@ async def run_event_stream(
 @router.get("", response_model=RunList)
 async def list_runs(
     session: SessionDep,
+    workspace: WorkspaceDep,
+    _auth: RequireViewerDep,
     agent_id: uuid.UUID | None = None,
     cursor: str | None = None,
     limit: int = Query(default=RUN_LIST_LIMIT, ge=1, le=MAX_RUN_PAGE),
@@ -349,7 +376,9 @@ async def list_runs(
                 "cursor is not one this API issued",
             )
 
-    page = await RunRepository(session).list(agent_id, after, limit)
+    page = await RunRepository(session).list(
+        agent_id=agent_id, after=after, limit=limit, workspace_id=workspace.id
+    )
     return RunList(
         items=[_out(row) for row in page.rows],
         # From the last row of *this* page, so the next request resumes at the row after it.
@@ -363,7 +392,12 @@ async def list_runs(
 
 
 @router.get("/{run_id}", response_model=RunOut)
-async def get_run(run_id: uuid.UUID, session: SessionDep) -> RunOut:
+async def get_run(
+    run_id: uuid.UUID,
+    session: SessionDep,
+    workspace: WorkspaceDep,
+    _auth: RequireViewerDep,
+) -> RunOut:
     """One run and every step it recorded.
 
     Uncapped, and that is a decision rather than an oversight. This is the timeline an
@@ -375,7 +409,7 @@ async def get_run(run_id: uuid.UUID, session: SessionDep) -> RunOut:
     stops being true it is the payload that needs a limit, not the count.
     """
     repo = RunRepository(session)
-    row = await repo.get(run_id)
+    row = await repo.get(run_id, workspace_id=workspace.id)
     if row is None:
         raise ApiError(status.HTTP_404_NOT_FOUND, ErrorCode.RUN_NOT_FOUND, RUN_NOT_FOUND)
     return _out(row, [_step_out(step) for step in await repo.list_steps(run_id)])
@@ -399,7 +433,12 @@ def revoke_task(task_id: str) -> None:
 
 
 @router.post("/{run_id}/cancel", response_model=RunOut)
-async def cancel_run(run_id: uuid.UUID, session: SessionDep) -> RunOut:
+async def cancel_run(
+    run_id: uuid.UUID,
+    session: SessionDep,
+    workspace: WorkspaceDep,
+    _auth: RequireOperatorDep,
+) -> RunOut:
     """Stop a run that has not finished (§6.1).
 
     **The row moves first, then the worker is told.** The transition is conditional on the
@@ -418,7 +457,7 @@ async def cancel_run(run_id: uuid.UUID, session: SessionDep) -> RunOut:
     handle to look up and no window where a run exists without one.
     """
     repo = RunRepository(session)
-    row = await repo.get(run_id)
+    row = await repo.get(run_id, workspace_id=workspace.id)
     if row is None:
         raise ApiError(status.HTTP_404_NOT_FOUND, ErrorCode.RUN_NOT_FOUND, RUN_NOT_FOUND)
 
@@ -449,6 +488,7 @@ async def cancel_run(run_id: uuid.UUID, session: SessionDep) -> RunOut:
 async def stream_run(
     run_id: uuid.UUID,
     bus: BusDep,
+    _auth: RequireViewerDep,
     last_event_id: Annotated[str | None, Header()] = None,
 ) -> EventSourceResponse:
     """Follow one run: its history, then its live steps, then how it ended.
@@ -462,3 +502,161 @@ async def stream_run(
     return EventSourceResponse(
         run_event_stream(run_id, bus, after=_resume_from(last_event_id)), ping=PING_SECONDS
     )
+
+
+def _feedback_out(row: RunFeedbackRow) -> RunFeedbackOut:
+    return RunFeedbackOut(
+        id=str(row.id),
+        workspace_id=str(row.workspace_id),
+        run_id=str(row.run_id),
+        rating=row.rating,  # type: ignore[arg-type]
+        corrected_output=row.corrected_output,
+        operator_notes=row.operator_notes,
+        created_at=row.created_at,
+        updated_at=row.updated_at,
+    )
+
+
+@router.post("/{run_id}/feedback", response_model=RunFeedbackOut)
+async def submit_feedback(
+    run_id: uuid.UUID,
+    body: RunFeedbackCreate,
+    session: SessionDep,
+    workspace: WorkspaceDep,
+    _auth: RequireOperatorDep,
+) -> RunFeedbackOut:
+    """Record or update human-in-the-loop feedback and corrections for a run."""
+    run = await RunRepository(session).get(run_id, workspace_id=workspace.id)
+    if run is None:
+        raise ApiError(status.HTTP_404_NOT_FOUND, ErrorCode.RUN_NOT_FOUND, RUN_NOT_FOUND)
+
+    repo = RunFeedbackRepository(session)
+    row = await repo.upsert(
+        run_id=run_id,
+        workspace_id=workspace.id,
+        rating=body.rating,
+        corrected_output=body.corrected_output,
+        operator_notes=body.operator_notes,
+    )
+    await session.commit()
+    await session.refresh(row)
+    return _feedback_out(row)
+
+
+@router.get("/{run_id}/feedback", response_model=RunFeedbackOut)
+async def get_feedback(
+    run_id: uuid.UUID,
+    session: SessionDep,
+    workspace: WorkspaceDep,
+    _auth: RequireViewerDep,
+) -> RunFeedbackOut:
+    """Read the evaluation recorded for a run."""
+    run = await RunRepository(session).get(run_id, workspace_id=workspace.id)
+    if run is None:
+        raise ApiError(status.HTTP_404_NOT_FOUND, ErrorCode.RUN_NOT_FOUND, RUN_NOT_FOUND)
+
+    row = await RunFeedbackRepository(session).get_by_run_id(
+        run_id=run_id, workspace_id=workspace.id
+    )
+    if row is None:
+        raise ApiError(
+            status.HTTP_404_NOT_FOUND, ErrorCode.FEEDBACK_NOT_FOUND, "feedback not found"
+        )
+
+    return _feedback_out(row)
+
+
+def enqueue_ingestion(document_id: str) -> None:
+    """Queue one document for extraction and indexing.
+
+    Isolated at module level as the single seam a test overrides.
+    """
+    from enxame.tasks.ingestion import ingest_document_task
+
+    ingest_document_task.delay(document_id)
+
+
+def _document_out(row: DocumentRow) -> DocumentOut:
+    return DocumentOut(
+        id=str(row.id),
+        filename=row.filename,
+        content_type=row.content_type,
+        size_bytes=row.size_bytes,
+        status=row.status,
+        error=row.error,
+        chunk_count=row.chunk_count or 0,
+        source_run_id=str(row.source_run_id) if row.source_run_id else None,
+        created_at=row.created_at,
+    )
+
+
+@router.post(
+    "/{run_id}/promote-to-knowledge",
+    response_model=DocumentOut,
+    status_code=status.HTTP_202_ACCEPTED,
+)
+async def promote_to_knowledge(
+    run_id: uuid.UUID,
+    body: RunPromoteToKnowledgeCreate,
+    session: SessionDep,
+    workspace: WorkspaceDep,
+    _auth: RequireBuilderDep,
+) -> DocumentOut:
+    """Curate and promote an agent run into a knowledge base document."""
+    settings = get_settings()
+
+    run = await RunRepository(session).get(run_id, workspace_id=workspace.id)
+    if run is None:
+        raise ApiError(status.HTTP_404_NOT_FOUND, ErrorCode.RUN_NOT_FOUND, RUN_NOT_FOUND)
+
+    kb = await KnowledgeBaseRepository(session).get(
+        body.knowledge_base_id, workspace_id=workspace.id
+    )
+    if kb is None:
+        raise ApiError(
+            status.HTTP_404_NOT_FOUND, ErrorCode.BASE_NOT_FOUND, "knowledge base not found"
+        )
+
+    documents = DocumentRepository(session)
+    if await documents.count(body.knowledge_base_id) >= settings.documents_per_base:
+        raise ApiError(
+            status.HTTP_409_CONFLICT,
+            ErrorCode.DOCUMENTS_PER_BASE_EXCEEDED,
+            f"this knowledge base already holds {settings.documents_per_base} documents",
+        )
+
+    title = body.title.strip() if body.title and body.title.strip() else f"Case {str(run_id)[:8]}"
+    filename = f"{title}.md"
+    content_bytes = body.content.encode("utf-8")
+
+    storage = LocalStorage(settings.knowledge_storage_root)
+    stored_path = await storage.write(content_bytes, suffix=".md")
+
+    row = await documents.create(
+        workspace_id=workspace.id,
+        knowledge_base_id=body.knowledge_base_id,
+        filename=filename,
+        content_type="text/markdown",
+        size_bytes=len(content_bytes),
+        storage_path=stored_path,
+        status=str(DocumentStatus.PENDING),
+        source_run_id=run_id,
+    )
+
+    await RunRepository(session).mark_promoted_to_knowledge(run_id)
+    await session.commit()
+    document_id = str(row.id)
+
+    try:
+        enqueue_ingestion(document_id)
+    except Exception as exc:
+        logger.exception("knowledge.ingestion_not_queued", document_id=document_id)
+        await DocumentRepository(session).mark_failed(row.id, "ingestion not queued")
+        await session.commit()
+        raise ApiError(
+            status.HTTP_503_SERVICE_UNAVAILABLE,
+            ErrorCode.INGESTION_NOT_QUEUED,
+            "ingestion not queued",
+        ) from exc
+
+    return _document_out(row)

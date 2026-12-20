@@ -43,8 +43,9 @@ from enxame.db.models import (
     KnowledgeBaseRow,
     ToolRow,
     TriggerRow,
+    WorkspaceRow,
 )
-from enxame.domain.models import DocumentStatus
+from enxame.domain.models import DEFAULT_WORKSPACE_ID, DEFAULT_WORKSPACE_SLUG, DocumentStatus
 
 logger = structlog.get_logger(__name__)
 
@@ -122,9 +123,22 @@ a second time.
 async def _seed() -> None:
     settings = get_settings()
     async with get_session_factory()() as session:
+        workspace = await _find(session, WorkspaceRow, WorkspaceRow.id == DEFAULT_WORKSPACE_ID)
+        if workspace is None:
+            workspace = WorkspaceRow(
+                id=DEFAULT_WORKSPACE_ID,
+                slug=DEFAULT_WORKSPACE_SLUG,
+                name="Default Workspace",
+                status="active",
+            )
+            session.add(workspace)
+            await session.flush()
+            logger.info("seed.workspace_created", slug=DEFAULT_WORKSPACE_SLUG)
+
         tool = await _find(session, ToolRow, ToolRow.name == TOOL_NAME)
         if tool is None:
             tool = ToolRow(
+                workspace_id=DEFAULT_WORKSPACE_ID,
                 kind="http",
                 name=TOOL_NAME,
                 description=TOOL_DESCRIPTION,
@@ -139,6 +153,7 @@ async def _seed() -> None:
         agent = await _find(session, AgentRow, AgentRow.name == AGENT_NAME)
         if agent is None:
             agent = AgentRow(
+                workspace_id=DEFAULT_WORKSPACE_ID,
                 name=AGENT_NAME,
                 objective=(
                     "Answer questions about current conditions at a place. Look the "
@@ -159,6 +174,7 @@ async def _seed() -> None:
         base = await _find(session, KnowledgeBaseRow, KnowledgeBaseRow.name == BASE_NAME)
         if base is None:
             base = KnowledgeBaseRow(
+                workspace_id=DEFAULT_WORKSPACE_ID,
                 name=BASE_NAME,
                 description=(
                     "Operational runbooks: how to restart a service and what to do about a "
@@ -182,6 +198,7 @@ async def _seed() -> None:
         subagent = await _find(session, AgentRow, AgentRow.name == SUBAGENT_NAME)
         if subagent is None:
             subagent = AgentRow(
+                workspace_id=DEFAULT_WORKSPACE_ID,
                 name=SUBAGENT_NAME,
                 objective=(
                     "Answer from the operational documentation. Search it before answering, "
@@ -199,6 +216,7 @@ async def _seed() -> None:
         coordinator = await _find(session, AgentRow, AgentRow.name == COORDINATOR_NAME)
         if coordinator is None:
             coordinator = AgentRow(
+                workspace_id=DEFAULT_WORKSPACE_ID,
                 name=COORDINATOR_NAME,
                 objective=(
                     "Brief the on-call operator. Look the weather up yourself, and hand "
@@ -211,6 +229,7 @@ async def _seed() -> None:
             coordinator.tools = [tool]
             coordinator.subagents = [
                 AgentSubagentRow(
+                    workspace_id=DEFAULT_WORKSPACE_ID,
                     subagent_id=subagent.id,
                     alias=SUBAGENT_ALIAS,
                     task_hint=SUBAGENT_TASK_HINT,
@@ -228,6 +247,7 @@ async def _seed() -> None:
             # which is worse to debug than a file with no row.
             path = await LocalStorage(settings.knowledge_storage_root).write(data, suffix=".md")
             document = DocumentRow(
+                workspace_id=DEFAULT_WORKSPACE_ID,
                 knowledge_base_id=base.id,
                 filename=DOCUMENT_NAME,
                 content_type="text/markdown",
@@ -246,6 +266,7 @@ async def _seed() -> None:
         if trigger is None:
             session.add(
                 TriggerRow(
+                    workspace_id=DEFAULT_WORKSPACE_ID,
                     name=TRIGGER_NAME,
                     type="cron",
                     agent_id=agent.id,

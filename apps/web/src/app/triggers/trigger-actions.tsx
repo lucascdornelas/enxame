@@ -12,6 +12,7 @@ import { useI18n } from "@/i18n/context";
 import { describeFailure } from "@/i18n/errors";
 import { api, type Agent, type Trigger } from "@/lib/api";
 import { failureFrom, parseJsonObject, webhookUrl } from "@/lib/forms";
+import { useCurrentMember } from "@/lib/use-current-member";
 
 import { TriggerForm } from "./trigger-form";
 
@@ -35,6 +36,7 @@ export function TriggerActions({ trigger, agents }: { trigger: Trigger; agents: 
   const router = useRouter();
   const fieldId = useId();
   const { t } = useI18n();
+  const { canDelete, canEditTopology } = useCurrentMember();
 
   const [editing, setEditing] = useState(false);
   const [firing, setFiring] = useState(false);
@@ -122,19 +124,23 @@ export function TriggerActions({ trigger, agents }: { trigger: Trigger; agents: 
         >
           {firing ? t("common.cancel") : t("triggers.fireNow")}
         </Button>
-        <Button
-          type="button"
-          size="sm"
-          variant="outline"
-          onClick={() => setEditing((open) => !open)}
-          aria-expanded={editing}
-        >
-          {editing ? t("common.cancel") : t("common.edit")}
-        </Button>
-        <Button type="button" size="sm" variant="outline" onClick={toggle} disabled={pending}>
-          {enabled ? t("triggers.disable") : t("triggers.enable")}
-        </Button>
-        {type === "webhook" && (
+        {canEditTopology && (
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            onClick={() => setEditing((open) => !open)}
+            aria-expanded={editing}
+          >
+            {editing ? t("common.cancel") : t("common.edit")}
+          </Button>
+        )}
+        {canEditTopology && (
+          <Button type="button" size="sm" variant="outline" onClick={toggle} disabled={pending}>
+            {enabled ? t("triggers.disable") : t("triggers.enable")}
+          </Button>
+        )}
+        {type === "webhook" && canEditTopology && (
           // Behind a question because it is irreversible in the way that matters: the old URL
           // stops working the moment the new one exists, and whatever was calling it fails
           // silently until somebody notices.
@@ -148,14 +154,16 @@ export function TriggerActions({ trigger, agents }: { trigger: Trigger; agents: 
             {t("triggers.regenerateToken")}
           </ConfirmButton>
         )}
-        <ConfirmButton
-          question={t("triggers.confirmDelete", { name })}
-          confirmLabel={t("common.delete")}
-          onConfirm={remove}
-          disabled={pending}
-        >
-          {t("common.delete")}
-        </ConfirmButton>
+        {canDelete && (
+          <ConfirmButton
+            question={t("triggers.confirmDelete", { name })}
+            confirmLabel={t("common.delete")}
+            onConfirm={remove}
+            disabled={pending}
+          >
+            {t("common.delete")}
+          </ConfirmButton>
+        )}
       </div>
 
       {editing && (

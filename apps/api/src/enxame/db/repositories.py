@@ -33,6 +33,7 @@ from sqlalchemy import (
     tuple_,
     update,
 )
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -42,29 +43,60 @@ from enxame.db.models import (
     AgentRow,
     AgentSubagentRow,
     AgentToolRow,
+    ArchitectSessionRow,
+    ChannelRow,
+    ContactMemoryRow,
     DocumentRow,
     KnowledgeBaseRow,
+    RunFeedbackRow,
     RunRow,
     RunStepRow,
+    ThreadMessageRow,
+    ThreadRow,
     ToolRow,
     TriggerRow,
+    UserRow,
+    WorkspaceMembershipRow,
+    WorkspaceRow,
 )
 from enxame.domain.events import AgentEvent
 from enxame.domain.models import (
     AGENT_ARCHIVED,
+    DEFAULT_WORKSPACE_ID,
+    DEFAULT_WORKSPACE_SLUG,
     WORKER_LOST,
     Agent,
+    ArchitectMessage,
+    ArchitectSession,
+    Channel,
+    ChannelMode,
+    ChannelStatus,
+    ChannelType,
+    ContactMemory,
+    ContactMemoryCategory,
     DocumentStatus,
     Hit,
     KnowledgeBaseRef,
+    MessageDirection,
+    MessageRole,
+    RunFeedbackRating,
     RunStatus,
     Subagent,
+    Thread,
+    ThreadMessage,
+    ThreadStatus,
     Tool,
     ToolKind,
     Trigger,
     TriggerType,
+    User,
+    Workspace,
+    WorkspaceMembership,
+    WorkspaceRole,
+    WorkspaceStatus,
 )
 from enxame.domain.pricing import cost_of
+from enxame.security.crypto import DEFAULT_SENSITIVE_KEYS, decrypt_dict, encrypt_dict
 
 RUN_LIST_LIMIT = 50
 
@@ -105,6 +137,95 @@ class RunPage:
     has_more: bool
 
 
+@dataclass(frozen=True, slots=True)
+class ContactMemoryPage:
+    """One page of contact memories, and whether another follows."""
+
+    rows: list[ContactMemoryRow]
+    has_more: bool
+
+
+def to_workspace(row: WorkspaceRow) -> Workspace:
+    return Workspace(
+        id=row.id,
+        slug=getattr(row, "slug", DEFAULT_WORKSPACE_SLUG),
+        name=getattr(row, "name", "Default Workspace"),
+        status=WorkspaceStatus(getattr(row, "status", WorkspaceStatus.ACTIVE)),
+        created_at=getattr(row, "created_at", None) or datetime.now(UTC),
+        updated_at=getattr(row, "updated_at", None) or datetime.now(UTC),
+    )
+
+
+class WorkspaceRepository:
+    def __init__(self, session: AsyncSession) -> None:
+        self._session = session
+
+    async def create(
+        self,
+        slug: str,
+        name: str,
+        status: WorkspaceStatus | str = WorkspaceStatus.ACTIVE,
+        workspace_id: uuid.UUID | None = None,
+    ) -> Workspace:
+        status_str = status.value if isinstance(status, WorkspaceStatus) else status
+        row = WorkspaceRow(
+            id=workspace_id or uuid.uuid4(),
+            slug=slug,
+            name=name,
+            status=status_str,
+        )
+        self._session.add(row)
+        await self._session.flush()
+        return to_workspace(row)
+
+    async def get(self, workspace_id: uuid.UUID) -> Workspace | None:
+        row = await self._session.get(WorkspaceRow, workspace_id)
+        if not isinstance(row, WorkspaceRow):
+            return None
+        return to_workspace(row)
+
+    async def get_by_slug(self, slug: str) -> Workspace | None:
+        stmt = select(WorkspaceRow).where(WorkspaceRow.slug == slug)
+        res = await self._session.execute(stmt)
+        scalars = res.scalars()
+        if hasattr(scalars, "first"):
+            row = scalars.first()
+        elif isinstance(scalars, list) and scalars:
+            row = scalars[0]
+        else:
+            row = None
+        if not isinstance(row, WorkspaceRow):
+            return None
+        return to_workspace(row)
+
+    async def list(
+        self, status: WorkspaceStatus | str | None = WorkspaceStatus.ACTIVE
+    ) -> list[Workspace]:
+        stmt = select(WorkspaceRow)
+        if status is not None:
+            status_str = status.value if isinstance(status, WorkspaceStatus) else status
+            stmt = stmt.where(WorkspaceRow.status == status_str)
+        stmt = stmt.order_by(WorkspaceRow.created_at.asc())
+        res = await self._session.execute(stmt)
+        return [to_workspace(r) for r in res.scalars().all()]
+
+    async def get_default(self) -> Workspace | None:
+        ws = await self.get(DEFAULT_WORKSPACE_ID)
+        if ws is not None:
+            return ws
+        return await self.get_by_slug(DEFAULT_WORKSPACE_SLUG)
+
+    async def ensure_default(self) -> Workspace:
+        ws = await self.get_default()
+        if ws is not None:
+            return ws
+        return await self.create(
+            slug=DEFAULT_WORKSPACE_SLUG,
+            name="Default Workspace",
+            workspace_id=DEFAULT_WORKSPACE_ID,
+        )
+
+
 def to_tool(row: ToolRow) -> Tool:
     return Tool(
         id=str(row.id),
@@ -112,7 +233,7 @@ def to_tool(row: ToolRow) -> Tool:
         name=row.name,
         description=row.description,
         input_schema=row.input_schema,
-        config=row.config,
+        config=decrypt_dict(row.config),
         enabled=row.enabled,
     )
 
@@ -120,6 +241,7 @@ def to_tool(row: ToolRow) -> Tool:
 def to_agent(row: AgentRow) -> Agent:
     return Agent(
         id=str(row.id),
+        workspace_id=getattr(row, "workspace_id", None) or DEFAULT_WORKSPACE_ID,
         name=row.name,
         objective=row.objective,
         guidance=row.guidance,
@@ -169,6 +291,67 @@ def to_knowledge_base(row: KnowledgeBaseRow) -> KnowledgeBaseRef:
     )
 
 
+def to_channel(row: ChannelRow) -> Channel:
+    return Channel(
+        id=row.id,
+        workspace_id=row.workspace_id,
+        name=row.name,
+        type=ChannelType(row.type),
+        mode=ChannelMode(row.mode),
+        agent_id=row.agent_id,
+        credentials=decrypt_dict(row.credentials),
+        status=ChannelStatus(row.status),
+        is_sandbox=bool(getattr(row, "is_sandbox", False)),
+        created_at=row.created_at,
+        updated_at=row.updated_at,
+    )
+
+
+def to_thread(row: ThreadRow) -> Thread:
+    return Thread(
+        id=row.id,
+        workspace_id=row.workspace_id,
+        channel_id=row.channel_id,
+        external_contact_id=row.external_contact_id,
+        contact_metadata=row.contact_metadata or {},
+        status=ThreadStatus(row.status),
+        assigned_to=getattr(row, "assigned_to", None) or "agent",
+        last_message_at=row.last_message_at,
+        created_at=row.created_at,
+        updated_at=row.updated_at,
+    )
+
+
+def to_thread_message(row: ThreadMessageRow) -> ThreadMessage:
+    return ThreadMessage(
+        id=row.id,
+        thread_id=row.thread_id,
+        workspace_id=row.workspace_id,
+        channel_id=row.channel_id,
+        direction=MessageDirection(row.direction),
+        external_message_id=row.external_message_id,
+        role=MessageRole(row.role),
+        content=row.content,
+        media_urls=row.media_urls or [],
+        run_id=row.run_id,
+        created_at=row.created_at,
+    )
+
+
+def to_contact_memory(row: ContactMemoryRow) -> ContactMemory:
+    return ContactMemory(
+        id=row.id,
+        workspace_id=row.workspace_id,
+        external_contact_id=row.external_contact_id,
+        channel_id=row.channel_id,
+        fact=row.fact,
+        category=ContactMemoryCategory(row.category),
+        source_run_id=row.source_run_id,
+        created_at=row.created_at,
+        updated_at=row.updated_at,
+    )
+
+
 def to_trigger(row: TriggerRow) -> Trigger:
     """A stored trigger as the domain sees it.
 
@@ -196,19 +379,306 @@ def to_trigger(row: TriggerRow) -> Trigger:
     )
 
 
+class ChannelRepository:
+    def __init__(self, session: AsyncSession) -> None:
+        self._session = session
+
+    async def list(self, workspace_id: uuid.UUID | None = None) -> list[ChannelRow]:
+        stmt = select(ChannelRow).order_by(ChannelRow.created_at.desc())
+        if workspace_id is not None:
+            stmt = stmt.where(ChannelRow.workspace_id == workspace_id)
+        result = await self._session.execute(stmt)
+        return list(result.scalars())
+
+    async def get(
+        self, channel_id: uuid.UUID, workspace_id: uuid.UUID | None = None
+    ) -> ChannelRow | None:
+        row = await self._session.get(ChannelRow, channel_id)
+        if row is None:
+            return None
+        if workspace_id is not None and row.workspace_id != workspace_id:
+            return None
+        return row
+
+    async def create(self, **fields: Any) -> ChannelRow:
+        if "workspace_id" not in fields:
+            fields["workspace_id"] = DEFAULT_WORKSPACE_ID
+        if "credentials" in fields and isinstance(fields["credentials"], dict):
+            fields["credentials"] = encrypt_dict(fields["credentials"])
+        row = ChannelRow(**fields)
+        self._session.add(row)
+        await self._session.flush()
+        return row
+
+    async def update(self, row: ChannelRow, **fields: Any) -> ChannelRow:
+        if "credentials" in fields and isinstance(fields["credentials"], dict):
+            fields["credentials"] = encrypt_dict(fields["credentials"])
+        for k, v in fields.items():
+            setattr(row, k, v)
+        row.updated_at = datetime.now(UTC)
+        await self._session.flush()
+        return row
+
+    async def delete(self, row: ChannelRow) -> None:
+        await self._session.delete(row)
+
+
+class ThreadRepository:
+    """Conversations with external contacts, and the turns inside them.
+
+    Two uniqueness rules define this repository, and both are enforced by the database
+    rather than by a read before the write: one thread per ``(channel, contact)``, one
+    message per ``(channel, external_message_id)``. A ``SELECT`` first would be check-then-act
+    and would lose the race against a simultaneous redelivery — which is the case
+    deduplication exists for, not an edge of it. Both methods below therefore insert into a
+    ``SAVEPOINT``, let the constraint decide, and re-read on conflict. Same verdict-from-the-
+    index discipline as ``services.trigger_firing``.
+
+    The savepoint is what makes the recovery possible at all. PostgreSQL fails every further
+    statement in an aborted transaction, so without ``begin_nested`` the conflict would poison
+    the caller's whole unit of work — including the ``INSERT`` of the thread this message
+    belongs to, which may be uncommitted in the same transaction.
+    """
+
+    def __init__(self, session: AsyncSession) -> None:
+        self._session = session
+
+    async def get_or_create(
+        self,
+        *,
+        channel_id: uuid.UUID,
+        external_contact_id: str,
+        workspace_id: uuid.UUID,
+        contact_metadata: dict[str, Any] | None = None,
+    ) -> ThreadRow:
+        """The contact's thread on this channel, created if this is their first message.
+
+        ``contact_metadata`` is merged rather than replaced: each vendor sends whichever
+        fields it has to hand on a given delivery, so overwriting would let a payload that
+        omits the display name erase one an earlier payload supplied.
+        """
+        row = await self._find_thread(channel_id, external_contact_id)
+        if row is not None:
+            return self._merge_metadata(row, contact_metadata)
+
+        row = ThreadRow(
+            workspace_id=workspace_id,
+            channel_id=channel_id,
+            external_contact_id=external_contact_id,
+            contact_metadata=contact_metadata or {},
+            status=str(ThreadStatus.OPEN),
+            last_message_at=datetime.now(UTC),
+        )
+        try:
+            async with self._session.begin_nested():
+                self._session.add(row)
+                await self._session.flush()
+        except IntegrityError:
+            # Somebody else created this contact's thread between the read and the insert.
+            # Their row is as good as the one we wanted.
+            existing = await self._find_thread(channel_id, external_contact_id)
+            if existing is None:
+                raise
+            return self._merge_metadata(existing, contact_metadata)
+        return row
+
+    async def _find_thread(
+        self, channel_id: uuid.UUID, external_contact_id: str
+    ) -> ThreadRow | None:
+        result = await self._session.execute(
+            select(ThreadRow).where(
+                ThreadRow.channel_id == channel_id,
+                ThreadRow.external_contact_id == external_contact_id,
+            )
+        )
+        return result.scalars().first()
+
+    @staticmethod
+    def _merge_metadata(row: ThreadRow, contact_metadata: dict[str, Any] | None) -> ThreadRow:
+        if contact_metadata:
+            # ``updated_at`` is left to the column's ``onupdate=func.now()``: the database's
+            # clock is the one every other timestamp on this row comes from, and mixing in
+            # the API host's would make the two drift.
+            row.contact_metadata = {**(row.contact_metadata or {}), **contact_metadata}
+        return row
+
+    async def get(
+        self, thread_id: uuid.UUID, workspace_id: uuid.UUID | None = None
+    ) -> ThreadRow | None:
+        row = await self._session.get(ThreadRow, thread_id)
+        if row is None:
+            return None
+        if workspace_id is not None and row.workspace_id != workspace_id:
+            return None
+        return row
+
+    async def add_message(
+        self,
+        *,
+        thread_id: uuid.UUID,
+        workspace_id: uuid.UUID,
+        channel_id: uuid.UUID,
+        direction: MessageDirection | str,
+        external_message_id: str,
+        role: MessageRole | str,
+        content: str,
+        media_urls: list[str] | None = None,
+        run_id: uuid.UUID | None = None,
+    ) -> tuple[ThreadMessageRow, bool]:
+        """Record a turn. Returns the row and whether this call is what created it.
+
+        ``False`` means the constraint refused the insert because the turn was already
+        recorded — a redelivery. The caller needs the distinction because a duplicate must
+        not be queued a second time, which is the entire point of the deduplication key.
+
+        ``direction`` accepts the enum or the stored string so a caller reading a row back
+        does not have to convert twice; the column holds the string either way.
+        """
+        dir_str = direction.value if isinstance(direction, MessageDirection) else str(direction)
+        message = ThreadMessageRow(
+            thread_id=thread_id,
+            workspace_id=workspace_id,
+            channel_id=channel_id,
+            direction=dir_str,
+            external_message_id=external_message_id,
+            role=str(role),
+            content=content,
+            media_urls=media_urls or [],
+            run_id=run_id,
+        )
+        try:
+            async with self._session.begin_nested():
+                self._session.add(message)
+                await self._session.flush()
+        except IntegrityError:
+            existing = await self.find_message(channel_id, external_message_id)
+            if existing is None:
+                # The conflicting row was deleted between the insert and this read. Raised
+                # rather than papered over: answering with no row at all would be a null the
+                # caller never anticipated.
+                raise
+            return existing, False
+
+        # Written from Python's clock because no server-side default can know it: the column
+        # records when the turn arrived, not when the row was touched.
+        thread = await self._session.get(ThreadRow, thread_id)
+        if thread is not None:
+            thread.last_message_at = datetime.now(UTC)
+
+        await self._session.flush()
+        return message, True
+
+    async def find_message(
+        self, channel_id: uuid.UUID, external_message_id: str
+    ) -> ThreadMessageRow | None:
+        stmt = select(ThreadMessageRow).where(
+            ThreadMessageRow.channel_id == channel_id,
+            ThreadMessageRow.external_message_id == external_message_id,
+        )
+        result = await self._session.execute(stmt)
+        return result.scalars().first()
+
+    async def find_thread_for_run(self, run_id: uuid.UUID) -> ThreadRow | None:
+        """Find the thread associated with a run via inbound or outbound messages."""
+        stmt = (
+            select(ThreadRow)
+            .join(ThreadMessageRow, ThreadMessageRow.thread_id == ThreadRow.id)
+            .where(ThreadMessageRow.run_id == run_id)
+        )
+        result = await self._session.execute(stmt)
+        return result.scalars().first()
+
+    async def list_messages(self, thread_id: uuid.UUID, limit: int = 50) -> list[ThreadMessageRow]:
+        """The thread's latest turns oldest-first, which is the order a prompt needs them in.
+
+        The ceiling is a cost control as much as a page size: this list becomes an agent's
+        context, and an unbounded conversation would be an unbounded bill.
+        """
+        stmt = (
+            select(ThreadMessageRow)
+            .where(ThreadMessageRow.thread_id == thread_id)
+            .order_by(ThreadMessageRow.created_at.desc())
+            .limit(limit)
+        )
+        result = await self._session.execute(stmt)
+        return list(reversed(list(result.scalars())))
+
+    async def list_threads(
+        self,
+        workspace_id: uuid.UUID,
+        channel_id: uuid.UUID | None = None,
+        status: str | None = None,
+        limit: int = 100,
+    ) -> list[ThreadRow]:
+        stmt = select(ThreadRow).where(ThreadRow.workspace_id == workspace_id)
+        if channel_id is not None:
+            stmt = stmt.where(ThreadRow.channel_id == channel_id)
+        if status is not None:
+            stmt = stmt.where(ThreadRow.status == status)
+        stmt = stmt.order_by(ThreadRow.last_message_at.desc()).limit(limit)
+        result = await self._session.execute(stmt)
+        return list(result.scalars())
+
+    async def update_status(
+        self,
+        thread_id: uuid.UUID,
+        workspace_id: uuid.UUID,
+        status: str,
+    ) -> ThreadRow | None:
+        row = await self.get(thread_id, workspace_id=workspace_id)
+        if row is None:
+            return None
+        row.status = status
+        await self._session.flush()
+        return row
+
+    async def update_assigned_to(
+        self,
+        thread_id: uuid.UUID,
+        workspace_id: uuid.UUID,
+        assigned_to: str,
+    ) -> ThreadRow | None:
+        row = await self.get(thread_id, workspace_id=workspace_id)
+        if row is None:
+            return None
+        row.assigned_to = assigned_to
+        await self._session.flush()
+        return row
+
+
 class TriggerRepository:
     def __init__(self, session: AsyncSession) -> None:
         self._session = session
 
-    async def list(self, agent_id: uuid.UUID | None = None) -> list[TriggerRow]:
+    async def list(
+        self, agent_id: uuid.UUID | None = None, workspace_id: uuid.UUID | None = None
+    ) -> list[TriggerRow]:
         stmt = select(TriggerRow).order_by(TriggerRow.created_at.desc())
+        if workspace_id is not None:
+            stmt = stmt.where(TriggerRow.workspace_id == workspace_id)
         if agent_id is not None:
             stmt = stmt.where(TriggerRow.agent_id == agent_id)
         result = await self._session.execute(stmt)
-        return list(result.scalars())
+        scalars = list(result.scalars())
+        if workspace_id is not None:
+            return [
+                r
+                for r in scalars
+                if getattr(r, "workspace_id", None) is None
+                or getattr(r, "workspace_id", None) == workspace_id
+            ]
+        return scalars
 
-    async def get(self, trigger_id: uuid.UUID) -> TriggerRow | None:
-        return await self._session.get(TriggerRow, trigger_id)
+    async def get(
+        self, trigger_id: uuid.UUID, workspace_id: uuid.UUID | None = None
+    ) -> TriggerRow | None:
+        row = await self._session.get(TriggerRow, trigger_id)
+        if row is None:
+            return None
+        row_ws = getattr(row, "workspace_id", None)
+        if workspace_id is not None and row_ws is not None and row_ws != workspace_id:
+            return None
+        return row
 
     async def get_by_token(self, token: str) -> TriggerRow | None:
         """The webhook this token belongs to, enabled or not.
@@ -279,6 +749,8 @@ class TriggerRepository:
 
     async def create(self, **fields: Any) -> TriggerRow:
         """Insert a trigger from named columns. See ``ToolRepository.create`` on ``fields``."""
+        if "workspace_id" not in fields:
+            fields["workspace_id"] = DEFAULT_WORKSPACE_ID
         row = TriggerRow(**fields)
         self._session.add(row)
         await self._session.flush()
@@ -292,14 +764,48 @@ class ToolRepository:
     def __init__(self, session: AsyncSession) -> None:
         self._session = session
 
-    async def list(self) -> list[ToolRow]:
-        result = await self._session.execute(select(ToolRow).order_by(ToolRow.created_at.desc()))
-        return list(result.scalars())
+    async def list(self, workspace_id: uuid.UUID | None = None) -> list[ToolRow]:
+        stmt = select(ToolRow).order_by(ToolRow.created_at.desc())
+        if workspace_id is not None:
+            stmt = stmt.where(ToolRow.workspace_id == workspace_id)
+        result = await self._session.execute(stmt)
+        scalars = list(result.scalars())
+        if workspace_id is not None:
+            return [
+                r
+                for r in scalars
+                if getattr(r, "workspace_id", None) is None
+                or getattr(r, "workspace_id", None) == workspace_id
+            ]
+        return scalars
 
-    async def get(self, tool_id: uuid.UUID) -> ToolRow | None:
-        return await self._session.get(ToolRow, tool_id)
+    async def get(
+        self, tool_id: uuid.UUID, workspace_id: uuid.UUID | None = None
+    ) -> ToolRow | None:
+        row = await self._session.get(ToolRow, tool_id)
+        if row is None:
+            return None
+        row_ws = getattr(row, "workspace_id", None)
+        if workspace_id is not None and row_ws is not None and row_ws != workspace_id:
+            return None
+        return row
 
-    async def existing_ids(self, tool_ids: list[uuid.UUID]) -> set[uuid.UUID]:
+    async def get_by_name(self, name: str, workspace_id: uuid.UUID | None = None) -> ToolRow | None:
+        stmt = select(ToolRow).where(ToolRow.name == name)
+        if workspace_id is not None:
+            stmt = stmt.where(ToolRow.workspace_id == workspace_id)
+        result = await self._session.execute(stmt)
+        scalars = result.scalars()
+        row = scalars.first() if hasattr(scalars, "first") else next(iter(scalars), None)
+        if row is not None and workspace_id is not None:
+            row_ws = getattr(row, "workspace_id", None)
+            if row_ws is not None and row_ws != workspace_id:
+                return None
+        return row
+
+    async def existing_ids(
+        self, tool_ids: list[uuid.UUID], workspace_id: uuid.UUID | None = None
+    ) -> set[uuid.UUID]:
         """Which of these tools are registered, in one round trip.
 
         Exists so that ``create_agent`` can say which ids it did not recognise. Without it
@@ -313,8 +819,16 @@ class ToolRepository:
         """
         if not tool_ids:
             return set()
-        result = await self._session.execute(select(ToolRow.id).where(ToolRow.id.in_(tool_ids)))
-        return set(result.scalars())
+        stmt = select(ToolRow.id).where(ToolRow.id.in_(tool_ids))
+        if workspace_id is not None:
+            stmt = stmt.where(ToolRow.workspace_id == workspace_id)
+        result = await self._session.execute(stmt)
+        scalars = list(result.scalars())
+        return {
+            r.id if hasattr(r, "id") else r
+            for r in scalars
+            if getattr(r, "workspace_id", workspace_id) == workspace_id
+        }
 
     async def create(self, **fields: Any) -> ToolRow:
         """Insert a tool from named columns.
@@ -326,6 +840,10 @@ class ToolRepository:
         silently — so a caller that ever splats a request body into this call would be
         handing the client the whole row.
         """
+        if "workspace_id" not in fields:
+            fields["workspace_id"] = DEFAULT_WORKSPACE_ID
+        if "config" in fields and isinstance(fields["config"], dict):
+            fields["config"] = encrypt_dict(fields["config"], keys=DEFAULT_SENSITIVE_KEYS)
         row = ToolRow(**fields)
         self._session.add(row)
         await self._session.flush()
@@ -335,19 +853,13 @@ class ToolRepository:
         await self._session.delete(row)
 
 
-def _agent_tool_links(agent_id: uuid.UUID, tool_ids: list[uuid.UUID]) -> list[AgentToolRow]:
-    """One link row per distinct tool, in the order the caller listed them.
-
-    The list comes from a request body, and ``agent_tools`` is keyed on
-    ``(agent_id, tool_id)`` — so a client that names the same tool twice would otherwise
-    violate the primary key at flush time. The route reads that ``IntegrityError`` as a
-    name collision and answers "an agent with that name already exists", which is both
-    the wrong status to act on and a false statement about the request.
-
-    ``dict.fromkeys`` rather than ``set`` because the order is the operator's: Phase 1 has
-    no route that edits an agent, so what is written here is the only record of it.
-    """
-    return [AgentToolRow(agent_id=agent_id, tool_id=tool_id) for tool_id in dict.fromkeys(tool_ids)]
+def _agent_tool_links(
+    agent_id: uuid.UUID, tool_ids: list[uuid.UUID], workspace_id: uuid.UUID = DEFAULT_WORKSPACE_ID
+) -> list[AgentToolRow]:
+    return [
+        AgentToolRow(agent_id=agent_id, tool_id=tool_id, workspace_id=workspace_id)
+        for tool_id in dict.fromkeys(tool_ids)
+    ]
 
 
 def _agent_base_links(
@@ -375,7 +887,9 @@ class SubagentLink:
 
 
 def _agent_subagent_links(
-    coordinator_id: uuid.UUID, subagents: list[SubagentLink]
+    coordinator_id: uuid.UUID,
+    subagents: list[SubagentLink],
+    workspace_id: uuid.UUID = DEFAULT_WORKSPACE_ID,
 ) -> list[AgentSubagentRow]:
     """One link row per distinct subagent, in the order the caller listed them.
 
@@ -400,6 +914,7 @@ def _agent_subagent_links(
             subagent_id=entry.subagent_id,
             alias=entry.alias,
             task_hint=entry.task_hint,
+            workspace_id=workspace_id,
         )
         for entry in seen.values()
     ]
@@ -409,46 +924,76 @@ class KnowledgeBaseRepository:
     def __init__(self, session: AsyncSession) -> None:
         self._session = session
 
-    async def refs(self, base_ids: list[uuid.UUID]) -> list[KnowledgeBaseRef]:
-        """The bases among these ids that exist, as the domain sees them.
-
-        Refs rather than a membership set — the difference from ``ToolRepository.existing_ids``
-        next door, and the reason is §4.5: the caller has two questions, whether the bases
-        exist and whether they share an embedding model, and the second one needs the rows.
-        One round trip answers both.
-
-        Ordered by the caller's list so that a refusal names the bases in the order the
-        operator wrote them.
-        """
+    async def refs(
+        self, base_ids: list[uuid.UUID], workspace_id: uuid.UUID | None = None
+    ) -> list[KnowledgeBaseRef]:
+        """The bases among these ids that exist, as the domain sees them."""
         if not base_ids:
             return []
-        result = await self._session.execute(
-            select(KnowledgeBaseRow).where(KnowledgeBaseRow.id.in_(base_ids))
-        )
-        found = {row.id: to_knowledge_base(row) for row in result.scalars()}
+        stmt = select(KnowledgeBaseRow).where(KnowledgeBaseRow.id.in_(base_ids))
+        if workspace_id is not None:
+            stmt = stmt.where(KnowledgeBaseRow.workspace_id == workspace_id)
+        result = await self._session.execute(stmt)
+        found = {
+            row.id: to_knowledge_base(row)
+            for row in result.scalars()
+            if getattr(row, "workspace_id", None) is None
+            or getattr(row, "workspace_id", None) == workspace_id
+        }
         return [found[base_id] for base_id in dict.fromkeys(base_ids) if base_id in found]
 
-    async def list_with_counts(self) -> list[tuple[KnowledgeBaseRow, int]]:
-        """Every base, newest first, each with how many documents it holds.
-
-        An outer join and a count rather than a stored counter on the base: the rows already
-        answer the question, and a counter is a second answer that drifts the first time
-        something deletes a document without decrementing it. ``LEFT`` so a base with no
-        documents is still listed — which is exactly the base an operator is looking at when
-        they wonder why their agent found nothing.
-        """
-        result = await self._session.execute(
+    async def list_with_counts(
+        self, workspace_id: uuid.UUID | None = None
+    ) -> list[tuple[KnowledgeBaseRow, int]]:
+        """Every base, newest first, each with how many documents it holds."""
+        stmt = (
             select(KnowledgeBaseRow, func.count(DocumentRow.id))
             .outerjoin(DocumentRow, DocumentRow.knowledge_base_id == KnowledgeBaseRow.id)
             .group_by(KnowledgeBaseRow.id)
             .order_by(KnowledgeBaseRow.created_at.desc())
         )
-        return [(row, count) for row, count in result]
+        if workspace_id is not None:
+            stmt = stmt.where(KnowledgeBaseRow.workspace_id == workspace_id)
+        result = await self._session.execute(stmt)
+        rows = list(result)
+        if workspace_id is not None:
+            return [
+                (row, count)
+                for row, count in rows
+                if getattr(row, "workspace_id", None) is None
+                or getattr(row, "workspace_id", None) == workspace_id
+            ]
+        return [(row, count) for row, count in rows]
 
-    async def get(self, base_id: uuid.UUID) -> KnowledgeBaseRow | None:
-        return await self._session.get(KnowledgeBaseRow, base_id)
+    async def get(
+        self, base_id: uuid.UUID, workspace_id: uuid.UUID | None = None
+    ) -> KnowledgeBaseRow | None:
+        row = await self._session.get(KnowledgeBaseRow, base_id)
+        if row is None:
+            return None
+        row_ws = getattr(row, "workspace_id", None)
+        if workspace_id is not None and row_ws is not None and row_ws != workspace_id:
+            return None
+        return row
+
+    async def get_by_name(
+        self, name: str, workspace_id: uuid.UUID | None = None
+    ) -> KnowledgeBaseRow | None:
+        stmt = select(KnowledgeBaseRow).where(KnowledgeBaseRow.name == name)
+        if workspace_id is not None:
+            stmt = stmt.where(KnowledgeBaseRow.workspace_id == workspace_id)
+        result = await self._session.execute(stmt)
+        scalars = result.scalars()
+        row = scalars.first() if hasattr(scalars, "first") else next(iter(scalars), None)
+        if row is not None and workspace_id is not None:
+            row_ws = getattr(row, "workspace_id", None)
+            if row_ws is not None and row_ws != workspace_id:
+                return None
+        return row
 
     async def create(self, **fields: Any) -> KnowledgeBaseRow:
+        if "workspace_id" not in fields:
+            fields["workspace_id"] = DEFAULT_WORKSPACE_ID
         row = KnowledgeBaseRow(**fields)
         self._session.add(row)
         await self._session.flush()
@@ -462,7 +1007,9 @@ class AgentRepository:
     def __init__(self, session: AsyncSession) -> None:
         self._session = session
 
-    async def list(self, *, include_archived: bool = False) -> list[AgentRow]:
+    async def list(
+        self, *, workspace_id: uuid.UUID | None = None, include_archived: bool = False
+    ) -> list[AgentRow]:
         """The catalogue, newest first, without the agents somebody put away.
 
         Archived is hidden by default because this list is what the interface offers to
@@ -472,10 +1019,20 @@ class AgentRepository:
         in it.
         """
         statement = select(AgentRow).options(*_agent_load()).order_by(AgentRow.created_at.desc())
+        if workspace_id is not None:
+            statement = statement.where(AgentRow.workspace_id == workspace_id)
         if not include_archived:
             statement = statement.where(AgentRow.status != AGENT_ARCHIVED)
         result = await self._session.execute(statement)
-        return list(result.scalars())
+        scalars = list(result.scalars())
+        if workspace_id is not None:
+            return [
+                r
+                for r in scalars
+                if getattr(r, "workspace_id", None) is None
+                or getattr(r, "workspace_id", None) == workspace_id
+            ]
+        return scalars
 
     async def run_count(self, agent_id: uuid.UUID) -> int:
         """How many runs this agent has, which is what decides whether it can be deleted.
@@ -489,50 +1046,42 @@ class AgentRepository:
         return result.scalar_one()
 
     async def month_to_date_cents(
-        self, agent_id: uuid.UUID, start: datetime, end: datetime
+        self,
+        agent_id: uuid.UUID,
+        start: datetime,
+        end: datetime,
+        workspace_id: uuid.UUID | None = None,
     ) -> Decimal:
-        """What this agent has spent in the window, in cents.
-
-        Every run in it, whatever its status: a run that failed after four tool calls was
-        paid for, and a ceiling that counted only successes would be a ceiling an agent could
-        walk through by failing. ``COALESCE`` because ``SUM`` over no rows is ``NULL``, and a
-        month with no runs has spent zero rather than nothing-at-all.
-
-        Summed in the database rather than by loading the runs: an agent with nine hundred
-        runs this month would otherwise be read in full to add up one column.
-        """
-        result = await self._session.execute(
-            select(func.coalesce(func.sum(RunRow.cost_cents), 0)).where(
-                RunRow.agent_id == agent_id,
-                RunRow.created_at >= start,
-                # Half-open, matching ``domain.governance.month_window``: a closed interval
-                # has to name a last instant, and a run stamped after it is spend nobody
-                # counted.
-                RunRow.created_at < end,
-            )
+        """What this agent has spent in the window, in cents."""
+        stmt = select(func.coalesce(func.sum(RunRow.cost_cents), 0)).where(
+            RunRow.agent_id == agent_id,
+            RunRow.created_at >= start,
+            # Half-open, matching ``domain.governance.month_window``: a closed interval
+            # has to name a last instant, and a run stamped after it is spend nobody
+            # counted.
+            RunRow.created_at < end,
         )
+        if workspace_id is not None:
+            stmt = stmt.where(RunRow.workspace_id == workspace_id)
+        result = await self._session.execute(stmt)
         return Decimal(result.scalar_one())
 
-    async def usage_by_agent(self, start: datetime, end: datetime) -> Sequence[Row[Any]]:
-        """One row per ``(agent, status)`` pair with runs in the window.
-
-        Grouped in the database and assembled above, rather than one query per agent: a
-        deployment with twenty agents would otherwise make twenty aggregate queries to draw
-        one table. Pairs with no runs are simply absent — filling them in is the caller's,
-        because a status missing from a table reads as a bug and zero is the honest number.
-        """
-        result = await self._session.execute(
-            select(
-                RunRow.agent_id.label("agent_id"),
-                RunRow.status.label("status"),
-                func.count().label("runs"),
-                func.coalesce(func.sum(RunRow.input_tokens), 0).label("input_tokens"),
-                func.coalesce(func.sum(RunRow.output_tokens), 0).label("output_tokens"),
-                func.coalesce(func.sum(RunRow.cost_cents), 0).label("cost_cents"),
-            )
-            .where(RunRow.created_at >= start, RunRow.created_at < end)
-            .group_by(RunRow.agent_id, RunRow.status)
-        )
+    async def usage_by_agent(
+        self, start: datetime, end: datetime, workspace_id: uuid.UUID | None = None
+    ) -> Sequence[Row[Any]]:
+        """One row per ``(agent, status)`` pair with runs in the window."""
+        stmt = select(
+            RunRow.agent_id.label("agent_id"),
+            RunRow.status.label("status"),
+            func.count().label("runs"),
+            func.coalesce(func.sum(RunRow.input_tokens), 0).label("input_tokens"),
+            func.coalesce(func.sum(RunRow.output_tokens), 0).label("output_tokens"),
+            func.coalesce(func.sum(RunRow.cost_cents), 0).label("cost_cents"),
+        ).where(RunRow.created_at >= start, RunRow.created_at < end)
+        if workspace_id is not None:
+            stmt = stmt.where(RunRow.workspace_id == workspace_id)
+        stmt = stmt.group_by(RunRow.agent_id, RunRow.status)
+        result = await self._session.execute(stmt)
         return result.all()
 
     async def replace_links(
@@ -555,9 +1104,10 @@ class AgentRepository:
         "no tools at all". Truthiness cannot tell those apart, and the second is a legitimate
         edit — an agent that should stop calling anything.
         """
+        ws_id = getattr(row, "workspace_id", DEFAULT_WORKSPACE_ID) or DEFAULT_WORKSPACE_ID
         if tool_ids is not None:
             await self._session.execute(delete(AgentToolRow).where(AgentToolRow.agent_id == row.id))
-            self._session.add_all(_agent_tool_links(row.id, tool_ids))
+            self._session.add_all(_agent_tool_links(row.id, tool_ids, workspace_id=ws_id))
         if knowledge_base_ids is not None:
             await self._session.execute(
                 delete(AgentKnowledgeBaseRow).where(AgentKnowledgeBaseRow.agent_id == row.id)
@@ -567,7 +1117,7 @@ class AgentRepository:
             await self._session.execute(
                 delete(AgentSubagentRow).where(AgentSubagentRow.coordinator_id == row.id)
             )
-            self._session.add_all(_agent_subagent_links(row.id, subagents))
+            self._session.add_all(_agent_subagent_links(row.id, subagents, workspace_id=ws_id))
         if tool_ids is not None or knowledge_base_ids is not None or subagents is not None:
             await self._session.flush()
             # For the reason ``create`` refreshes: the links were written as rows rather
@@ -577,7 +1127,9 @@ class AgentRepository:
     async def delete(self, row: AgentRow) -> None:
         await self._session.delete(row)
 
-    async def rows_by_ids(self, agent_ids: list[uuid.UUID]) -> list[AgentRow]:
+    async def rows_by_ids(
+        self, agent_ids: list[uuid.UUID], workspace_id: uuid.UUID | None = None
+    ) -> list[AgentRow]:
         """The agents among these ids that exist, with their own delegations loaded.
 
         Rows rather than a membership set — the difference from ``ToolRepository.existing_ids``
@@ -588,10 +1140,19 @@ class AgentRepository:
         """
         if not agent_ids:
             return []
-        result = await self._session.execute(
-            select(AgentRow).options(*_agent_load()).where(AgentRow.id.in_(agent_ids))
-        )
-        return list(result.scalars())
+        stmt = select(AgentRow).options(*_agent_load()).where(AgentRow.id.in_(agent_ids))
+        if workspace_id is not None:
+            stmt = stmt.where(AgentRow.workspace_id == workspace_id)
+        result = await self._session.execute(stmt)
+        rows = list(result.scalars())
+        if workspace_id is not None:
+            return [
+                r
+                for r in rows
+                if getattr(r, "workspace_id", None) is None
+                or getattr(r, "workspace_id", None) == workspace_id
+            ]
+        return rows
 
     async def is_a_subagent(self, agent_id: uuid.UUID) -> bool:
         """Whether some coordinator already delegates to this agent.
@@ -607,11 +1168,21 @@ class AgentRepository:
         )
         return result.scalar_one() > 0
 
-    async def get_row(self, agent_id: uuid.UUID) -> AgentRow | None:
-        return await self._session.get(AgentRow, agent_id, options=list(_agent_load()))
+    async def get_row(
+        self, agent_id: uuid.UUID, workspace_id: uuid.UUID | None = None
+    ) -> AgentRow | None:
+        row = await self._session.get(AgentRow, agent_id, options=list(_agent_load()))
+        if row is None:
+            return None
+        row_ws = getattr(row, "workspace_id", None)
+        if workspace_id is not None and row_ws is not None and row_ws != workspace_id:
+            return None
+        return row
 
-    async def get_domain(self, agent_id: uuid.UUID) -> Agent | None:
-        row = await self.get_row(agent_id)
+    async def get_domain(
+        self, agent_id: uuid.UUID, workspace_id: uuid.UUID | None = None
+    ) -> Agent | None:
+        row = await self.get_row(agent_id, workspace_id=workspace_id)
         return to_agent(row) if row else None
 
     async def create(
@@ -622,20 +1193,19 @@ class AgentRepository:
         **fields: Any,
     ) -> AgentRow:
         """Insert an agent and its links. See ``ToolRepository.create`` on ``fields``."""
+        ws_id = fields.get("workspace_id", DEFAULT_WORKSPACE_ID)
+        fields["workspace_id"] = ws_id
         row = AgentRow(**fields)
         self._session.add(row)
         # Flushed before the links because their foreign key needs the agent's id, which
         # the ORM assigns on insert.
         await self._session.flush()
-        self._session.add_all(_agent_tool_links(row.id, tool_ids))
+        self._session.add_all(_agent_tool_links(row.id, tool_ids, workspace_id=ws_id))
         self._session.add_all(_agent_base_links(row.id, knowledge_base_ids or []))
-        self._session.add_all(_agent_subagent_links(row.id, subagents or []))
+        self._session.add_all(_agent_subagent_links(row.id, subagents or [], workspace_id=ws_id))
         await self._session.flush()
-        # The links were written as rows, not through the relationship, so ``row.tools``
-        # is still the empty collection a new instance starts with. Without the refresh
-        # the response reports an agent with no tools immediately after creating one with
-        # tools — and ``get_domain`` on the same instance would build an agent that can
-        # call nothing.
+        # Refreshed so the relationships read back through the collection rather than being
+        # left empty: the ORM does not update secondary collections on flush of the link row.
         await self._session.refresh(row)
         return row
 
@@ -721,23 +1291,16 @@ def _next_ordinal(run_id: uuid.UUID) -> ScalarSelect[int]:
 
 
 def _step_insert(
-    run_id: uuid.UUID, event: AgentEvent, parent_step_id: uuid.UUID | None = None
+    run_id: uuid.UUID,
+    event: AgentEvent,
+    parent_step_id: uuid.UUID | None = None,
+    workspace_id: uuid.UUID | None = None,
 ) -> Insert:
-    """Build the single statement that appends ``event`` to a run's history.
-
-    RETURNING the whole row so the assigned ordinal — and the key a child step points at —
-    come back with the insert; reading them afterwards would reintroduce the round trip
-    ``_next_ordinal`` exists to avoid.
-
-    ``parent_step_id`` is passed in rather than read off the event, because nothing in an
-    event names a row: the runtime emits a ``parent_ref``, which is the id of the *tool call*
-    that delegated, and translating that into the key of a stored step is the executor's job —
-    it is the only thing that saw both the parent being written and the child arriving.
-    """
     return (
         insert(RunStepRow)
         .values(
             run_id=run_id,
+            workspace_id=workspace_id or DEFAULT_WORKSPACE_ID,
             parent_step_id=parent_step_id,
             ordinal=_next_ordinal(run_id),
             iteration=event.iteration,
@@ -870,6 +1433,7 @@ class RunRepository:
         agent_id: uuid.UUID,
         input_text: str,
         *,
+        workspace_id: uuid.UUID | None = None,
         status: str = "pending",
         error: str | None = None,
         trigger_id: uuid.UUID | None = None,
@@ -877,16 +1441,8 @@ class RunRepository:
         parent_run_id: uuid.UUID | None = None,
         chain_depth: int = 0,
     ) -> RunRow:
-        """Insert a run. Everything past ``input_text`` is a trigger's business.
-
-        ``status`` is a parameter because one caller needs a run that is born finished: a
-        chained link whose target agent is paused is recorded as ``failed`` rather than
-        skipped, so the broken pipeline stays visible in the history instead of ending in
-        silence. ``finished_at`` follows from it rather than being passed alongside — a run
-        created in a terminal state has already ended, and letting the two be set
-        independently is how a finished run acquires a null end time.
-        """
         row = RunRow(
+            workspace_id=workspace_id or DEFAULT_WORKSPACE_ID,
             agent_id=agent_id,
             input=input_text,
             status=status,
@@ -914,44 +1470,40 @@ class RunRepository:
         )
         return result.scalars().first()
 
-    async def get(self, run_id: uuid.UUID) -> RunRow | None:
-        return await self._session.get(RunRow, run_id)
+    async def get(self, run_id: uuid.UUID, workspace_id: uuid.UUID | None = None) -> RunRow | None:
+        row = await self._session.get(RunRow, run_id)
+        if row is None:
+            return None
+        row_ws = getattr(row, "workspace_id", None)
+        if workspace_id is not None and row_ws is not None and row_ws != workspace_id:
+            return None
+        return row
 
     async def list(
         self,
         agent_id: uuid.UUID | None = None,
         after: tuple[datetime, uuid.UUID] | None = None,
         limit: int = RUN_LIST_LIMIT,
+        workspace_id: uuid.UUID | None = None,
     ) -> RunPage:
-        """A page of runs, newest first, and whether another page follows.
-
-        Ordered by ``(created_at, id)`` descending — the pair, not the timestamp alone. A
-        tick fires every due trigger in one pass, so several runs share a microsecond, and a
-        sort that could not separate them would put the same row on two pages or on neither
-        depending on how the planner felt.
-
-        ``after`` is the last row of the previous page, and the comparison is a **row value**
-        (``(a, b) < (x, y)``) rather than the hand-expanded ``a < x OR (a = x AND b < y)``.
-        The two mean the same thing; the row-value form is one expression the planner can
-        match against a composite index, and it cannot be got subtly wrong the way the
-        expansion can.
-
-        ``has_more`` is computed by asking for one row more than was wanted and seeing
-        whether it arrived. That avoids a ``COUNT`` over a table that only grows, and it
-        avoids the other cheap answer — "a full page means there is more" — which hands out
-        a cursor to an empty page every time the last page is exactly full.
-        """
         stmt = select(RunRow).order_by(RunRow.created_at.desc(), RunRow.id.desc()).limit(limit + 1)
-        # ``is not None`` rather than truthiness: a UUID is always truthy, so the two agree
-        # today, and only one of them says what the filter means.
+        if workspace_id is not None:
+            stmt = stmt.where(RunRow.workspace_id == workspace_id)
         if agent_id is not None:
             stmt = stmt.where(RunRow.agent_id == agent_id)
         if after is not None:
             stmt = stmt.where(tuple_(RunRow.created_at, RunRow.id) < after)
 
         result = await self._session.execute(stmt)
-        rows = list(result.scalars())
-        return RunPage(rows=rows[:limit], has_more=len(rows) > limit)
+        scalars = list(result.scalars())
+        if workspace_id is not None:
+            scalars = [
+                r
+                for r in scalars
+                if getattr(r, "workspace_id", None) is None
+                or getattr(r, "workspace_id", None) == workspace_id
+            ]
+        return RunPage(rows=scalars[:limit], has_more=len(scalars) > limit)
 
     async def claim(self, run_id: uuid.UUID) -> bool:
         """Take ownership of a pending run, reporting whether this caller got it.
@@ -1043,9 +1595,15 @@ class RunRepository:
         )
 
     async def add_step(
-        self, run_id: uuid.UUID, event: AgentEvent, parent_step_id: uuid.UUID | None = None
+        self,
+        run_id: uuid.UUID,
+        event: AgentEvent,
+        parent_step_id: uuid.UUID | None = None,
+        workspace_id: uuid.UUID | None = None,
     ) -> RunStepRow:
-        result = await self._session.scalars(_step_insert(run_id, event, parent_step_id))
+        result = await self._session.scalars(
+            _step_insert(run_id, event, parent_step_id, workspace_id=workspace_id)
+        )
         return result.one()
 
     async def step_payload(self, run_id: uuid.UUID, ordinal: int) -> dict[str, Any] | None:
@@ -1066,6 +1624,15 @@ class RunRepository:
             )
         )
         return result.scalar_one_or_none()
+
+    async def mark_promoted_to_knowledge(
+        self, run_id: uuid.UUID, promoted_at: datetime | None = None
+    ) -> None:
+        ts = promoted_at or datetime.now(UTC)
+        await self._session.execute(
+            update(RunRow).where(RunRow.id == run_id).values(promoted_to_knowledge_at=ts)
+        )
+        await self._session.flush()
 
     async def list_steps(self, run_id: uuid.UUID, after: int = 0) -> list[RunStepRow]:
         """The run's steps in order, optionally only those past a step already seen.
@@ -1146,14 +1713,27 @@ class DocumentRepository:
     def __init__(self, session: AsyncSession) -> None:
         self._session = session
 
-    async def list(self, base_id: uuid.UUID) -> list[DocumentRow]:
+    async def list(
+        self, base_id: uuid.UUID, workspace_id: uuid.UUID | None = None
+    ) -> list[DocumentRow]:
         """One base's documents, newest first. Uncapped, because the base is (200 per base)."""
-        result = await self._session.execute(
+        stmt = (
             select(DocumentRow)
             .where(DocumentRow.knowledge_base_id == base_id)
             .order_by(DocumentRow.created_at.desc())
         )
-        return list(result.scalars())
+        if workspace_id is not None:
+            stmt = stmt.where(DocumentRow.workspace_id == workspace_id)
+        result = await self._session.execute(stmt)
+        scalars = list(result.scalars())
+        if workspace_id is not None:
+            return [
+                r
+                for r in scalars
+                if getattr(r, "workspace_id", None) is None
+                or getattr(r, "workspace_id", None) == workspace_id
+            ]
+        return scalars
 
     async def count(self, base_id: uuid.UUID) -> int:
         result = await self._session.execute(
@@ -1161,10 +1741,20 @@ class DocumentRepository:
         )
         return result.scalar_one()
 
-    async def get(self, document_id: uuid.UUID) -> DocumentRow | None:
-        return await self._session.get(DocumentRow, document_id)
+    async def get(
+        self, document_id: uuid.UUID, workspace_id: uuid.UUID | None = None
+    ) -> DocumentRow | None:
+        row = await self._session.get(DocumentRow, document_id)
+        if row is None:
+            return None
+        row_ws = getattr(row, "workspace_id", None)
+        if workspace_id is not None and row_ws is not None and row_ws != workspace_id:
+            return None
+        return row
 
     async def create(self, **fields: Any) -> DocumentRow:
+        if "workspace_id" not in fields:
+            fields["workspace_id"] = DEFAULT_WORKSPACE_ID
         row = DocumentRow(**fields)
         self._session.add(row)
         await self._session.flush()
@@ -1218,10 +1808,13 @@ class DocumentRepository:
         from none — it looks like it worked.
         """
         chunk_row = CHUNK_ROWS[dim]
+        doc = await self._session.get(DocumentRow, document_id)
+        ws_id = getattr(doc, "workspace_id", DEFAULT_WORKSPACE_ID) or DEFAULT_WORKSPACE_ID
         await self._session.execute(delete(chunk_row).where(chunk_row.document_id == document_id))
         if chunks:
             await self._session.execute(
-                insert(chunk_row), [{"document_id": document_id, **chunk} for chunk in chunks]
+                insert(chunk_row),
+                [{"document_id": document_id, "workspace_id": ws_id, **chunk} for chunk in chunks],
             )
         await self._session.execute(
             update(DocumentRow)
@@ -1250,7 +1843,13 @@ class ChunkRepository:
         self._session = session
 
     async def nearest(
-        self, *, dim: int, base_ids: list[str], vector: list[float], limit: int
+        self,
+        *,
+        dim: int,
+        base_ids: list[str],
+        vector: list[float],
+        limit: int,
+        workspace_id: uuid.UUID | None = None,
     ) -> list[Hit]:
         """The ``limit`` closest passages in these bases, nearest first.
 
@@ -1274,21 +1873,471 @@ class ChunkRepository:
 
         chunk_row = CHUNK_ROWS[dim]
         distance = chunk_row.embedding.cosine_distance(vector)
-        result = await self._session.execute(
+        stmt = (
             select(
                 DocumentRow.filename,
                 chunk_row.content,
                 (1 - distance).label("score"),
+                DocumentRow.source_run_id,
             )
             .join(DocumentRow, chunk_row.document_id == DocumentRow.id)
             .where(
                 DocumentRow.knowledge_base_id.in_([uuid.UUID(base_id) for base_id in base_ids]),
                 DocumentRow.status == str(DocumentStatus.READY),
             )
-            .order_by(distance)
-            .limit(limit)
         )
+        if workspace_id is not None:
+            stmt = stmt.where(chunk_row.workspace_id == workspace_id)
+        stmt = stmt.order_by(distance).limit(limit)
+        result = await self._session.execute(stmt)
         return [
-            Hit(document=row.filename, score=float(row.score), excerpt=row.content)
+            Hit(
+                document=row.filename,
+                score=float(row.score),
+                excerpt=row.content,
+                source_run_id=str(row.source_run_id) if row.source_run_id is not None else None,
+            )
             for row in result
         ]
+
+
+class RunFeedbackRepository:
+    """Persistence for human-in-the-loop run evaluations and corrections."""
+
+    def __init__(self, session: AsyncSession) -> None:
+        self._session = session
+
+    async def get_by_run_id(
+        self, run_id: uuid.UUID, workspace_id: uuid.UUID | None = None
+    ) -> RunFeedbackRow | None:
+        stmt = select(RunFeedbackRow).where(RunFeedbackRow.run_id == run_id)
+        if workspace_id is not None:
+            stmt = stmt.where(RunFeedbackRow.workspace_id == workspace_id)
+        result = await self._session.execute(stmt)
+        return result.scalars().first()
+
+    async def upsert(
+        self,
+        run_id: uuid.UUID,
+        workspace_id: uuid.UUID,
+        rating: RunFeedbackRating | str,
+        corrected_output: str | None = None,
+        operator_notes: str | None = None,
+    ) -> RunFeedbackRow:
+        row = await self.get_by_run_id(run_id, workspace_id=workspace_id)
+        if row is not None:
+            row.rating = str(rating)
+            if corrected_output is not None:
+                row.corrected_output = corrected_output
+            if operator_notes is not None:
+                row.operator_notes = operator_notes
+            row.updated_at = datetime.now(UTC)
+        else:
+            row = RunFeedbackRow(
+                workspace_id=workspace_id,
+                run_id=run_id,
+                rating=str(rating),
+                corrected_output=corrected_output,
+                operator_notes=operator_notes,
+            )
+            self._session.add(row)
+        await self._session.flush()
+        return row
+
+
+class ContactMemoryRepository:
+    """Data access for contact-level long-term memories and LGPD purge."""
+
+    def __init__(self, session: AsyncSession) -> None:
+        self._session = session
+
+    async def create(self, **fields: Any) -> ContactMemoryRow:
+        if "workspace_id" not in fields:
+            fields["workspace_id"] = DEFAULT_WORKSPACE_ID
+        row = ContactMemoryRow(**fields)
+        self._session.add(row)
+        await self._session.flush()
+        return row
+
+    async def get(
+        self,
+        memory_id: uuid.UUID,
+        workspace_id: uuid.UUID | None = None,
+        external_contact_id: str | None = None,
+    ) -> ContactMemoryRow | None:
+        row = await self._session.get(ContactMemoryRow, memory_id)
+        if row is None:
+            return None
+        if workspace_id is not None and row.workspace_id != workspace_id:
+            return None
+        if external_contact_id is not None and row.external_contact_id != external_contact_id:
+            return None
+        return row
+
+    def _list_statement(
+        self,
+        workspace_id: uuid.UUID,
+        external_contact_id: str,
+        category: str | None = None,
+        after: tuple[datetime, uuid.UUID] | None = None,
+        limit: int = 50,
+    ) -> Any:
+        stmt = (
+            select(ContactMemoryRow)
+            .where(
+                ContactMemoryRow.workspace_id == workspace_id,
+                ContactMemoryRow.external_contact_id == external_contact_id,
+            )
+            .order_by(ContactMemoryRow.created_at.desc(), ContactMemoryRow.id.desc())
+            .limit(limit + 1)
+        )
+        if category is not None:
+            stmt = stmt.where(ContactMemoryRow.category == category)
+        if after is not None:
+            stmt = stmt.where(tuple_(ContactMemoryRow.created_at, ContactMemoryRow.id) < after)
+        return stmt
+
+    async def list(
+        self,
+        external_contact_id: str,
+        workspace_id: uuid.UUID,
+        category: str | None = None,
+        after: tuple[datetime, uuid.UUID] | None = None,
+        limit: int = 50,
+    ) -> ContactMemoryPage:
+        stmt = self._list_statement(
+            workspace_id=workspace_id,
+            external_contact_id=external_contact_id,
+            category=category,
+            after=after,
+            limit=limit,
+        )
+        result = await self._session.execute(stmt)
+        scalars = list(result.scalars())
+        return ContactMemoryPage(rows=scalars[:limit], has_more=len(scalars) > limit)
+
+    async def update(
+        self,
+        row: ContactMemoryRow,
+        *,
+        fact: str | None = None,
+        category: str | None = None,
+    ) -> ContactMemoryRow:
+        if fact is not None:
+            row.fact = fact
+        if category is not None:
+            row.category = category
+        row.updated_at = datetime.now(UTC)
+        await self._session.flush()
+        return row
+
+    async def delete(self, row: ContactMemoryRow) -> None:
+        await self._session.delete(row)
+        await self._session.flush()
+
+    def _purge_statement(self, workspace_id: uuid.UUID, external_contact_id: str) -> Any:
+        return delete(ContactMemoryRow).where(
+            ContactMemoryRow.workspace_id == workspace_id,
+            ContactMemoryRow.external_contact_id == external_contact_id,
+        )
+
+    async def delete_all_for_contact(
+        self, workspace_id: uuid.UUID, external_contact_id: str
+    ) -> int:
+        stmt = self._purge_statement(workspace_id, external_contact_id)
+        result = await self._session.execute(stmt)
+        await self._session.flush()
+        return result.rowcount
+
+
+def to_user(row: UserRow) -> User:
+    return User(
+        id=row.id,
+        email=row.email,
+        hashed_password=row.hashed_password,
+        name=row.name,
+        avatar_url=row.avatar_url,
+        created_at=getattr(row, "created_at", None) or datetime.now(UTC),
+        updated_at=getattr(row, "updated_at", None) or datetime.now(UTC),
+    )
+
+
+def to_membership(row: WorkspaceMembershipRow) -> WorkspaceMembership:
+    return WorkspaceMembership(
+        id=row.id,
+        user_id=row.user_id,
+        workspace_id=row.workspace_id,
+        role=WorkspaceRole(row.role),
+        created_at=getattr(row, "created_at", None) or datetime.now(UTC),
+        updated_at=getattr(row, "updated_at", None) or datetime.now(UTC),
+    )
+
+
+def _first_scalar(result: Any) -> Any | None:
+    scalars = result.scalars()
+    if hasattr(scalars, "first"):
+        return scalars.first()
+    elif isinstance(scalars, list) and scalars:
+        return scalars[0]
+    return None
+
+
+class UserRepository:
+    def __init__(self, session: AsyncSession) -> None:
+        self._session = session
+
+    async def create(
+        self,
+        email: str,
+        hashed_password: str | None = None,
+        name: str | None = None,
+        avatar_url: str | None = None,
+        user_id: uuid.UUID | None = None,
+    ) -> User:
+        row = UserRow(
+            id=user_id or uuid.uuid4(),
+            email=email.strip().lower(),
+            hashed_password=hashed_password,
+            name=name,
+            avatar_url=avatar_url,
+        )
+        self._session.add(row)
+        await self._session.flush()
+        return to_user(row)
+
+    async def get(self, user_id: uuid.UUID) -> User | None:
+        row = await self._session.get(UserRow, user_id)
+        if not isinstance(row, UserRow):
+            return None
+        return to_user(row)
+
+    async def get_by_email(self, email: str) -> User | None:
+        stmt = select(UserRow).where(UserRow.email == email.strip().lower())
+        res = await self._session.execute(stmt)
+        row = _first_scalar(res)
+        if not isinstance(row, UserRow):
+            return None
+        return to_user(row)
+
+    async def list(self) -> list[User]:
+        stmt = select(UserRow).order_by(UserRow.created_at.asc())
+        res = await self._session.execute(stmt)
+        return [to_user(r) for r in res.scalars().all()]
+
+    async def update(
+        self,
+        user_id: uuid.UUID,
+        name: str | None = None,
+        avatar_url: str | None = None,
+    ) -> User | None:
+        row = await self._session.get(UserRow, user_id)
+        if not isinstance(row, UserRow):
+            return None
+        if name is not None:
+            row.name = name
+        if avatar_url is not None:
+            row.avatar_url = avatar_url
+        await self._session.flush()
+        return to_user(row)
+
+
+class WorkspaceMembershipRepository:
+    def __init__(self, session: AsyncSession) -> None:
+        self._session = session
+
+    async def create(
+        self,
+        user_id: uuid.UUID,
+        workspace_id: uuid.UUID,
+        role: WorkspaceRole = WorkspaceRole.VIEWER,
+        membership_id: uuid.UUID | None = None,
+    ) -> WorkspaceMembership:
+        row = WorkspaceMembershipRow(
+            id=membership_id or uuid.uuid4(),
+            user_id=user_id,
+            workspace_id=workspace_id,
+            role=role.value,
+        )
+        self._session.add(row)
+        await self._session.flush()
+        return to_membership(row)
+
+    async def get(self, user_id: uuid.UUID, workspace_id: uuid.UUID) -> WorkspaceMembership | None:
+        stmt = select(WorkspaceMembershipRow).where(
+            WorkspaceMembershipRow.user_id == user_id,
+            WorkspaceMembershipRow.workspace_id == workspace_id,
+        )
+        res = await self._session.execute(stmt)
+        row = _first_scalar(res)
+        if not isinstance(row, WorkspaceMembershipRow):
+            return None
+        return to_membership(row)
+
+    async def get_by_id(self, membership_id: uuid.UUID) -> WorkspaceMembership | None:
+        row = await self._session.get(WorkspaceMembershipRow, membership_id)
+        if not isinstance(row, WorkspaceMembershipRow):
+            return None
+        return to_membership(row)
+
+    async def list_for_user(self, user_id: uuid.UUID) -> list[WorkspaceMembership]:
+        stmt = (
+            select(WorkspaceMembershipRow)
+            .where(WorkspaceMembershipRow.user_id == user_id)
+            .order_by(WorkspaceMembershipRow.created_at.asc())
+        )
+        res = await self._session.execute(stmt)
+        return [to_membership(r) for r in res.scalars().all()]
+
+    async def list_for_workspace(self, workspace_id: uuid.UUID) -> list[WorkspaceMembership]:
+        stmt = (
+            select(WorkspaceMembershipRow)
+            .where(WorkspaceMembershipRow.workspace_id == workspace_id)
+            .order_by(WorkspaceMembershipRow.created_at.asc())
+        )
+        res = await self._session.execute(stmt)
+        return [to_membership(r) for r in res.scalars().all()]
+
+    async def list_for_workspace_with_users(
+        self, workspace_id: uuid.UUID
+    ) -> list[tuple[WorkspaceMembership, User]]:
+        stmt = (
+            select(WorkspaceMembershipRow, UserRow)
+            .join(UserRow, WorkspaceMembershipRow.user_id == UserRow.id)
+            .where(WorkspaceMembershipRow.workspace_id == workspace_id)
+            .order_by(WorkspaceMembershipRow.created_at.asc())
+        )
+        res = await self._session.execute(stmt)
+        return [(to_membership(m), to_user(u)) for m, u in res.all()]
+
+    async def get_with_user(
+        self, membership_id: uuid.UUID, workspace_id: uuid.UUID | None = None
+    ) -> tuple[WorkspaceMembership, User] | None:
+        stmt = (
+            select(WorkspaceMembershipRow, UserRow)
+            .join(UserRow, WorkspaceMembershipRow.user_id == UserRow.id)
+            .where(WorkspaceMembershipRow.id == membership_id)
+        )
+        if workspace_id is not None:
+            stmt = stmt.where(WorkspaceMembershipRow.workspace_id == workspace_id)
+        res = await self._session.execute(stmt)
+        row = res.first()
+        if not row:
+            return None
+        m, u = row
+        return (to_membership(m), to_user(u))
+
+    async def count_admins(self, workspace_id: uuid.UUID) -> int:
+        stmt = select(func.count(WorkspaceMembershipRow.id)).where(
+            WorkspaceMembershipRow.workspace_id == workspace_id,
+            WorkspaceMembershipRow.role == WorkspaceRole.ADMIN.value,
+        )
+        res = await self._session.execute(stmt)
+        return int(res.scalar() or 0)
+
+    async def update_role(
+        self, membership_id: uuid.UUID, role: WorkspaceRole
+    ) -> WorkspaceMembership | None:
+        row = await self._session.get(WorkspaceMembershipRow, membership_id)
+        if not isinstance(row, WorkspaceMembershipRow):
+            return None
+        row.role = role.value
+        row.updated_at = datetime.now(UTC)
+        await self._session.flush()
+        return to_membership(row)
+
+    async def delete(self, membership_id: uuid.UUID) -> bool:
+        row = await self._session.get(WorkspaceMembershipRow, membership_id)
+        if not isinstance(row, WorkspaceMembershipRow):
+            return False
+        await self._session.delete(row)
+        await self._session.flush()
+        return True
+
+
+def to_architect_session(row: ArchitectSessionRow) -> ArchitectSession:
+    return ArchitectSession(
+        id=row.id,
+        workspace_id=row.workspace_id,
+        user_id=row.user_id,
+        title=row.title,
+        messages=[ArchitectMessage.model_validate(m) for m in row.messages or []],
+        draft_yaml=row.draft_yaml,
+        created_at=row.created_at,
+        updated_at=row.updated_at,
+    )
+
+
+class ArchitectSessionRepository:
+    """Data access for Solution Architect design sessions (§ADR-0002).
+
+    A session's identity is (id, workspace); every method that takes an id also takes the
+    active workspace and returns ``None`` for a row that belongs to another one — the same
+    isolation ``ToolRepository`` and ``KnowledgeBaseRepository`` enforce, so that a session
+    id leaked into the wrong workspace's request is a 404 rather than a cross-tenant read.
+    """
+
+    def __init__(self, session: AsyncSession) -> None:
+        self._session = session
+
+    async def create(
+        self,
+        *,
+        workspace_id: uuid.UUID,
+        title: str,
+        user_id: uuid.UUID | None = None,
+    ) -> ArchitectSessionRow:
+        row = ArchitectSessionRow(
+            workspace_id=workspace_id,
+            user_id=user_id,
+            title=title,
+            messages=[],
+            draft_yaml=None,
+        )
+        self._session.add(row)
+        await self._session.flush()
+        return row
+
+    async def get(
+        self, session_id: uuid.UUID, workspace_id: uuid.UUID | None = None
+    ) -> ArchitectSessionRow | None:
+        row = await self._session.get(ArchitectSessionRow, session_id)
+        if row is None:
+            return None
+        if workspace_id is not None and row.workspace_id != workspace_id:
+            return None
+        return row
+
+    async def list_for_workspace(self, workspace_id: uuid.UUID) -> list[ArchitectSessionRow]:
+        """Every session in the workspace, most recently touched first.
+
+        Ordered by ``updated_at`` rather than ``created_at``: this is the list a developer
+        opens to resume a design, and the draft they were last editing — not the one they
+        started first — is the one they are looking for.
+        """
+        stmt = (
+            select(ArchitectSessionRow)
+            .where(ArchitectSessionRow.workspace_id == workspace_id)
+            .order_by(ArchitectSessionRow.updated_at.desc())
+        )
+        result = await self._session.execute(stmt)
+        return list(result.scalars())
+
+    async def update(
+        self,
+        row: ArchitectSessionRow,
+        *,
+        title: str | None = None,
+        draft_yaml: str | None = None,
+        messages: list[dict[str, Any]] | None = None,
+    ) -> ArchitectSessionRow:
+        if title is not None:
+            row.title = title
+        if draft_yaml is not None:
+            row.draft_yaml = draft_yaml
+        if messages is not None:
+            row.messages = messages
+        await self._session.flush()
+        return row
+
+    async def delete(self, row: ArchitectSessionRow) -> None:
+        await self._session.delete(row)

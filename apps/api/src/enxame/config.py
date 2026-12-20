@@ -38,6 +38,25 @@ class Settings(BaseSettings):
     database_url: str
     redis_url: str
 
+    # AES-256-GCM master key for encrypting secrets in the database (channels, tools).
+    # 64 hex characters (32 bytes) or passphrase. If absent, an ephemeral development key is used with a warning.
+    encryption_master_key: SecretStr | None = None
+
+    # Authentication settings
+    auth_disabled: bool = True
+    auth_provider: str = "local"
+    jwt_secret: SecretStr = SecretStr("enxame-dev-insecure-jwt-secret-key-32-chars-long")
+    jwt_algorithm: str = "HS256"
+    jwt_expiration_minutes: int = 60 * 24 * 7
+    supabase_jwt_secret: SecretStr | None = None
+    supabase_url: str | None = None
+    supabase_anon_key: SecretStr | None = None
+    google_client_id: str | None = None
+    google_client_secret: SecretStr | None = None
+    github_client_id: str | None = None
+    github_client_secret: SecretStr | None = None
+
+    # Origins the browser is allowed to call this API from, comma separated.
     # ``NoDecode`` because pydantic-settings would otherwise read a list-typed setting as
     # JSON and reject `CORS_ORIGINS=https://enxame.example` outright — an env file is a
     # place for plain values, so the splitting is done below instead.
@@ -56,6 +75,19 @@ class Settings(BaseSettings):
     default_model: str = "gemini-3.5-flash"
     max_iterations: int = 15
     run_soft_time_limit: int = 600
+
+    # Dedicated model configuration for the Solution Architect conversational engine (§ADR-0002).
+    # When omitted, falls back to the deployment's default_provider and default_model.
+    architect_provider: str | None = None
+    architect_model: str | None = None
+
+    @property
+    def resolved_architect_provider(self) -> str:
+        return self.architect_provider or self.default_provider
+
+    @property
+    def resolved_architect_model(self) -> str:
+        return self.architect_model or self.default_model
 
     # What a new knowledge base starts on. Local and keyless by default, so a deployment
     # that configured no credentials can still build one and search it.

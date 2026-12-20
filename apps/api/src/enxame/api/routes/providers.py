@@ -23,6 +23,7 @@ from enxame.adapters.chat_models import (
     configured_providers,
     probe_model,
 )
+from enxame.api.deps import RequireBuilderDep, RequireViewerDep
 from enxame.api.errors import ApiError, ErrorCode
 from enxame.api.schemas import ProbeOut, ProbeRequest, ProviderList, ProviderOut
 from enxame.config import get_settings
@@ -33,7 +34,7 @@ router = APIRouter(prefix="/providers", tags=["providers"])
 
 
 @router.get("", response_model=ProviderList)
-async def list_providers() -> ProviderList:
+async def list_providers(_auth: RequireViewerDep) -> ProviderList:
     """Every supported provider, and whether this deployment holds its key."""
     settings = get_settings()
     available = configured_providers(settings)
@@ -57,7 +58,7 @@ async def list_providers() -> ProviderList:
 
 
 @router.post("/{provider}/probe", response_model=ProbeOut)
-async def probe(provider: str, payload: ProbeRequest) -> ProbeOut:
+async def probe(provider: str, payload: ProbeRequest, _auth: RequireBuilderDep) -> ProbeOut:
     """Ask the vendor whether this deployment's key reaches this model.
 
     The gap a static catalogue cannot close. ``PROVIDERS`` says what the *code* can ask for;

@@ -20,6 +20,7 @@ from __future__ import annotations
 from fastapi import APIRouter
 
 from enxame.adapters.embedders import EMBEDDING_PROVIDERS, configured_embedding_providers
+from enxame.api.deps import RequireViewerDep
 from enxame.api.schemas import EmbeddingModelOut, EmbeddingProviderList, EmbeddingProviderOut
 from enxame.config import get_settings
 
@@ -27,7 +28,7 @@ router = APIRouter(prefix="/embedding-providers", tags=["knowledge"])
 
 
 @router.get("", response_model=EmbeddingProviderList)
-async def list_embedding_providers() -> EmbeddingProviderList:
+async def list_embedding_providers(_auth: RequireViewerDep) -> EmbeddingProviderList:
     """Every supported embedding provider, its models, and whether this deployment holds a key."""
     settings = get_settings()
     available = configured_embedding_providers(settings)

@@ -18,22 +18,41 @@ depends on.
 from __future__ import annotations
 
 import uuid
+from datetime import UTC, datetime
 from typing import Any
 
 from sqlalchemy.dialects import postgresql
 
-from enxame.db.models import AgentRow, AgentSubagentRow, ToolRow
+from enxame.db.models import (
+    AgentRow,
+    AgentSubagentRow,
+    ArchitectSessionRow,
+    ThreadMessageRow,
+    ThreadRow,
+    ToolRow,
+)
 from enxame.db.repositories import (
+    ArchitectSessionRepository,
     RunRepository,
+    ThreadRepository,
     _abandon_update,
     _agent_tool_links,
     _claim_update,
     _step_insert,
     to_agent,
+    to_architect_session,
+    to_thread,
+    to_thread_message,
     to_tool,
 )
 from enxame.domain.events import AgentEvent, StepType
-from enxame.domain.models import ToolKind
+from enxame.domain.models import (
+    ArchitectMessageRole,
+    MessageDirection,
+    MessageRole,
+    ThreadStatus,
+    ToolKind,
+)
 
 SCHEMA: dict[str, Any] = {
     "type": "object",
@@ -421,3 +440,159 @@ def test_step_insert_records_the_step_type_as_plain_text() -> None:
 
     assert compiled.params["type"] == "text"
     assert type(compiled.params["type"]) is str
+
+
+def test_to_thread_maps_every_column() -> None:
+    now = datetime(2026, 9, 13, 12, 0, tzinfo=UTC)
+    row = ThreadRow(
+        id=uuid.uuid4(),
+        workspace_id=uuid.uuid4(),
+        channel_id=uuid.uuid4(),
+        external_contact_id="5511999998888",
+        contact_metadata={"name": "Ana"},
+        status="open",
+        last_message_at=now,
+        created_at=now,
+        updated_at=now,
+    )
+
+    thread = to_thread(row)
+
+    assert thread.id == row.id
+    assert thread.workspace_id == row.workspace_id
+    assert thread.channel_id == row.channel_id
+    assert thread.external_contact_id == "5511999998888"
+    assert thread.contact_metadata == {"name": "Ana"}
+    assert thread.status is ThreadStatus.OPEN
+    assert thread.last_message_at == now
+    assert thread.created_at == now
+    assert thread.updated_at == now
+
+
+def test_to_thread_message_maps_every_column() -> None:
+    now = datetime(2026, 9, 13, 12, 0, tzinfo=UTC)
+    row = ThreadMessageRow(
+        id=uuid.uuid4(),
+        thread_id=uuid.uuid4(),
+        workspace_id=uuid.uuid4(),
+        channel_id=uuid.uuid4(),
+        direction="inbound",
+        external_message_id="wamid.123",
+        role="user",
+        content="Olá",
+        media_urls=["https://example.com/img.png"],
+        run_id=None,
+        created_at=now,
+    )
+
+    msg = to_thread_message(row)
+
+    assert msg.id == row.id
+    assert msg.thread_id == row.thread_id
+    assert msg.workspace_id == row.workspace_id
+    assert msg.channel_id == row.channel_id
+    assert msg.direction is MessageDirection.INBOUND
+    assert msg.external_message_id == "wamid.123"
+    assert msg.role is MessageRole.USER
+    assert msg.content == "Olá"
+    assert msg.media_urls == ["https://example.com/img.png"]
+    assert msg.run_id is None
+    assert msg.created_at == now
+
+
+async def test_list_messages_orders_by_created_at_desc() -> None:
+    session = CapturingSession()
+    thread_id = uuid.uuid4()
+    await ThreadRepository(session).list_messages(thread_id, limit=25)  # type: ignore[arg-type]
+    compiled = session.statements[0].compile(dialect=postgresql.dialect())
+    sql = str(compiled).lower()
+
+    assert "order by thread_messages.created_at desc" in sql
+    assert (
+        "limit 25" in sql or compiled.params.get("param_1") == 25 or 25 in compiled.params.values()
+    )
+
+
+def make_architect_session_row(**overrides: Any) -> ArchitectSessionRow:
+    now = datetime(2026, 9, 19, 12, 0, tzinfo=UTC)
+    fields: dict[str, Any] = {
+        "id": uuid.uuid4(),
+        "workspace_id": uuid.uuid4(),
+        "user_id": uuid.uuid4(),
+        "title": "Support triage design",
+        "messages": [{"role": "user", "content": "I need a triage flow"}],
+        "draft_yaml": None,
+        "created_at": now,
+        "updated_at": now,
+    }
+    fields.update(overrides)
+    return ArchitectSessionRow(**fields)
+
+
+def test_to_architect_session_maps_every_column() -> None:
+    row = make_architect_session_row()
+
+    session = to_architect_session(row)
+
+    assert session.id == row.id
+    assert session.workspace_id == row.workspace_id
+    assert session.user_id == row.user_id
+    assert session.title == "Support triage design"
+    assert session.draft_yaml is None
+    assert session.created_at == row.created_at
+    assert session.updated_at == row.updated_at
+    assert len(session.messages) == 1
+    assert session.messages[0].role is ArchitectMessageRole.USER
+    assert session.messages[0].content == "I need a triage flow"
+
+
+def test_to_architect_session_tolerates_no_user() -> None:
+    """A session started without an author is still readable — see the row's docstring."""
+    row = make_architect_session_row(user_id=None)
+
+    assert to_architect_session(row).user_id is None
+
+
+def test_to_architect_session_defaults_an_empty_history() -> None:
+    row = make_architect_session_row(messages=[])
+
+    assert to_architect_session(row).messages == []
+
+
+async def test_list_for_workspace_orders_by_updated_at_desc() -> None:
+    """The drawer resumes the draft last touched, not the one started first."""
+    session = CapturingSession()
+    workspace_id = uuid.uuid4()
+    await ArchitectSessionRepository(session).list_for_workspace(workspace_id)  # type: ignore[arg-type]
+    compiled = session.statements[0].compile(dialect=postgresql.dialect())
+    sql = str(compiled).lower()
+
+    assert "order by architect_sessions.updated_at desc" in sql
+    assert workspace_id in compiled.params.values()
+
+
+class GetOnlySession:
+    """A session that answers ``get`` with a fixed row, for the workspace guard on it."""
+
+    def __init__(self, row: ArchitectSessionRow | None) -> None:
+        self._row = row
+
+    async def get(self, entity: Any, identity: Any, **_: Any) -> Any:
+        return self._row
+
+
+async def test_get_is_scoped_to_the_workspace_the_session_belongs_to() -> None:
+    """A session id from another workspace must not be readable — the isolation the ticket
+    asks for, and the reason ``get`` takes ``workspace_id`` at all rather than only an id."""
+    row = make_architect_session_row(workspace_id=uuid.uuid4())
+    session = GetOnlySession(row)
+
+    found = await ArchitectSessionRepository(session).get(  # type: ignore[arg-type]
+        row.id, workspace_id=row.workspace_id
+    )
+    not_found = await ArchitectSessionRepository(session).get(  # type: ignore[arg-type]
+        row.id, workspace_id=uuid.uuid4()
+    )
+
+    assert found is row
+    assert not_found is None

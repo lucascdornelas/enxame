@@ -14,6 +14,7 @@ real one.
 from __future__ import annotations
 
 import json
+import uuid
 
 import pytest
 
@@ -94,9 +95,23 @@ class FakeChunks:
         self._hits = hits or []
 
     async def nearest(
-        self, *, dim: int, base_ids: list[str], vector: list[float], limit: int
+        self,
+        *,
+        dim: int,
+        base_ids: list[str],
+        vector: list[float],
+        limit: int,
+        workspace_id: uuid.UUID | None = None,
     ) -> list[Hit]:
-        self.calls.append({"dim": dim, "base_ids": base_ids, "vector": vector, "limit": limit})
+        self.calls.append(
+            {
+                "dim": dim,
+                "base_ids": base_ids,
+                "vector": vector,
+                "limit": limit,
+                "workspace_id": workspace_id,
+            }
+        )
         return self._hits
 
 
@@ -228,5 +243,42 @@ async def test_the_result_is_the_retrieval_payload_the_timeline_stores() -> None
 
     assert parsed == {
         "query": "restart",
-        "hits": [{"document": "runbook.md", "score": 0.81, "excerpt": "Restart the worker."}],
+        "hits": [
+            {
+                "document": "runbook.md",
+                "score": 0.81,
+                "excerpt": "Restart the worker.",
+                "source_run_id": None,
+            }
+        ],
+    }
+
+
+async def test_the_result_includes_source_run_id_for_promoted_documents() -> None:
+    """Chunks originating from a human-promoted run retain source_run_id for auditability."""
+    source_id = "0192f0c0-1234-7000-8000-000000000001"
+    chunks = FakeChunks(
+        [
+            Hit(
+                document="Case 1234.md",
+                score=0.92,
+                excerpt="Fixed via config reset.",
+                source_run_id=source_id,
+            )
+        ]
+    )
+
+    answer = await searcher(chunks, FakeEmbedder()).search_as_json([a_base()], "config reset")
+    parsed = json.loads(answer)
+
+    assert parsed == {
+        "query": "config reset",
+        "hits": [
+            {
+                "document": "Case 1234.md",
+                "score": 0.92,
+                "excerpt": "Fixed via config reset.",
+                "source_run_id": source_id,
+            }
+        ],
     }

@@ -14,6 +14,6 @@ export default defineConfig({
     // browser is whether `window` exists — which a test stubs. Running under jsdom would
     // make the server branch, the one that reads `API_URL`, the harder of the two to reach.
     environment: "node",
-    include: ["src/**/*.test.ts"],
+    include: ["src/**/*.test.{ts,tsx}"],
   },
 });

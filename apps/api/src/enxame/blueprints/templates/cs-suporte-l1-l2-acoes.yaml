@@ -1,0 +1,164 @@
+version: "3.0"
+metadata:
+  name: "Suporte L1/L2 Resolutivo com RAG e Ações Transacionais"
+  title: "Suporte L1/L2 Resolutivo com RAG e Ações Transacionais"
+  slug: "cs-suporte-l1-l2-acoes"
+  description: "Chatbot resolutivo com RAG para dúvidas frequentes e ferramentas transacionais para emitir 2ª via e rastrear pedidos."
+  summary: "Chatbot resolutivo com RAG para dúvidas frequentes e ferramentas transacionais para emitir 2ª via e rastrear pedidos."
+  author: "Enxame Official"
+  category: "Atendimento"
+  difficulty: "Avançado"
+  estimated_setup_time: "15 minutos"
+  required_integrations:
+    - "Helpdesk / Zendesk"
+    - "Knowledge Base"
+    - "Payment / ERP API"
+  roi_highlight: "Resolva 60% dos tickets L1/L2 de forma autônoma e imediata sem intervenção humana."
+  tags:
+    - "suporte"
+    - "atendimento"
+    - "rag"
+    - "transacional"
+    - "zendesk"
+  architecture_preview:
+    nodes:
+      - id: "support_ticket_webhook"
+        label: "Webhook Novo Ticket"
+        type: "trigger"
+      - id: "support_coordinator"
+        label: "Triador e Suporte Especialista"
+        type: "agent"
+      - id: "support_action_executor"
+        label: "Executor Transacional"
+        type: "agent"
+      - id: "product_support_kb"
+        label: "Base de Conhecimento Produto"
+        type: "knowledge_base"
+      - id: "billing_statement_api"
+        label: "API 2ª Via / Pix"
+        type: "tool"
+      - id: "package_tracker_api"
+        label: "API Rastreio Logística"
+        type: "tool"
+      - id: "escalation_ticket_tool"
+        label: "Escalação Humana"
+        type: "tool"
+    edges:
+      - from: "support_ticket_webhook"
+        to: "support_coordinator"
+      - from: "support_coordinator"
+        to: "product_support_kb"
+      - from: "support_coordinator"
+        to: "support_action_executor"
+      - from: "support_coordinator"
+        to: "escalation_ticket_tool"
+      - from: "support_action_executor"
+        to: "billing_statement_api"
+      - from: "support_action_executor"
+        to: "package_tracker_api"
+
+variables:
+  - name: "HELPDESK_API_URL"
+    description: "URL da API do Helpdesk (Zendesk, Freshdesk, Intercom)"
+    default: "https://helpdesk.example.com/api/v2"
+    required: false
+    secret: false
+  - name: "HELPDESK_API_KEY"
+    description: "Token de autenticação no Helpdesk"
+    required: true
+    secret: true
+  - name: "PAYMENT_GATEWAY_KEY"
+    description: "Chave de acesso à API financeira para 2ª via e Pix"
+    required: true
+    secret: true
+  - name: "LOGISTICS_TRACKING_KEY"
+    description: "Chave da API de rastreamento de entregas e pedidos"
+    required: true
+    secret: true
+
+tools:
+  - name: "billing_statement_api"
+    kind: "http"
+    description: "Gera segunda via de boleto ou QR Code de pagamento Pix instantâneo"
+    input_schema:
+      type: "object"
+      properties:
+        customer_cpf_or_cnpj:
+          type: "string"
+      required:
+        - "customer_cpf_or_cnpj"
+    config:
+      method: "POST"
+      url_template: "https://billing.example.com/v1/statements/reissue"
+      headers:
+        Authorization: "Bearer ${PAYMENT_GATEWAY_KEY}"
+        Content-Type: "application/json"
+  - name: "package_tracker_api"
+    kind: "http"
+    description: "Consulta localização em tempo real e previsão de entrega da encomenda"
+    input_schema:
+      type: "object"
+      properties:
+        tracking_code:
+          type: "string"
+      required:
+        - "tracking_code"
+    config:
+      method: "GET"
+      url_template: "https://logistics.example.com/api/v1/shipments/{tracking_code}"
+      headers:
+        Authorization: "Bearer ${LOGISTICS_TRACKING_KEY}"
+  - name: "escalation_ticket_tool"
+    kind: "http"
+    description: "Abre ticket com alta prioridade para transferência a operador humano"
+    input_schema:
+      type: "object"
+      properties:
+        ticket_id:
+          type: "string"
+        reason:
+          type: "string"
+      required:
+        - "ticket_id"
+        - "reason"
+    config:
+      method: "POST"
+      url_template: "${HELPDESK_API_URL}/tickets/{ticket_id}/escalate"
+      headers:
+        Authorization: "Bearer ${HELPDESK_API_KEY}"
+        Content-Type: "application/json"
+
+knowledge_bases:
+  - name: "product_support_kb"
+    description: "Manuais de instrução, políticas de garantia, devolução e resolução de dúvidas de uso"
+    embedding_provider: "fastembed"
+    embedding_model: "BAAI/bge-small-en-v1.5"
+    embedding_dim: 384
+
+agents:
+  - name: "support_coordinator"
+    objective: "Atender chamados L1/L2, consultar documentação no RAG e disparar ações resolutivas"
+    guidance: "Classifique o sentimento do cliente. Em caso de dúvidas técnicas consulte a base de conhecimento. Para emissão de boleto ou rastreio, delegue ao executor transacional. Se o cliente demonstrar insatisfação grave, realize escalação humana."
+    provider: "google"
+    model: "gemini-3.5-flash"
+    knowledge_bases:
+      - "product_support_kb"
+    tools:
+      - "escalation_ticket_tool"
+    delegates:
+      - alias: "executor"
+        task_hint: "Executar ações de 2ª via ou consulta de rastreamento"
+        agent: "support_action_executor"
+  - name: "support_action_executor"
+    objective: "Executar operações no gateway de pagamento e no sistema de rastreamento logístico"
+    provider: "google"
+    model: "gemini-3.5-flash"
+    tools:
+      - "billing_statement_api"
+      - "package_tracker_api"
+
+triggers:
+  - name: "support_ticket_webhook"
+    type: "webhook"
+    agent: "support_coordinator"
+    input_template: "Novo ticket aberto pelo cliente: {{payload}}"

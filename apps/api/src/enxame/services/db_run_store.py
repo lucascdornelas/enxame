@@ -39,7 +39,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from enxame.db.models import RunRow
 from enxame.db.repositories import AgentRepository, RunRepository, to_agent
 from enxame.domain.events import AgentEvent
-from enxame.domain.models import Agent, RunStatus
+from enxame.domain.models import DEFAULT_WORKSPACE_ID, Agent, RunStatus
 
 logger = structlog.get_logger(__name__)
 
@@ -82,16 +82,11 @@ class DbRunStore:
     async def add_step(
         self, run_id: str, event: AgentEvent, parent_step_id: uuid.UUID | None = None
     ) -> tuple[int, uuid.UUID]:
-        """Append the step, answering both of the keys the caller cannot work out itself.
-
-        The ordinal orders and deduplicates; the id identifies, and a delegation's children
-        point at it — ``run_steps.parent_step_id`` is a foreign key to a row, not a position.
-        """
-        step = await self._runs.add_step(uuid.UUID(run_id), event, parent_step_id)
-        # Read off the returned row before the commit, not after. The session factory sets
-        # ``expire_on_commit=False`` today, so both orders work — but only this one keeps
-        # working if it is ever turned back on, where the attribute would otherwise be
-        # expired and re-fetched with a SELECT, or raise on a session already closed.
+        """Append the step, answering both of the keys the caller cannot work out itself."""
+        run_uuid = uuid.UUID(run_id)
+        run_row = await self._runs.get(run_uuid)
+        ws_id = getattr(run_row, "workspace_id", DEFAULT_WORKSPACE_ID)
+        step = await self._runs.add_step(run_uuid, event, parent_step_id, workspace_id=ws_id)
         ordinal, step_id = step.ordinal, step.id
         await self._session.commit()
         return ordinal, step_id

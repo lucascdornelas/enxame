@@ -74,7 +74,11 @@ class DbCapStore:
         self, agent_id: uuid.UUID, start: datetime, end: datetime
     ) -> Decimal:
         async with self._session_factory() as session:
-            return await AgentRepository(session).month_to_date_cents(agent_id, start, end)
+            agent = await AgentRepository(session).get_row(agent_id)
+            ws_id = getattr(agent, "workspace_id", None)
+            return await AgentRepository(session).month_to_date_cents(
+                agent_id, start, end, workspace_id=ws_id
+            )
 
     async def pause_for_cost(self, agent_id: uuid.UUID, month: str) -> None:
         """Pause the agent, and record the month so a resume can be about *this* month.

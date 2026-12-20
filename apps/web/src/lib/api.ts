@@ -153,10 +153,39 @@ async function failure(response: Response): Promise<ApiError> {
   return new ApiError(response.status, message || `HTTP ${response.status}`, codeOf(body));
 }
 
+/**
+ * The active workspace, read from this request's own cookies, when running on the server.
+ *
+ * A Server Component calls `request` directly rather than through the `/api` proxy — see
+ * the module comment — which means the proxy's `extractWorkspaceId` never runs for it. Its
+ * cookie read (`app/api/[...proxy]/route.ts`) is duplicated here rather than shared: that
+ * file reads a `Request` object the proxy was handed, and a Server Component has no such
+ * object, only `next/headers`. Dynamically imported so the browser bundle — which resolves
+ * `typeof window` at build time and never runs this branch — does not carry a module that
+ * throws when imported outside a request.
+ *
+ * `cookies()` itself throws outside an active request scope — a unit test, a script, a
+ * build step — which is not this function's failure to report: there is simply no workspace
+ * to read in that context, the same answer a request that carries no cookie at all gets.
+ */
+async function serverWorkspaceId(): Promise<string | undefined> {
+  try {
+    const { cookies } = await import("next/headers");
+    return (await cookies()).get("enxame_workspace_id")?.value;
+  } catch {
+    return undefined;
+  }
+}
+
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  const workspaceId = typeof window === "undefined" ? await serverWorkspaceId() : undefined;
   const response = await fetch(`${apiBase()}${path}`, {
     ...init,
-    headers: { "content-type": "application/json", ...(init?.headers ?? {}) },
+    headers: {
+      "content-type": "application/json",
+      ...(workspaceId ? { "X-Workspace-ID": workspaceId } : {}),
+      ...(init?.headers ?? {}),
+    },
     // After the spread, so a caller cannot cache a view of a run that is still moving.
     cache: "no-store",
   });
@@ -422,6 +451,7 @@ export type Run = {
   input_tokens: number;
   output_tokens: number;
   cache_read_tokens: number;
+  promoted_to_knowledge_at?: string | null;
   /**
    * What the run cost, in cents, as a decimal string.
    *
@@ -444,6 +474,177 @@ export type RunPage = {
   items: Run[];
   next_cursor: string | null;
 };
+
+export type RunFeedbackRating = "positive" | "negative";
+
+export type RunFeedback = {
+  id: string;
+  workspace_id: string;
+  run_id: string;
+  rating: RunFeedbackRating;
+  corrected_output: string | null;
+  operator_notes: string | null;
+  created_at: string;
+  updated_at: string;
+};
+
+export type RunFeedbackCreate = {
+  rating: RunFeedbackRating;
+  corrected_output?: string | null;
+  operator_notes?: string | null;
+};
+
+export type ContactMemoryCategory = "preference" | "context" | "constraint";
+
+export type ContactMemory = {
+  id: string;
+  workspace_id: string;
+  external_contact_id: string;
+  channel_id: string | null;
+  fact: string;
+  category: ContactMemoryCategory;
+  source_run_id: string | null;
+  created_at: string;
+  updated_at: string;
+};
+
+export type ContactMemoryCreate = {
+  fact: string;
+  category: ContactMemoryCategory;
+  channel_id?: string | null;
+  source_run_id?: string | null;
+};
+
+export type ContactMemoryUpdate = {
+  fact?: string;
+  category?: ContactMemoryCategory;
+};
+
+export type ContactPurgeOut = {
+  purged_count: number;
+  external_contact_id: string;
+};
+
+export type WorkspaceStatus = "active" | "suspended";
+
+export interface Workspace {
+  id: string;
+  slug: string;
+  name: string;
+  status: WorkspaceStatus;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface WorkspaceCreate {
+  name: string;
+  slug: string;
+}
+
+export type WorkspaceRole = "admin" | "builder" | "operator" | "viewer";
+
+export interface WorkspaceMember {
+  id: string;
+  user_id: string;
+  workspace_id: string;
+  role: WorkspaceRole;
+  name?: string | null;
+  email: string;
+  avatar_url?: string | null;
+  created_at: string;
+  updated_at?: string | null;
+}
+
+export interface WorkspaceMemberInvite {
+  email: string;
+  role?: WorkspaceRole;
+}
+
+export interface WorkspaceMemberUpdate {
+  role: WorkspaceRole;
+}
+
+
+export type ChannelType = "whatsapp" | "telegram" | "zendesk" | "intercom";
+export type ChannelMode = "autonomous" | "draft_internal_note";
+export type ChannelStatus = "active" | "paused";
+
+export interface Channel {
+  id: string;
+  name: string;
+  type: ChannelType;
+  mode: ChannelMode;
+  agent_id: string | null;
+  credentials: Record<string, unknown>;
+  status: ChannelStatus;
+  is_sandbox?: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ChannelCreate {
+  name: string;
+  type: ChannelType;
+  mode?: ChannelMode;
+  agent_id?: string | null;
+  credentials: Record<string, unknown>;
+  is_sandbox?: boolean;
+}
+
+export interface ChannelUpdate {
+  name?: string;
+  mode?: ChannelMode;
+  agent_id?: string | null;
+  status?: ChannelStatus;
+  is_sandbox?: boolean;
+  credentials?: Record<string, unknown>;
+}
+
+export interface ChannelSimulateRequest {
+  external_contact_id: string;
+  content?: string;
+  media_urls?: string[];
+  contact_metadata?: Record<string, unknown>;
+}
+
+export interface ChannelSimulateResponse {
+  status: string;
+  thread_id: string;
+  message_id: string;
+  queued: boolean;
+}
+
+export type ThreadStatus = "open" | "closed";
+export type ThreadAssignedTo = "agent" | "human";
+export type MessageDirection = "inbound" | "outbound";
+export type MessageRole = "user" | "assistant" | "system" | "operator";
+
+export interface Thread {
+  id: string;
+  workspace_id: string;
+  channel_id: string;
+  external_contact_id: string;
+  contact_metadata: Record<string, unknown>;
+  status: ThreadStatus;
+  assigned_to: ThreadAssignedTo;
+  last_message_at: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ThreadMessage {
+  id: string;
+  thread_id: string;
+  workspace_id: string;
+  channel_id: string;
+  direction: MessageDirection;
+  external_message_id: string;
+  role: MessageRole;
+  content: string;
+  media_urls: string[];
+  run_id: string | null;
+  created_at: string;
+}
 
 /**
  * A knowledge base, including the embedding model its vectors were written by.
@@ -558,13 +759,95 @@ export type KnowledgeDocument = {
   status: string;
   error: string | null;
   chunk_count: number;
+  source_run_id?: string | null;
   created_at: string;
+};
+
+export type RunPromoteToKnowledgeCreate = {
+  knowledge_base_id: string;
+  title?: string | null;
+  content: string;
 };
 
 export type SearchHit = {
   document: string;
   score: number;
   excerpt: string;
+  source_run_id?: string | null;
+};
+
+export type BlueprintImportResult = {
+  workspace_id: string;
+  tools_created: number;
+  knowledge_bases_created: number;
+  agents_created: number;
+  delegations_created: number;
+  triggers_created: number;
+  channels_created: number;
+  agent_ids: Record<string, string>;
+};
+
+export type TemplateSummary = {
+  slug: string;
+  title: string;
+  summary: string;
+  category: string;
+  difficulty: string;
+  estimated_setup_time: string;
+  required_integrations: string[];
+  roi_highlight?: string | null;
+  tags: string[];
+  author?: string | null;
+  architecture_preview?: {
+    nodes: Array<{ id: string; label: string; type: string }>;
+    edges: Array<{ from: string; to: string; label?: string }>;
+  } | null;
+};
+
+export type TemplateDetail = TemplateSummary & {
+  variables: Array<{
+    name: string;
+    description?: string | null;
+    default?: string | null;
+    required: boolean;
+    secret: boolean;
+  }>;
+  blueprint: Record<string, unknown>;
+  raw_yaml: string;
+};
+
+export type BlueprintImportRequest = {
+  yaml?: string;
+  template_slug?: string;
+  variable_values?: Record<string, string>;
+};
+
+export type ArchitectMessage = {
+  role: "user" | "assistant";
+  content: string;
+};
+
+export type ArchitectSessionSummary = {
+  id: string;
+  workspace_id: string;
+  title: string;
+  draft_yaml: string | null;
+  created_at: string;
+  updated_at: string;
+};
+
+export type ArchitectSessionDetail = ArchitectSessionSummary & {
+  messages: ArchitectMessage[];
+};
+
+export type ArchitectSessionList = {
+  items: ArchitectSessionSummary[];
+};
+
+export type ArchitectChatResponse = {
+  reply: string;
+  draft_yaml: string | null;
+  blueprint: Record<string, unknown> | null;
 };
 
 /** The debug search's answer, in the same shape a run's `retrieval` step records. */
@@ -783,6 +1066,17 @@ export const api = {
     return request<RunPage>(`/runs${suffix}`);
   },
   getRun: (id: string) => request<Run>(`/runs/${id}`),
+  getRunFeedback: (runId: string) => request<RunFeedback>(`/runs/${runId}/feedback`),
+  submitRunFeedback: (runId: string, body: RunFeedbackCreate) =>
+    request<RunFeedback>(`/runs/${runId}/feedback`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  promoteRunToKnowledge: (runId: string, body: RunPromoteToKnowledgeCreate) =>
+    request<KnowledgeDocument>(`/runs/${runId}/promote-to-knowledge`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
 
   listKnowledgeBases: () =>
     request<{ items: KnowledgeBase[] }>("/knowledge-bases").then((r) => r.items),
@@ -849,6 +1143,42 @@ export const api = {
       `/knowledge-bases/${baseId}/search?query=${encodeURIComponent(query)}`,
     ),
 
+  listContactMemories: (contactId: string, category?: ContactMemoryCategory) => {
+    const query = new URLSearchParams();
+    if (category) query.set("category", category);
+    const suffix = query.size > 0 ? `?${query}` : "";
+    return request<{ items: ContactMemory[] }>(
+      `/contacts/${encodeURIComponent(contactId)}/memories${suffix}`,
+    ).then((r) => r.items);
+  },
+  createContactMemory: (contactId: string, body: ContactMemoryCreate) =>
+    request<ContactMemory>(`/contacts/${encodeURIComponent(contactId)}/memories`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  updateContactMemory: (contactId: string, memoryId: string, body: ContactMemoryUpdate) =>
+    request<ContactMemory>(
+      `/contacts/${encodeURIComponent(contactId)}/memories/${encodeURIComponent(memoryId)}`,
+      {
+        method: "PATCH",
+        body: JSON.stringify(body),
+      },
+    ),
+  deleteContactMemory: (contactId: string, memoryId: string) =>
+    request<void>(
+      `/contacts/${encodeURIComponent(contactId)}/memories/${encodeURIComponent(memoryId)}`,
+      {
+        method: "DELETE",
+      },
+    ),
+  purgeContactMemories: (contactId: string) =>
+    request<ContactPurgeOut>(
+      `/contacts/${encodeURIComponent(contactId)}/memories`,
+      {
+        method: "DELETE",
+      },
+    ),
+
   /**
    * The graph of how agents, triggers, delegations and chains are wired right now.
    *
@@ -857,4 +1187,168 @@ export const api = {
    * sees a change made since.
    */
   topology: () => request<Topology>("/topology"),
+
+  /**
+   * Export the active workspace topology as a sanitized declarative Blueprint YAML.
+   */
+  exportBlueprint: async (): Promise<{ yaml: string; filename: string }> => {
+    const response = await fetch(`${apiBase()}/workspaces/export-blueprint`, {
+      headers: { Accept: "application/x-yaml, text/yaml" },
+      cache: "no-store",
+    });
+    if (!response.ok) throw await failure(response);
+    const yaml = await response.text();
+    const disposition = response.headers.get("content-disposition");
+    let filename = "blueprint.yaml";
+    if (disposition) {
+      const match = disposition.match(/filename="?([^"]+)"?/);
+      if (match?.[1]) filename = match[1];
+    }
+    return { yaml, filename };
+  },
+
+  /**
+   * Import a declarative Blueprint YAML or template into the active or target workspace.
+   */
+  importBlueprint: (body: BlueprintImportRequest, workspaceId?: string) =>
+    request<BlueprintImportResult>("/workspaces/import-blueprint", {
+      method: "POST",
+      body: JSON.stringify(body),
+      headers: workspaceId ? { "X-Workspace-ID": workspaceId } : undefined,
+    }),
+
+  /**
+   * List official pre-fabricated blueprint solutions.
+   */
+  listTemplates: (filters?: { category?: string; search?: string; tag?: string }) => {
+    const params = new URLSearchParams();
+    if (filters?.category) params.set("category", filters.category);
+    if (filters?.search) params.set("search", filters.search);
+    if (filters?.tag) params.set("tag", filters.tag);
+    const query = params.toString();
+    return request<{ items: TemplateSummary[] }>(
+      query ? `/blueprints/templates?${query}` : "/blueprints/templates",
+    ).then((r) => r.items);
+  },
+
+  /**
+   * Get full blueprint template details by slug.
+   */
+  getTemplate: (slug: string) =>
+    request<TemplateDetail>(`/blueprints/templates/${encodeURIComponent(slug)}`),
+
+  // Workspaces
+  listWorkspaces: () => request<Workspace[]>("/workspaces"),
+  getCurrentWorkspace: () => request<Workspace>("/workspaces/current"),
+  createWorkspace: (body: WorkspaceCreate) =>
+    request<Workspace>("/workspaces", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  listWorkspaceMembers: (workspaceId: string) =>
+    request<WorkspaceMember[]>(`/workspaces/${encodeURIComponent(workspaceId)}/members`),
+  inviteWorkspaceMember: (workspaceId: string, body: WorkspaceMemberInvite) =>
+    request<WorkspaceMember>(`/workspaces/${encodeURIComponent(workspaceId)}/members/invite`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  updateWorkspaceMemberRole: (workspaceId: string, memberId: string, role: WorkspaceRole) =>
+    request<WorkspaceMember>(
+      `/workspaces/${encodeURIComponent(workspaceId)}/members/${encodeURIComponent(memberId)}`,
+      {
+        method: "PATCH",
+        body: JSON.stringify({ role }),
+      },
+    ),
+  deleteWorkspaceMember: (workspaceId: string, memberId: string) =>
+    request<void>(
+      `/workspaces/${encodeURIComponent(workspaceId)}/members/${encodeURIComponent(memberId)}`,
+      {
+        method: "DELETE",
+      },
+    ),
+
+
+  // Channels
+  listChannels: () =>
+    request<{ items: Channel[] }>("/channels").then((r) => r.items),
+  getChannel: (id: string) =>
+    request<Channel>(`/channels/${encodeURIComponent(id)}`),
+  createChannel: (body: ChannelCreate) =>
+    request<Channel>("/channels", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  updateChannel: (id: string, body: ChannelUpdate) =>
+    request<Channel>(`/channels/${encodeURIComponent(id)}`, {
+      method: "PATCH",
+      body: JSON.stringify(body),
+    }),
+  deleteChannel: (id: string) =>
+    request<void>(`/channels/${encodeURIComponent(id)}`, {
+      method: "DELETE",
+    }),
+  simulateChannelMessage: (id: string, body: ChannelSimulateRequest) =>
+    request<ChannelSimulateResponse>(`/channels/${encodeURIComponent(id)}/simulate`, {
+      method: "POST",
+      body: JSON.stringify({
+        external_contact_id: body.external_contact_id,
+        content: body.content ?? "",
+        media_urls: body.media_urls ?? [],
+        contact_metadata: body.contact_metadata ?? {},
+      }),
+    }),
+
+  // Threads & Conversations
+  listThreads: (filters?: { channel_id?: string; status?: string }) => {
+    const params = new URLSearchParams();
+    if (filters?.channel_id) params.set("channel_id", filters.channel_id);
+    if (filters?.status) params.set("status", filters.status);
+    const query = params.toString();
+    return request<{ items: Thread[] }>(
+      query ? `/threads?${query}` : "/threads",
+    ).then((r) => r.items);
+  },
+  getThread: (id: string) => request<Thread>(`/threads/${encodeURIComponent(id)}`),
+  listThreadMessages: (threadId: string, limit = 50) =>
+    request<{ items: ThreadMessage[] }>(
+      `/threads/${encodeURIComponent(threadId)}/messages?limit=${limit}`,
+    ).then((r) => r.items),
+  updateThreadStatus: (threadId: string, status: ThreadStatus) =>
+    request<Thread>(`/threads/${encodeURIComponent(threadId)}/status`, {
+      method: "PATCH",
+      body: JSON.stringify({ status }),
+    }),
+  assignThread: (threadId: string, assignedTo: ThreadAssignedTo) =>
+    request<Thread>(`/threads/${encodeURIComponent(threadId)}/assign`, {
+      method: "POST",
+      body: JSON.stringify({ assigned_to: assignedTo }),
+    }),
+  replyThread: (threadId: string, content: string, mediaUrls: string[] = []) =>
+    request<ThreadMessage>(`/threads/${encodeURIComponent(threadId)}/reply`, {
+      method: "POST",
+      body: JSON.stringify({ content, media_urls: mediaUrls }),
+    }),
+  listArchitectSessions: () => request<ArchitectSessionList>("/architect/sessions"),
+  createArchitectSession: (body?: { title?: string }) =>
+    request<ArchitectSessionSummary>("/architect/sessions", {
+      method: "POST",
+      body: JSON.stringify(body ?? {}),
+    }),
+  getArchitectSession: (id: string) =>
+    request<ArchitectSessionDetail>(`/architect/sessions/${encodeURIComponent(id)}`),
+  patchArchitectSession: (id: string, body: { title?: string; draft_yaml?: string }) =>
+    request<ArchitectSessionSummary>(`/architect/sessions/${encodeURIComponent(id)}`, {
+      method: "PATCH",
+      body: JSON.stringify(body),
+    }),
+  deleteArchitectSession: (id: string) =>
+    request<void>(`/architect/sessions/${encodeURIComponent(id)}`, {
+      method: "DELETE",
+    }),
+  chatArchitectSession: (id: string, message: string) =>
+    request<ArchitectChatResponse>(`/architect/sessions/${encodeURIComponent(id)}/chat`, {
+      method: "POST",
+      body: JSON.stringify({ message }),
+    }),
 };

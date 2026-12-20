@@ -1,0 +1,149 @@
+version: "3.0"
+metadata:
+  name: "Conciliação e Auditoria Autônoma de Notas e Extratos"
+  title: "Conciliação e Auditoria Autônoma de Notas e Extratos"
+  slug: "conciliacao-fiscal-bancaria"
+  description: "Audita XMLs de notas fiscais, cruza lançamentos bancários com o ERP e alerta discrepâncias em tempo real no Slack."
+  summary: "Audita XMLs de notas fiscais, cruza lançamentos bancários com o ERP e alerta discrepâncias em tempo real no Slack."
+  author: "Enxame Official"
+  category: "Financeiro"
+  difficulty: "Avançado"
+  estimated_setup_time: "15 minutos"
+  required_integrations:
+    - "ERP Bancário / OFX"
+    - "Slack / Teams"
+    - "Sefaz / NFe API"
+  roi_highlight: "Economize mais de 80 horas mensais do time financeiro eliminando conferência manual de notas e extratos."
+  tags:
+    - "financeiro"
+    - "conciliacao"
+    - "nfe"
+    - "auditoria"
+    - "banco"
+  architecture_preview:
+    nodes:
+      - id: "daily_financial_audit_cron"
+        label: "Gatilho Cron Diário"
+        type: "trigger"
+      - id: "invoice_received_webhook"
+        label: "Webhook Recebimento NFe"
+        type: "trigger"
+      - id: "reconciliation_coordinator"
+        label: "Coordenador de Auditoria"
+        type: "agent"
+      - id: "ledger_auditor"
+        label: "Auditor Contábil"
+        type: "agent"
+      - id: "nfe_xml_parser"
+        label: "Parser Fiscal (Transform)"
+        type: "tool"
+      - id: "erp_ledger_api"
+        label: "API Razão Contábil ERP"
+        type: "tool"
+      - id: "slack_finance_alert"
+        label: "Alerta Slack Financeiro"
+        type: "tool"
+    edges:
+      - from: "daily_financial_audit_cron"
+        to: "reconciliation_coordinator"
+      - from: "invoice_received_webhook"
+        to: "reconciliation_coordinator"
+      - from: "reconciliation_coordinator"
+        to: "ledger_auditor"
+      - from: "reconciliation_coordinator"
+        to: "slack_finance_alert"
+      - from: "ledger_auditor"
+        to: "nfe_xml_parser"
+      - from: "ledger_auditor"
+        to: "erp_ledger_api"
+
+variables:
+  - name: "ERP_LEDGER_URL"
+    description: "URL da API do módulo contábil e de conciliação do ERP"
+    default: "https://erp.example.com/api/ledger"
+    required: false
+    secret: false
+  - name: "ERP_LEDGER_TOKEN"
+    description: "Token de segurança para autenticação no ERP"
+    required: true
+    secret: true
+  - name: "SLACK_FINANCE_WEBHOOK"
+    description: "Webhook do canal de alertas da tesouraria no Slack"
+    required: true
+    secret: true
+
+tools:
+  - name: "nfe_xml_parser"
+    kind: "transform"
+    description: "Extrai CNPJ emissor, valor total, impostos retidos e número da fatura"
+    input_schema:
+      type: "object"
+      properties:
+        invoice_doc:
+          type: "object"
+      required:
+        - "invoice_doc"
+    config:
+      expression: "invoice_doc.{chave_acesso: nfe_key, cnpj_emissor: emitter_cnpj, valor_liquido: net_amount, vencimento: due_date}"
+  - name: "erp_ledger_api"
+    kind: "http"
+    description: "Cruza lançamentos bancários com o contas a pagar do ERP"
+    input_schema:
+      type: "object"
+      properties:
+        reference_date:
+          type: "string"
+      required:
+        - "reference_date"
+    config:
+      method: "GET"
+      url_template: "${ERP_LEDGER_URL}/reconcile?date={reference_date}"
+      headers:
+        Authorization: "Bearer ${ERP_LEDGER_TOKEN}"
+  - name: "slack_finance_alert"
+    kind: "http"
+    description: "Publica relatório de inconformidades, duplicidades ou tributos divergentes"
+    input_schema:
+      type: "object"
+      properties:
+        report:
+          type: "string"
+      required:
+        - "report"
+    config:
+      method: "POST"
+      url_template: "${SLACK_FINANCE_WEBHOOK}"
+      headers:
+        Content-Type: "application/json"
+
+agents:
+  - name: "reconciliation_coordinator"
+    objective: "Identificar divergências entre notas fiscais recebidas e extratos bancários"
+    guidance: "Solicite a extração dos dados fiscais ao auditor contábil, valide o batimento com o extrato e reporte anomalias no canal financeiro."
+    provider: "google"
+    model: "gemini-3.5-flash"
+    tools:
+      - "slack_finance_alert"
+    delegates:
+      - alias: "auditor"
+        task_hint: "Auditar nota fiscal e comparar contra lançamentos bancários"
+        agent: "ledger_auditor"
+  - name: "ledger_auditor"
+    objective: "Normalizar metadados fiscais de notas e consultar movimentação contábil no ERP"
+    provider: "google"
+    model: "gemini-3.5-flash"
+    tools:
+      - "nfe_xml_parser"
+      - "erp_ledger_api"
+
+triggers:
+  - name: "daily_financial_audit_cron"
+    type: "cron"
+    agent: "reconciliation_coordinator"
+    cron_expression: "0 6 * * 1-5"
+    timezone: "America/Sao_Paulo"
+    input_template: "Executar conciliação fiscal e bancária do dia útil anterior."
+  - name: "invoice_received_webhook"
+    type: "webhook"
+    agent: "reconciliation_coordinator"
+    input_template: "Nova nota fiscal recebida para auditoria: {{payload}}"

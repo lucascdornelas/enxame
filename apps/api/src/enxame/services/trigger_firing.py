@@ -196,10 +196,12 @@ async def fire(
     text, missing = render_trigger_input(facts.input_template, context)
     runs = RunRepository(session)
 
+    ws_id = getattr(agent, "workspace_id", None) or getattr(facts, "workspace_id", None)
     if agent.status != AGENT_ACTIVE:
         run = await runs.create(
             facts.agent_id,
             text,
+            workspace_id=ws_id,
             status="failed",
             error=refusal_for(agent.status),
             trigger_id=facts.id,
@@ -216,6 +218,7 @@ async def fire(
         run = await runs.create(
             facts.agent_id,
             text,
+            workspace_id=ws_id,
             trigger_id=facts.id,
             idempotency_key=idempotency_key,
             parent_run_id=parent_run_id,

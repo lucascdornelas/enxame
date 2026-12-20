@@ -99,8 +99,11 @@ class FakeAgentRuntime:
         # witness. Without it the threading is untested at the one seam that matters.
         self.streamed: list[tuple[str, str]] = []
 
-    async def stream(self, agent: Any, user_input: str, run_id: str) -> AsyncIterator[AgentEvent]:
+    async def stream(
+        self, agent: Any, user_input: str, run_id: str, *, messages: list[Any] | None = None
+    ) -> AsyncIterator[AgentEvent]:
         self.streamed.append((user_input, run_id))
+        self.last_messages = messages
         for event in self._events:
             yield event
 
@@ -123,7 +126,9 @@ class RaisingAgentRuntime:
         self._error = error
         self.final_output = ""
 
-    async def stream(self, agent: Any, user_input: str, run_id: str) -> AsyncIterator[AgentEvent]:
+    async def stream(
+        self, agent: Any, user_input: str, run_id: str, *, messages: list[Any] | None = None
+    ) -> AsyncIterator[AgentEvent]:
         raise self._error
         yield  # pragma: no cover  makes this an async generator function
 

@@ -1,0 +1,176 @@
+version: "3.0"
+metadata:
+  name: "SDR B2B Autônomo com Enriquecimento e Agendamento"
+  title: "SDR B2B Autônomo com Enriquecimento e Agendamento"
+  slug: "sdr-qualificacao-agendamento"
+  description: "Captura leads inbound, enriquece dados via CRM, qualifica pelo framework BANT e agenda reunião no Google Calendar."
+  summary: "Captura leads inbound, enriquece dados via CRM, qualifica pelo framework BANT e agenda reunião no Google Calendar."
+  author: "Enxame Official"
+  category: "Vendas"
+  difficulty: "Intermediário"
+  estimated_setup_time: "5 minutos"
+  required_integrations:
+    - "Google Calendar"
+    - "HubSpot"
+    - "Slack"
+  roi_highlight: "Aumente as taxas de conversão de leads em 40% reduzindo o tempo de resposta de horas para segundos."
+  tags:
+    - "vendas"
+    - "sdr"
+    - "qualificacao"
+    - "agendamento"
+    - "hubspot"
+  architecture_preview:
+    nodes:
+      - id: "lead_inbound_webhook"
+        label: "Gatilho Webhook (Inbound Lead)"
+        type: "trigger"
+      - id: "sdr_coordinator"
+        label: "SDR Coordenador"
+        type: "agent"
+      - id: "lead_enricher"
+        label: "Pesquisador / Enriquecedor"
+        type: "agent"
+      - id: "lead_scheduler"
+        label: "Agente de Agendamento"
+        type: "agent"
+      - id: "sdr_playbook_kb"
+        label: "Playbook BANT & ICP"
+        type: "knowledge_base"
+      - id: "company_enrichment_api"
+        label: "HubSpot Enrichment API"
+        type: "tool"
+      - id: "calendar_booking_api"
+        label: "Google Calendar API"
+        type: "tool"
+      - id: "slack_notification"
+        label: "Slack Alert Tool"
+        type: "tool"
+    edges:
+      - from: "lead_inbound_webhook"
+        to: "sdr_coordinator"
+      - from: "sdr_coordinator"
+        to: "lead_enricher"
+      - from: "sdr_coordinator"
+        to: "lead_scheduler"
+      - from: "sdr_coordinator"
+        to: "sdr_playbook_kb"
+      - from: "sdr_coordinator"
+        to: "slack_notification"
+      - from: "lead_enricher"
+        to: "company_enrichment_api"
+      - from: "lead_scheduler"
+        to: "calendar_booking_api"
+
+variables:
+  - name: "CRM_BASE_URL"
+    description: "URL base da API do HubSpot ou CRM"
+    default: "https://api.hubspot.com"
+    required: false
+    secret: false
+  - name: "CRM_API_KEY"
+    description: "Chave de acesso à API do CRM"
+    required: true
+    secret: true
+  - name: "CALENDAR_API_KEY"
+    description: "Chave ou token de integração com Google Calendar"
+    required: true
+    secret: true
+  - name: "SLACK_WEBHOOK_URL"
+    description: "Webhook URL do canal do Slack para alertas da equipe"
+    required: true
+    secret: true
+
+tools:
+  - name: "company_enrichment_api"
+    kind: "http"
+    description: "Busca dados da empresa no CRM pelo domínio ou e-mail"
+    input_schema:
+      type: "object"
+      properties:
+        domain:
+          type: "string"
+      required:
+        - "domain"
+    config:
+      method: "GET"
+      url_template: "${CRM_BASE_URL}/companies/v2/companies/domain/{domain}"
+      headers:
+        Authorization: "Bearer ${CRM_API_KEY}"
+  - name: "calendar_booking_api"
+    kind: "http"
+    description: "Consulta disponibilidade e cria convite de reunião no calendário"
+    input_schema:
+      type: "object"
+      properties:
+        attendee_email:
+          type: "string"
+        preferred_time:
+          type: "string"
+      required:
+        - "attendee_email"
+        - "preferred_time"
+    config:
+      method: "POST"
+      url_template: "https://www.googleapis.com/calendar/v3/calendars/primary/events"
+      headers:
+        Authorization: "Bearer ${CALENDAR_API_KEY}"
+        Content-Type: "application/json"
+  - name: "slack_notification"
+    kind: "http"
+    description: "Envia resumo do lead qualificado para o canal de vendas no Slack"
+    input_schema:
+      type: "object"
+      properties:
+        message:
+          type: "string"
+      required:
+        - "message"
+    config:
+      method: "POST"
+      url_template: "${SLACK_WEBHOOK_URL}"
+      headers:
+        Content-Type: "application/json"
+
+knowledge_bases:
+  - name: "sdr_playbook_kb"
+    description: "Playbook oficial de vendas com definição de ICP, critérios BANT/MEDDIC e scripts de contorno de objeções"
+    embedding_provider: "fastembed"
+    embedding_model: "BAAI/bge-small-en-v1.5"
+    embedding_dim: 384
+
+agents:
+  - name: "sdr_coordinator"
+    objective: "Orquestrar o fluxo de qualificação de leads recebidos via formulário ou webhook"
+    guidance: "Analise os dados recebidos, acione o enriquecimento de dados e, se o lead for qualificado segundo o playbook, agende a reunião e notifique no Slack."
+    provider: "google"
+    model: "gemini-3.5-flash"
+    knowledge_bases:
+      - "sdr_playbook_kb"
+    tools:
+      - "slack_notification"
+    delegates:
+      - alias: "enricher"
+        task_hint: "Consultar informações cadastrais e porte da empresa"
+        agent: "lead_enricher"
+      - alias: "booker"
+        task_hint: "Agendar reunião de demonstração no calendário"
+        agent: "lead_scheduler"
+  - name: "lead_enricher"
+    objective: "Buscar métricas corporativas da empresa do lead através da API de enriquecimento"
+    provider: "google"
+    model: "gemini-3.5-flash"
+    tools:
+      - "company_enrichment_api"
+  - name: "lead_scheduler"
+    objective: "Localizar janelas de disponibilidade e reservar demonstração com o cliente"
+    provider: "google"
+    model: "gemini-3.5-flash"
+    tools:
+      - "calendar_booking_api"
+
+triggers:
+  - name: "lead_inbound_webhook"
+    type: "webhook"
+    agent: "sdr_coordinator"
+    input_template: "Processar novo lead inbound: {{payload}}"

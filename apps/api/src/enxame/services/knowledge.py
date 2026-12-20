@@ -37,6 +37,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import uuid
 from dataclasses import dataclass
 from typing import Protocol
 
@@ -279,7 +280,13 @@ class ChunkSearch(Protocol):
     """
 
     async def nearest(
-        self, *, dim: int, base_ids: list[str], vector: list[float], limit: int
+        self,
+        *,
+        dim: int,
+        base_ids: list[str],
+        vector: list[float],
+        limit: int,
+        workspace_id: uuid.UUID | None = None,
     ) -> list[Hit]: ...
 
 
@@ -294,7 +301,12 @@ class KnowledgeSearcher:
         self._chunks = chunks
         self._embedder_for = embedder_for
 
-    async def search(self, bases: list[KnowledgeBaseRef], query: str) -> list[Hit]:
+    async def search(
+        self,
+        bases: list[KnowledgeBaseRef],
+        query: str,
+        workspace_id: uuid.UUID | None = None,
+    ) -> list[Hit]:
         """The passages worth reading, or an empty list — never an exception for an empty base.
 
         ``one_embedding`` is consulted here as well as at the association, and the repetition
@@ -320,10 +332,16 @@ class KnowledgeSearcher:
             base_ids=[base.id for base in bases],
             vector=vector,
             limit=SEARCH_LIMIT,
+            workspace_id=workspace_id,
         )
         return [hit for hit in hits if hit.score >= MIN_SCORE]
 
-    async def search_as_json(self, bases: list[KnowledgeBaseRef], query: str) -> str:
+    async def search_as_json(
+        self,
+        bases: list[KnowledgeBaseRef],
+        query: str,
+        workspace_id: uuid.UUID | None = None,
+    ) -> str:
         """The same search, in the shape the model reads and the timeline stores.
 
         One shape, not two: this JSON is exactly the ``retrieval`` payload of §4.6, so the step
@@ -334,7 +352,7 @@ class KnowledgeSearcher:
         The query is echoed because the ``ToolMessage`` that carries this result does not:
         without it the timeline would show hits and no question.
         """
-        hits = await self.search(bases, query)
+        hits = await self.search(bases, query, workspace_id=workspace_id)
         return json.dumps(
             {"query": query, "hits": [hit.model_dump() for hit in hits]}, ensure_ascii=False
         )

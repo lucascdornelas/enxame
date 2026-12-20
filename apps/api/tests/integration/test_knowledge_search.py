@@ -34,7 +34,10 @@ def unit(first: float, second: float) -> list[float]:
 
 
 async def a_base_with_chunks(
-    passages: list[tuple[str, list[float]]], status: str = "ready", filename: str = "runbook.md"
+    passages: list[tuple[str, list[float]]],
+    status: str = "ready",
+    filename: str = "runbook.md",
+    source_run_id: uuid.UUID | None = None,
 ) -> uuid.UUID:
     """A ready base holding one document with the given passages. Answers the base's id."""
     chunk_row = CHUNK_ROWS[DIM]
@@ -57,6 +60,7 @@ async def a_base_with_chunks(
             storage_path=f"{uuid.uuid4()}.md",
             status=status,
             chunk_count=len(passages),
+            source_run_id=source_run_id,
         )
         session.add(document)
         await session.flush()
@@ -201,3 +205,19 @@ async def test_the_floor_drops_a_weak_match_over_the_real_ranking() -> None:
     hits = await searcher.search([base], "how do I restart the worker")
 
     assert [hit.excerpt for hit in hits] == ["about restarting"]
+
+
+async def test_nearest_carries_source_run_id_for_promoted_documents() -> None:
+    """Passages from documents promoted from a run retain source_run_id in search results."""
+    source_run_id = uuid.uuid4()
+    base_id = await a_base_with_chunks(
+        [("promoted fix for timeout issue", unit(1.0, 0.0))],
+        filename="Case Fix.md",
+        source_run_id=source_run_id,
+    )
+
+    hits = await nearest([base_id], unit(1.0, 0.0))
+
+    assert len(hits) == 1
+    assert hits[0].document == "Case Fix.md"
+    assert hits[0].source_run_id == str(source_run_id)

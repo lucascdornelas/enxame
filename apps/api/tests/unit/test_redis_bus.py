@@ -13,8 +13,22 @@ from __future__ import annotations
 import pytest
 from structlog.testing import capture_logs
 
-from enxame.adapters.redis_bus import RedisEventBus, channel_for, decode_event, encode_event
-from enxame.domain.events import AgentEvent, StepType, Usage
+from enxame.adapters.redis_bus import (
+    RedisEventBus,
+    channel_for,
+    decode_event,
+    decode_thread_event,
+    encode_event,
+    encode_thread_event,
+    threads_channel_for,
+)
+from enxame.domain.events import (
+    AgentEvent,
+    StepType,
+    ThreadEvent,
+    ThreadEventType,
+    Usage,
+)
 
 
 def message(data: object, channel: str = "run:r1:events") -> dict[str, object]:
@@ -123,3 +137,36 @@ def test_control_frames_are_dropped_in_silence() -> None:
         decode_event(None)
 
     assert logs == []
+
+
+def test_workspace_threads_channel_naming() -> None:
+    assert threads_channel_for("ws-1") == "workspace:ws-1:threads"
+    assert threads_channel_for("ws-1") != threads_channel_for("ws-2")
+
+
+def test_thread_event_round_trip() -> None:
+    event = ThreadEvent(
+        type=ThreadEventType.MESSAGE_CREATED,
+        workspace_id="ws-1",
+        thread_id="th-1",
+        channel_id="ch-1",
+        message_id="msg-1",
+        direction="inbound",
+        role="user",
+        content_snippet="Hello from customer",
+        status="open",
+        external_contact_id="+5511999999999",
+        created_at="2026-09-16T12:00:00Z",
+        metadata={"priority": "high"},
+    )
+    msg = message(encode_thread_event(event), channel="workspace:ws-1:threads")
+    decoded = decode_thread_event(msg)
+    assert decoded == event
+
+
+def test_thread_event_undecodable_frame_is_dropped_and_reported() -> None:
+    with capture_logs() as logs:
+        assert decode_thread_event(message("not json", channel="workspace:ws-1:threads")) is None
+
+    assert [entry["event"] for entry in logs] == ["bus.undecodable_thread_message"]
+    assert logs[0]["channel"] == "workspace:ws-1:threads"

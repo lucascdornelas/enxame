@@ -1,0 +1,154 @@
+version: "3.0"
+metadata:
+  name: "Reativação de Contas e Recuperação de Churn"
+  title: "Reativação de Contas e Recuperação de Churn"
+  slug: "reativacao-leads-churn-recovery"
+  description: "Monitora contas em risco ou canceladas, analisa histórico de uso no SaaS e gera ofertas personalizadas de reconquista."
+  summary: "Monitora contas em risco ou canceladas, analisa histórico de uso no SaaS e gera ofertas personalizadas de reconquista."
+  author: "Enxame Official"
+  category: "Vendas"
+  difficulty: "Intermediário"
+  estimated_setup_time: "10 minutos"
+  required_integrations:
+    - "ERP / SaaS API"
+    - "WhatsApp / E-mail API"
+  roi_highlight: "Recupere até 15% dos clientes inativos e reverta o churn com abordagens hiperpersonalizadas."
+  tags:
+    - "vendas"
+    - "churn"
+    - "reativacao"
+    - "retencao"
+  architecture_preview:
+    nodes:
+      - id: "monthly_churn_scan"
+        label: "Gatilho Cron Mensal"
+        type: "trigger"
+      - id: "churn_cancellation_webhook"
+        label: "Webhook Cancelamento"
+        type: "trigger"
+      - id: "churn_coordinator"
+        label: "Coordenador de Reativação"
+        type: "agent"
+      - id: "churn_analyst"
+        label: "Analista de Telemetria"
+        type: "agent"
+      - id: "saas_metrics_api"
+        label: "SaaS Usage API"
+        type: "tool"
+      - id: "churn_risk_scorer"
+        label: "Score de Risco (Transform)"
+        type: "tool"
+      - id: "outreach_messaging_api"
+        label: "Outreach WhatsApp/E-mail API"
+        type: "tool"
+    edges:
+      - from: "monthly_churn_scan"
+        to: "churn_coordinator"
+      - from: "churn_cancellation_webhook"
+        to: "churn_coordinator"
+      - from: "churn_coordinator"
+        to: "churn_analyst"
+      - from: "churn_coordinator"
+        to: "outreach_messaging_api"
+      - from: "churn_analyst"
+        to: "saas_metrics_api"
+      - from: "churn_analyst"
+        to: "churn_risk_scorer"
+
+variables:
+  - name: "SAAS_METRICS_API_URL"
+    description: "URL base da API de métricas de telemetria do SaaS"
+    default: "https://api.saas.example.com/v1"
+    required: false
+    secret: false
+  - name: "SAAS_API_TOKEN"
+    description: "Token de autenticação na API do SaaS"
+    required: true
+    secret: true
+  - name: "MESSAGING_API_KEY"
+    description: "Chave de envio de mensagens de outreach (WhatsApp ou e-mail)"
+    required: true
+    secret: true
+
+tools:
+  - name: "saas_metrics_api"
+    kind: "http"
+    description: "Busca métricas de consumo, último login e recursos mais utilizados da conta"
+    input_schema:
+      type: "object"
+      properties:
+        account_id:
+          type: "string"
+      required:
+        - "account_id"
+    config:
+      method: "GET"
+      url_template: "${SAAS_METRICS_API_URL}/accounts/{account_id}/telemetry"
+      headers:
+        Authorization: "Bearer ${SAAS_API_TOKEN}"
+  - name: "churn_risk_scorer"
+    kind: "transform"
+    description: "Normaliza o perfil de perda de engajamento do cliente"
+    input_schema:
+      type: "object"
+      properties:
+        raw_telemetry:
+          type: "object"
+      required:
+        - "raw_telemetry"
+    config:
+      expression: "raw_telemetry.{days_since_last_login: days_inactive, tier: plan_tier, top_feature: main_feature}"
+  - name: "outreach_messaging_api"
+    kind: "http"
+    description: "Dispara proposta personalizada de retenção com link de benefício exclusivo"
+    input_schema:
+      type: "object"
+      properties:
+        account_id:
+          type: "string"
+        contact_channel:
+          type: "string"
+        message_body:
+          type: "string"
+      required:
+        - "account_id"
+        - "contact_channel"
+        - "message_body"
+    config:
+      method: "POST"
+      url_template: "https://messaging.example.com/api/send"
+      headers:
+        Authorization: "Bearer ${MESSAGING_API_KEY}"
+        Content-Type: "application/json"
+
+agents:
+  - name: "churn_coordinator"
+    objective: "Coordenar o fluxo de recuperação de clientes inativos e churns recentes"
+    guidance: "Acione o analista de telemetria para entender os motivos do desligamento e formule uma oferta de retenção sob medida."
+    provider: "google"
+    model: "gemini-3.5-flash"
+    tools:
+      - "outreach_messaging_api"
+    delegates:
+      - alias: "analyst"
+        task_hint: "Analisar dados de histórico de uso e abandono"
+        agent: "churn_analyst"
+  - name: "churn_analyst"
+    objective: "Extrair histórico de uso de recursos e pontuar valor do cliente"
+    provider: "google"
+    model: "gemini-3.5-flash"
+    tools:
+      - "saas_metrics_api"
+      - "churn_risk_scorer"
+
+triggers:
+  - name: "monthly_churn_scan"
+    type: "cron"
+    agent: "churn_coordinator"
+    cron_expression: "0 9 1 * *"
+    timezone: "America/Sao_Paulo"
+    input_template: "Iniciar varredura mensal de reativação de clientes inativos."
+  - name: "churn_cancellation_webhook"
+    type: "webhook"
+    agent: "churn_coordinator"
+    input_template: "Conta cancelada detectada: {{payload}}"

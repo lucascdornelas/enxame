@@ -30,15 +30,23 @@ from enxame.adapters.redis_bus import RedisEventBus
 from enxame.api.errors import ApiError, handle_api_error
 from enxame.api.routes import (
     agents,
+    architect,
+    auth,
+    blueprints,
+    channel_webhooks,
+    channels,
+    contacts,
     embedding_providers,
     hooks,
     knowledge,
     providers,
     runs,
     stats,
+    threads,
     tools,
     topology,
     triggers,
+    workspaces,
 )
 from enxame.config import get_settings
 from enxame.db.base import get_engine
@@ -185,6 +193,7 @@ def create_app() -> FastAPI:
     # what ``tests/unit/test_api_errors.py`` builds the real application to rule out.
     app.add_exception_handler(ApiError, handle_api_error)
 
+    app.include_router(auth.router, prefix=API_PREFIX)
     app.include_router(tools.router, prefix=API_PREFIX)
     app.include_router(agents.router, prefix=API_PREFIX)
     app.include_router(runs.router, prefix=API_PREFIX)
@@ -194,6 +203,18 @@ def create_app() -> FastAPI:
     app.include_router(embedding_providers.router, prefix=API_PREFIX)
     app.include_router(stats.router, prefix=API_PREFIX)
     app.include_router(topology.router, prefix=API_PREFIX)
+    app.include_router(workspaces.router, prefix=API_PREFIX)
+    app.include_router(blueprints.router, prefix=API_PREFIX)
+    app.include_router(channels.router, prefix=API_PREFIX)
+    app.include_router(contacts.router, prefix=API_PREFIX)
+    app.include_router(threads.router, prefix=API_PREFIX)
+    app.include_router(architect.router, prefix=API_PREFIX)
+    # Under the versioned prefix even though an external sender calls it, unlike ``hooks``.
+    # The distinction is who writes the URL down: a hook URL is pasted into an arbitrary
+    # sender's configuration by an operator, while a channel's webhook URL is registered with
+    # one of four named vendors through their API — so renumbering it is a migration we can
+    # actually perform, and the path stays with the channel routes it shares a prefix with.
+    app.include_router(channel_webhooks.router, prefix=API_PREFIX)
     # Deliberately without the prefix (§6.4). This path is pasted into somebody else's system
     # and is not part of the interface's versioned API — see ``routes.hooks``.
     app.include_router(hooks.router)

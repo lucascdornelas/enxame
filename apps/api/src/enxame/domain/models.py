@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import secrets
+import uuid
 from collections.abc import Sequence
 from datetime import datetime
 from enum import StrEnum
@@ -11,10 +12,196 @@ import jmespath
 from croniter import croniter
 from pydantic import BaseModel, Field, field_validator, model_validator
 
+DEFAULT_WORKSPACE_ID = uuid.UUID("00000000-0000-0000-0000-000000000001")
+DEFAULT_WORKSPACE_SLUG = "default"
+
+
+class WorkspaceStatus(StrEnum):
+    ACTIVE = "active"
+    SUSPENDED = "suspended"
+
+
+class WorkspaceRole(StrEnum):
+    ADMIN = "admin"
+    BUILDER = "builder"
+    OPERATOR = "operator"
+    VIEWER = "viewer"
+
+
+class User(BaseModel):
+    id: uuid.UUID
+    email: str
+    hashed_password: str | None = None
+    name: str | None = None
+    avatar_url: str | None = None
+    created_at: datetime
+    updated_at: datetime | None = None
+
+
+class WorkspaceMembership(BaseModel):
+    id: uuid.UUID
+    user_id: uuid.UUID
+    workspace_id: uuid.UUID
+    role: WorkspaceRole
+    created_at: datetime
+    updated_at: datetime | None = None
+
+
+class Workspace(BaseModel):
+    id: uuid.UUID
+    slug: str
+    name: str
+    status: WorkspaceStatus = WorkspaceStatus.ACTIVE
+    created_at: datetime
+    updated_at: datetime
+
+
+class ChannelType(StrEnum):
+    WHATSAPP = "whatsapp"
+    TELEGRAM = "telegram"
+    ZENDESK = "zendesk"
+    INTERCOM = "intercom"
+
+
+class ChannelMode(StrEnum):
+    AUTONOMOUS = "autonomous"
+    DRAFT_INTERNAL_NOTE = "draft_internal_note"
+
+
+class ChannelStatus(StrEnum):
+    ACTIVE = "active"
+    PAUSED = "paused"
+
+
+class WhatsAppCredentials(BaseModel):
+    phone_number_id: str
+    access_token: str
+    verify_token: str
+    # The Meta app secret, which signs ``X-Hub-Signature-256``. Optional only because a
+    # channel can be registered before the secret is to hand; a channel without it accepts
+    # deliveries it cannot authenticate, and ``verify_token`` guards nothing but the
+    # handshake.
+    app_secret: str | None = None
+
+
+class TelegramCredentials(BaseModel):
+    bot_token: str
+    secret_token: str | None = None
+
+
+class ZendeskCredentials(BaseModel):
+    subdomain: str
+    email: str
+    api_token: str
+    webhook_signing_secret: str | None = None
+
+
+class IntercomCredentials(BaseModel):
+    access_token: str
+    client_secret: str | None = None
+    admin_id: str | None = None
+
+
+CHANNEL_CREDENTIALS_MAP: dict[ChannelType, type[BaseModel]] = {
+    ChannelType.WHATSAPP: WhatsAppCredentials,
+    ChannelType.TELEGRAM: TelegramCredentials,
+    ChannelType.ZENDESK: ZendeskCredentials,
+    ChannelType.INTERCOM: IntercomCredentials,
+}
+
+
+class Channel(BaseModel):
+    id: uuid.UUID
+    workspace_id: uuid.UUID
+    name: str
+    type: ChannelType
+    mode: ChannelMode = ChannelMode.AUTONOMOUS
+    agent_id: uuid.UUID | None = None
+    credentials: dict[str, Any]
+    status: ChannelStatus = ChannelStatus.ACTIVE
+    is_sandbox: bool = False
+    created_at: datetime
+    updated_at: datetime
+
+
+class ThreadStatus(StrEnum):
+    OPEN = "open"
+    CLOSED = "closed"
+
+
+class ThreadAssignedTo(StrEnum):
+    AGENT = "agent"
+    HUMAN = "human"
+
+
+class MessageDirection(StrEnum):
+    INBOUND = "inbound"
+    OUTBOUND = "outbound"
+
+
+class MessageRole(StrEnum):
+    """Who spoke. Distinct from ``MessageDirection``, which is only which way it travelled.
+
+    The two agree today and will not always: an outbound message is ``assistant`` when the
+    agent wrote it and ``system`` when the platform did — a handover notice, a rate-limit
+    apology — and both leave by the same door.
+    """
+
+    USER = "user"
+    ASSISTANT = "assistant"
+    OPERATOR = "operator"
+    SYSTEM = "system"
+
+
+class Thread(BaseModel):
+    id: uuid.UUID
+    workspace_id: uuid.UUID
+    channel_id: uuid.UUID
+    external_contact_id: str
+    contact_metadata: dict[str, Any] = Field(default_factory=dict)
+    status: ThreadStatus = ThreadStatus.OPEN
+    assigned_to: ThreadAssignedTo | str = ThreadAssignedTo.AGENT
+    last_message_at: datetime
+    created_at: datetime
+    updated_at: datetime
+
+
+class ThreadMessage(BaseModel):
+    id: uuid.UUID
+    thread_id: uuid.UUID
+    workspace_id: uuid.UUID
+    channel_id: uuid.UUID
+    direction: MessageDirection
+    external_message_id: str
+    role: MessageRole
+    content: str
+    media_urls: list[str] = Field(default_factory=list)
+    run_id: uuid.UUID | None = None
+    created_at: datetime
+
+
+class ContactMemoryCategory(StrEnum):
+    PREFERENCE = "preference"
+    CONTEXT = "context"
+    CONSTRAINT = "constraint"
+
+
+class ContactMemory(BaseModel):
+    id: uuid.UUID
+    workspace_id: uuid.UUID
+    external_contact_id: str
+    channel_id: uuid.UUID | None = None
+    fact: str
+    category: ContactMemoryCategory
+    source_run_id: uuid.UUID | None = None
+    created_at: datetime
+    updated_at: datetime
+
 
 class ToolKind(StrEnum):
     HTTP = "http"
     TRANSFORM = "transform"
+    MCP = "mcp"
 
 
 class AuthType(StrEnum):
@@ -48,6 +235,16 @@ class HttpToolConfig(BaseModel):
     auth: ToolAuth = Field(default_factory=ToolAuth)
     response_path: str | None = None
     timeout_seconds: int = 30
+
+    @model_validator(mode="before")
+    @classmethod
+    def _normalize_http_fields(cls, data: Any) -> Any:
+        if isinstance(data, dict):
+            if not data.get("url_template") and (data.get("url") or data.get("endpoint")):
+                data["url_template"] = data.get("url") or data.get("endpoint")
+            if "method" in data and isinstance(data["method"], str):
+                data["method"] = data["method"].upper()
+        return data
 
     @field_validator("url_template")
     @classmethod
@@ -105,9 +302,26 @@ class TransformToolConfig(BaseModel):
         return value
 
 
+class McpToolConfig(BaseModel):
+    server_url: str
+    tool_name: str
+    transport: Literal["sse"] = "sse"
+    auth_header: str | None = None
+    enabled_tools: list[str] = Field(default_factory=list)
+    timeout_seconds: int = 30
+
+    @field_validator("server_url")
+    @classmethod
+    def must_be_https(cls, value: str) -> str:
+        if not value.startswith("https://"):
+            raise ValueError("server_url must use https")
+        return value
+
+
 CONFIG_BY_KIND: dict[ToolKind, type[BaseModel]] = {
     ToolKind.HTTP: HttpToolConfig,
     ToolKind.TRANSFORM: TransformToolConfig,
+    ToolKind.MCP: McpToolConfig,
 }
 
 
@@ -195,7 +409,7 @@ def validate_input_schema(value: dict[str, Any]) -> dict[str, Any]:
 # (§4.2). A stored tool under the same name would be bound alongside it — two tools, one name,
 # and a call that resolves to whichever the library reached first. Refused here, at
 # registration, where the operator can still rename it.
-RESERVED_TOOL_NAMES = frozenset({"search_knowledge_base"})
+RESERVED_TOOL_NAMES = frozenset({"search_knowledge_base", "record_contact_memory"})
 
 # The other synthetic name, and a family rather than one entry: every subagent a coordinator
 # holds becomes ``delegate_to_<alias>`` (§3.5.4). A stored tool taking one of those names would
@@ -297,11 +511,15 @@ class Hit(BaseModel):
     ``excerpt`` is the whole chunk, not a window around the match. A chunk is already sized to
     what the embedding model could read (§5.4.1), and trimming it further would hand the model
     a fragment of the passage its own score was computed from.
+
+    ``source_run_id`` is the identifier of the execution that originated this document, if it
+    was promoted by an operator from a run.
     """
 
     document: str
     score: float
     excerpt: str
+    source_run_id: str | None = None
 
 
 class MixedEmbeddingModelsError(ValueError):
@@ -341,6 +559,7 @@ def one_embedding(bases: Sequence[KnowledgeBaseRef]) -> tuple[str, str, int] | N
 
 class Agent(BaseModel):
     id: str
+    workspace_id: uuid.UUID = Field(default_factory=lambda: DEFAULT_WORKSPACE_ID)
     name: str
     objective: str
     guidance: str | None = None
@@ -654,3 +873,69 @@ class Trigger(BaseModel):
         elif self.type is TriggerType.AGENT_COMPLETION and not self.source_agent_id:
             raise ValueError("source_agent_id is required for type=agent_completion")
         return self
+
+
+class RunFeedbackRating(StrEnum):
+    POSITIVE = "positive"
+    NEGATIVE = "negative"
+
+
+class RunFeedback(BaseModel):
+    """Evaluation and correction of an agent run recorded by a human operator."""
+
+    id: uuid.UUID
+    workspace_id: uuid.UUID
+    run_id: uuid.UUID
+    rating: RunFeedbackRating
+    corrected_output: str | None = None
+    operator_notes: str | None = None
+    created_at: datetime
+    updated_at: datetime
+
+
+class ArchitectMessageRole(StrEnum):
+    """Who spoke in a Solution Architect session — narrower than ``MessageRole``.
+
+    A session has exactly two speakers: the developer describing what they want, and the
+    architect proposing a topology. Neither an ``operator`` handover nor a ``system``
+    notice happens here (§ADR-0002) — this is a design conversation, not a customer
+    channel — so the vocabulary is not borrowed from ``MessageRole``.
+    """
+
+    USER = "user"
+    ASSISTANT = "assistant"
+
+
+class ArchitectMessage(BaseModel):
+    """One turn of a Solution Architect conversation, as stored in ``messages`` (JSONB).
+
+    Kept as a plain list of these on the session rather than a table of its own: the
+    history is read and written as a whole on every turn — the chat endpoint appends one
+    turn and rewrites the array — and there is no query that needs a single message by id.
+    """
+
+    role: ArchitectMessageRole
+    content: str
+
+
+class ArchitectSession(BaseModel):
+    """A design-time conversation with the Solution Architect and its live Blueprint draft.
+
+    ``user_id`` is nullable (unlike every other workspace-scoped model here): a session
+    started before authentication was wired, or by a script, still has to be readable by an
+    operator with access to the workspace — a hard requirement on the author would make the
+    whole session unreachable the moment the row was orphaned.
+
+    ``draft_yaml`` is nullable and starts empty. The architect's product is a living draft
+    (§ADR-0002): a session may exist as pure conversation before the model has proposed
+    anything a client could parse as YAML.
+    """
+
+    id: uuid.UUID
+    workspace_id: uuid.UUID
+    user_id: uuid.UUID | None = None
+    title: str = Field(min_length=1, max_length=200)
+    messages: list[ArchitectMessage] = Field(default_factory=list)
+    draft_yaml: str | None = None
+    created_at: datetime
+    updated_at: datetime

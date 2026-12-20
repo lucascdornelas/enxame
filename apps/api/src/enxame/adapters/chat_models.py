@@ -77,9 +77,17 @@ def _build_google(model: str, key: str, params: dict[str, Any]) -> BaseChatModel
 # network call plus a cache plus a failure mode to the form; it is where to go if this list
 # starts hurting.
 #
-# **Sources, so the next reader can check rather than trust.** Anthropic: the model table in
-# the `claude-api` skill, read 2026-08-13. Google: `ai.google.dev/gemini-api/docs/models`,
-# read 2026-08-13.
+# **Sources, so the next reader can check rather than trust.** Anthropic:
+# `platform.claude.com/docs/en/models/overview`, read 2026-09-19. Google:
+# `ai.google.dev/gemini-api/docs/models` and its changelog, read 2026-09-19.
+#
+# **What a local proxy serves is not a source.** A development deployment may route these
+# calls through an OAuth proxy that publishes its own names — a bare `gemini-3-flash` where
+# the vendor ships `gemini-3-flash-preview`, or a `gemini-3.1-pro-low` where the vendor has
+# no such model at all. That last one is the shape to watch for: `low`/`medium`/`high` is
+# the `thinking_level` *parameter*, and a name carrying it is a parameter flattened into an
+# id. This list names what the vendor serves, so an agent configured in development still
+# resolves in production; map the proxy's spelling to these names at the proxy.
 #
 # Chat models only. Both vendors publish far more — embeddings, image, TTS, video, robotics,
 # computer use — and none of them can serve an agent turn, so offering one would be offering
@@ -87,6 +95,7 @@ def _build_google(model: str, key: str, params: dict[str, Any]) -> BaseChatModel
 # reason: they are the entries most likely to be withdrawn, and this list is checked by hand.
 ANTHROPIC_MODELS = frozenset(
     {
+        "claude-fable-5-1",
         "claude-fable-5",
         "claude-opus-5",
         "claude-opus-4-8",
@@ -105,6 +114,8 @@ ANTHROPIC_MODELS = frozenset(
 # it starts working here; that is the one line the paragraph above promises.
 GOOGLE_MODELS = frozenset(
     {
+        "gemini-3.8-flash",
+        "gemini-3.7-flash",
         "gemini-3.6-flash",
         "gemini-3.5-flash",
         "gemini-3.5-flash-lite",
@@ -312,6 +323,28 @@ def build_chat_model(agent: Agent) -> BaseChatModel:
 
     params: dict[str, Any] = {**spec.defaults, **agent.provider_params}
     return spec.build(agent.model, key, params)
+
+
+def build_direct_chat_model(
+    provider: str,
+    model: str,
+    settings: Settings | None = None,
+    params: dict[str, Any] | None = None,
+) -> BaseChatModel:
+    """Build a chat model directly by provider and model name.
+
+    Used by the Solution Architect and background reasoning tasks where no persisted
+    Agent row exists.
+    """
+    resolved = settings or get_settings()
+    spec = provider_spec(provider)
+    key = _configured_key(spec, resolved)
+    if key is None:
+        raise ProviderNotConfiguredError(
+            f"provider '{provider}' has no key in this deployment: set {spec.key_env_var}"
+        )
+    merged_params: dict[str, Any] = {**spec.defaults, **(params or {})}
+    return spec.build(model, key, merged_params)
 
 
 async def probe_model(provider: str, model: str) -> None:

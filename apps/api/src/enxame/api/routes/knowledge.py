@@ -44,7 +44,13 @@ from enxame.adapters.embedders import (
 )
 from enxame.adapters.local_storage import LocalStorage
 from enxame.adapters.text_extraction import SUPPORTED_EXTENSIONS, is_supported
-from enxame.api.deps import SessionDep
+from enxame.api.deps import (
+    RequireBuilderDep,
+    RequireOperatorDep,
+    RequireViewerDep,
+    SessionDep,
+    WorkspaceDep,
+)
 from enxame.api.errors import ApiError, ErrorCode
 from enxame.api.schemas import (
     DocumentList,
@@ -121,25 +127,35 @@ def _document_out(row: DocumentRow) -> DocumentOut:
         status=row.status,
         error=row.error,
         chunk_count=row.chunk_count,
+        source_run_id=str(row.source_run_id) if row.source_run_id else None,
         created_at=row.created_at,
     )
 
 
-async def _require(session: SessionDep, base_id: uuid.UUID) -> KnowledgeBaseRow:
-    row = await KnowledgeBaseRepository(session).get(base_id)
+async def _require(
+    session: SessionDep, base_id: uuid.UUID, workspace_id: uuid.UUID | None = None
+) -> KnowledgeBaseRow:
+    row = await KnowledgeBaseRepository(session).get(base_id, workspace_id=workspace_id)
     if row is None:
         raise ApiError(status.HTTP_404_NOT_FOUND, ErrorCode.BASE_NOT_FOUND, BASE_NOT_FOUND)
     return row
 
 
 @router.get("", response_model=KnowledgeBaseList)
-async def list_bases(session: SessionDep) -> KnowledgeBaseList:
-    rows = await KnowledgeBaseRepository(session).list_with_counts()
+async def list_bases(
+    session: SessionDep, workspace: WorkspaceDep, _auth: RequireViewerDep
+) -> KnowledgeBaseList:
+    rows = await KnowledgeBaseRepository(session).list_with_counts(workspace_id=workspace.id)
     return KnowledgeBaseList(items=[_out(row, count) for row, count in rows])
 
 
 @router.post("", response_model=KnowledgeBaseOut, status_code=status.HTTP_201_CREATED)
-async def create_base(payload: KnowledgeBaseCreate, session: SessionDep) -> KnowledgeBaseOut:
+async def create_base(
+    payload: KnowledgeBaseCreate,
+    session: SessionDep,
+    workspace: WorkspaceDep,
+    _auth: RequireBuilderDep,
+) -> KnowledgeBaseOut:
     """Register a base on an embedding model this deployment can actually call."""
     settings = get_settings()
     try:
@@ -161,6 +177,7 @@ async def create_base(payload: KnowledgeBaseCreate, session: SessionDep) -> Know
 
     try:
         row = await KnowledgeBaseRepository(session).create(
+            workspace_id=workspace.id,
             name=payload.name,
             description=payload.description,
             embedding_provider=payload.embedding_provider,
@@ -181,7 +198,11 @@ async def create_base(payload: KnowledgeBaseCreate, session: SessionDep) -> Know
 
 @router.patch("/{base_id}", response_model=KnowledgeBaseOut)
 async def patch_base(
-    base_id: uuid.UUID, payload: KnowledgeBasePatch, session: SessionDep
+    base_id: uuid.UUID,
+    payload: KnowledgeBasePatch,
+    session: SessionDep,
+    workspace: WorkspaceDep,
+    _auth: RequireBuilderDep,
 ) -> KnowledgeBaseOut:
     """Rename a base, or rewrite what the agent reads before deciding to search it.
 
@@ -193,7 +214,7 @@ async def patch_base(
     Naming an embedding field here is refused rather than dropped: ``extra="forbid"`` on the
     model catches the field, and the handler answers with the one repair that exists.
     """
-    row = await _require(session, base_id)
+    row = await _require(session, base_id, workspace_id=workspace.id)
     changes = payload.model_dump(exclude_unset=True)
 
     fixed = sorted(EMBEDDING_FIELDS & set(changes))
@@ -224,14 +245,19 @@ async def patch_base(
 
 
 @router.delete("/{base_id}", status_code=status.HTTP_204_NO_CONTENT)
-async def delete_base(base_id: uuid.UUID, session: SessionDep) -> None:
+async def delete_base(
+    base_id: uuid.UUID,
+    session: SessionDep,
+    workspace: WorkspaceDep,
+    _auth: RequireBuilderDep,
+) -> None:
     """Remove a base, its documents, their chunks and their files.
 
     Also the only way to correct a base registered on the wrong embedding model — see the
     module docstring on why there is no route that edits one.
     """
-    row = await _require(session, base_id)
-    documents = await DocumentRepository(session).list(base_id)
+    row = await _require(session, base_id, workspace_id=workspace.id)
+    documents = await DocumentRepository(session).list(base_id, workspace_id=workspace.id)
 
     try:
         await KnowledgeBaseRepository(session).delete(row)
@@ -269,29 +295,40 @@ async def _remove_files(documents: list[DocumentRow]) -> None:
 
 
 @router.get("/{base_id}/documents", response_model=DocumentList)
-async def list_documents(base_id: uuid.UUID, session: SessionDep) -> DocumentList:
+async def list_documents(
+    base_id: uuid.UUID,
+    session: SessionDep,
+    workspace: WorkspaceDep,
+    _auth: RequireViewerDep,
+) -> DocumentList:
     """What is in the base and how far each file got.
 
     The status per document is what makes ingestion observable at all: without it a PDF that
     failed extraction is indistinguishable from one still being processed, and the base
     answers an empty search with no explanation — which reads as the base being wrong.
     """
-    await _require(session, base_id)
-    rows = await DocumentRepository(session).list(base_id)
+    await _require(session, base_id, workspace_id=workspace.id)
+    rows = await DocumentRepository(session).list(base_id, workspace_id=workspace.id)
     return DocumentList(items=[_document_out(row) for row in rows])
 
 
 @router.post(
     "/{base_id}/documents", response_model=DocumentOut, status_code=status.HTTP_202_ACCEPTED
 )
-async def upload_document(base_id: uuid.UUID, file: UploadFile, session: SessionDep) -> DocumentOut:
+async def upload_document(
+    base_id: uuid.UUID,
+    file: UploadFile,
+    session: SessionDep,
+    workspace: WorkspaceDep,
+    _auth: RequireBuilderDep,
+) -> DocumentOut:
     """Accept a file, store it, and queue its ingestion.
 
     202 rather than 201: what exists when this returns is a document row in ``pending``. The
     passages it will be searched by do not exist yet, and saying 201 would claim they do.
     """
     settings = get_settings()
-    await _require(session, base_id)
+    await _require(session, base_id, workspace_id=workspace.id)
 
     filename = file.filename or ""
     if not is_supported(filename):
@@ -324,6 +361,7 @@ async def upload_document(base_id: uuid.UUID, file: UploadFile, session: Session
     stored_path = await storage.write(data, suffix=_suffix(filename))
 
     row = await documents.create(
+        workspace_id=workspace.id,
         knowledge_base_id=base_id,
         filename=filename,
         content_type=file.content_type or "application/octet-stream",
@@ -384,15 +422,21 @@ async def _read_capped(file: UploadFile, limit: int) -> bytes:
 
 
 @router.delete("/{base_id}/documents/{document_id}", status_code=status.HTTP_204_NO_CONTENT)
-async def delete_document(base_id: uuid.UUID, document_id: uuid.UUID, session: SessionDep) -> None:
+async def delete_document(
+    base_id: uuid.UUID,
+    document_id: uuid.UUID,
+    session: SessionDep,
+    workspace: WorkspaceDep,
+    _auth: RequireBuilderDep,
+) -> None:
     """Remove one document, its chunks (by cascade) and its file.
 
     Reprocessing a document is uploading it again (§5.4.1), so without this a base fills with
     the failures somebody already corrected.
     """
-    await _require(session, base_id)
+    await _require(session, base_id, workspace_id=workspace.id)
     documents = DocumentRepository(session)
-    row = await documents.get(document_id)
+    row = await documents.get(document_id, workspace_id=workspace.id)
     # The base is in the ``WHERE`` as well as the id: a document addressed through a base it
     # does not belong to is not found, rather than deleted from somewhere else.
     if row is None or row.knowledge_base_id != base_id:
@@ -409,28 +453,16 @@ async def delete_document(base_id: uuid.UUID, document_id: uuid.UUID, session: S
     status_code=status.HTTP_202_ACCEPTED,
 )
 async def reingest_document(
-    base_id: uuid.UUID, document_id: uuid.UUID, session: SessionDep
+    base_id: uuid.UUID,
+    document_id: uuid.UUID,
+    session: SessionDep,
+    workspace: WorkspaceDep,
+    _auth: RequireBuilderDep,
 ) -> DocumentOut:
-    """Read a document again, from the file already on the volume.
-
-    The repair the interface could not offer. Phase 3 shipped with exactly one recovery for a
-    failed ingestion — upload the file again — and that is worse than it sounds: the bytes are
-    already stored and the row already points at them, so a second upload writes a second copy
-    under a second generated name and orphans the first. Nothing on the screen said so either.
-
-    The case it exists for is ``worker_lost``: a process died mid-ingestion, nothing was wrong
-    with the file, and re-reading the same bytes is the whole repair. A ``ready`` document is
-    accepted too — a base whose chunking or embedding model changed is re-read the same way —
-    and the chunks are replaced rather than added to, which is ``ingest_document``'s existing
-    behaviour rather than something this route arranges.
-
-    202 for the reason the upload is 202: what exists when this returns is a row in
-    ``pending``. Refused only while a worker already holds it, because two ingestions of one
-    document write two sets of chunks and the search then answers with the same passage twice.
-    """
-    await _require(session, base_id)
+    """Read a document again, from the file already on the volume."""
+    await _require(session, base_id, workspace_id=workspace.id)
     documents = DocumentRepository(session)
-    row = await documents.get(document_id)
+    row = await documents.get(document_id, workspace_id=workspace.id)
     # The base is in the check as well as the id, like the delete: a document addressed
     # through a base it does not belong to is not found, rather than acted on elsewhere.
     if row is None or row.knowledge_base_id != base_id:
@@ -472,18 +504,12 @@ async def reingest_document(
 async def search_base(
     base_id: uuid.UUID,
     session: SessionDep,
+    workspace: WorkspaceDep,
     query: Annotated[str, Query(min_length=1)],
+    _auth: RequireOperatorDep,
 ) -> SearchResponse:
-    """Search one base by hand — the route that tells a bad base from a bad agent.
-
-    Without it, "the agent did not use my documents" has two explanations that look identical
-    from the outside: nothing matched, or the agent never thought to search. This answers the
-    first one directly.
-
-    The same searcher the agent's tool uses, over the same floor and the same limit, so what
-    an operator sees here is what the agent would have seen.
-    """
-    row = await _require(session, base_id)
+    """Search one base by hand — the route that tells a bad base from a bad agent."""
+    row = await _require(session, base_id, workspace_id=workspace.id)
     base = to_knowledge_base(row)
 
     settings = get_settings()
@@ -491,5 +517,5 @@ async def search_base(
         chunks=DbChunkSearch(get_session_factory()),
         embedder_for=lambda provider, model: build_embedder(provider, model, settings),
     )
-    hits = await searcher.search([base], query)
+    hits = await searcher.search([base], query, workspace_id=workspace.id)
     return SearchResponse(query=query, hits=hits)

@@ -1,7 +1,9 @@
+import { SmartphoneIcon } from "lucide-react";
 import Link from "next/link";
 
 import { ApiFailure } from "@/components/api-failure";
 import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { t } from "@/i18n/dictionaries";
@@ -46,8 +48,18 @@ export default async function AgentsPage() {
 
   return (
     <main className="mx-auto w-full max-w-5xl px-6 py-10">
-      <h1 className="text-2xl font-semibold tracking-tight">{say("nav.agents")}</h1>
-      <p className="mt-1 mb-8 text-sm text-muted-foreground">{say("agents.intro")}</p>
+      <div className="flex flex-wrap items-center justify-between gap-4 mb-8">
+        <div>
+          <h1 className="text-2xl font-semibold tracking-tight">{say("nav.agents")}</h1>
+          <p className="mt-1 text-sm text-muted-foreground">{say("agents.intro")}</p>
+        </div>
+        <Button variant="outline" size="sm" asChild className="gap-2">
+          <Link href="/channels/simulator">
+            <SmartphoneIcon className="size-4" />
+            <span>{say("channels.simulatorShortcut")}</span>
+          </Link>
+        </Button>
+      </div>
 
       <AgentForm
         tools={tools.map((tool) => ({ id: tool.id, name: tool.name }))}

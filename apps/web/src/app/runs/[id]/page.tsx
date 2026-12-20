@@ -11,6 +11,8 @@ import { messages } from "@/i18n/server";
 import { ApiError, api, type Run } from "@/lib/api";
 import { utcStamp } from "@/lib/runs";
 
+import { PromoteRunDialog } from "./promote-run-dialog";
+import { RunFeedbackCard } from "./run-feedback";
 import { Timeline } from "./timeline";
 
 // A run that is still going is different every second, so nothing about this page may be
@@ -35,6 +37,9 @@ export default async function RunPage(props: PageProps<"/runs/[id]">) {
     if (thrown instanceof ApiError && thrown.status === 404) notFound();
     return <ApiFailure title={say("runs.one")} error={thrown} />;
   }
+
+  const initialFeedback = await api.getRunFeedback(id).catch(() => null);
+  const knowledgeBases = await api.listKnowledgeBases().catch(() => []);
 
   return (
     <main className="mx-auto w-full max-w-5xl px-6 py-10">
@@ -97,6 +102,24 @@ export default async function RunPage(props: PageProps<"/runs/[id]">) {
             <p className="text-sm whitespace-pre-wrap">{run.output}</p>
           </CardContent>
         </Card>
+      )}
+
+      <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
+        <RunFeedbackCard
+          runId={run.id}
+          initialFeedback={initialFeedback}
+          isTerminal={run.status !== "pending" && run.status !== "running"}
+        />
+      </div>
+
+      {run.status !== "pending" && run.status !== "running" && (
+        <div className="mt-3 flex justify-end">
+          <PromoteRunDialog
+            run={run}
+            feedback={initialFeedback}
+            knowledgeBases={knowledgeBases}
+          />
+        </div>
       )}
 
       {/* The steps read here are the whole stored history, so a finished run is complete

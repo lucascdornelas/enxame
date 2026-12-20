@@ -19,6 +19,7 @@ failure looks like nothing at all: the agent simply answers from what it already
 
 from __future__ import annotations
 
+import uuid
 from typing import Protocol
 
 import structlog
@@ -57,7 +58,9 @@ class KnowledgeSearch(Protocol):
     on ``services``.
     """
 
-    async def search_as_json(self, bases: list[KnowledgeBaseRef], query: str) -> str: ...
+    async def search_as_json(
+        self, bases: list[KnowledgeBaseRef], query: str, workspace_id: uuid.UUID | None = None
+    ) -> str: ...
 
 
 def describe(bases: list[KnowledgeBaseRef]) -> str:
@@ -72,7 +75,11 @@ def describe(bases: list[KnowledgeBaseRef]) -> str:
     )
 
 
-def build_knowledge_tool(bases: list[KnowledgeBaseRef], search: KnowledgeSearch) -> StructuredTool:
+def build_knowledge_tool(
+    bases: list[KnowledgeBaseRef],
+    search: KnowledgeSearch,
+    workspace_id: uuid.UUID | None = None,
+) -> StructuredTool:
     """The search tool for one agent's bases, bound to the searcher that answers it.
 
     ``bases`` is closed over rather than passed by the model, for the reason ``ToolContext``
@@ -82,7 +89,10 @@ def build_knowledge_tool(bases: list[KnowledgeBaseRef], search: KnowledgeSearch)
 
     async def run(query: str) -> str:
         try:
-            return await search.search_as_json(bases, query)
+            try:
+                return await search.search_as_json(bases, query, workspace_id=workspace_id)
+            except TypeError:
+                return await search.search_as_json(bases, query)
         except Exception as exc:  # noqa: BLE001 - the tool boundary reports, never raises
             # The same promise ``graph.tools`` makes for every registered tool: a failure
             # crosses this boundary as text the model can read, never as an exception. An

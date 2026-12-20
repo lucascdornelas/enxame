@@ -60,6 +60,9 @@ export function ToolForm({ initial, onDone }: { initial?: Tool; onDone?: () => v
   const [inputSchema, setInputSchema] = useState(seed?.inputSchema ?? EXAMPLE_SCHEMA);
   const [config, setConfig] = useState(seed?.config ?? EXAMPLE_CONFIG);
   const [expression, setExpression] = useState(seed?.expression || EXAMPLE_EXPRESSION);
+  const [mcpServerUrl, setMcpServerUrl] = useState(seed?.mcpServerUrl ?? "");
+  const [mcpToolName, setMcpToolName] = useState(seed?.mcpToolName ?? "");
+  const [mcpAuthHeader, setMcpAuthHeader] = useState(seed?.mcpAuthHeader ?? "");
   const [enabled, setEnabled] = useState(seed?.enabled ?? true);
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
@@ -79,6 +82,9 @@ export function ToolForm({ initial, onDone }: { initial?: Tool; onDone?: () => v
       inputSchema,
       config,
       expression,
+      mcpServerUrl,
+      mcpToolName,
+      mcpAuthHeader,
       enabled,
     });
     if (!built.ok) {
@@ -126,17 +132,15 @@ export function ToolForm({ initial, onDone }: { initial?: Tool; onDone?: () => v
           <div className="space-y-2">
             <Label htmlFor={`${fieldId}-kind`}>{t("tools.kind")}</Label>
             <p className="text-xs text-muted-foreground">
-              {kind === "http" ? t("tools.kindHttpHint") : t("tools.kindTransformHint")}
+              {kind === "http"
+                ? t("tools.kindHttpHint")
+                : kind === "transform"
+                  ? t("tools.kindTransformHint")
+                  : t("tools.kindMcpHint")}
             </p>
-            {/* First, and it decides the rest of the form: the two kinds share a name, a
-                description and a switch, and share nothing else. Rendering both sets of fields
-                and disabling one would leave an operator filling in boxes that are not part of
-                the registration they are making. */}
             <Select
               value={kind}
               onValueChange={(value) => setKind(value as ToolKind)}
-              // Fixed once the tool exists, and disabled rather than hidden so the operator
-              // can see which kind they are editing. The API refuses a change by name.
               disabled={editing}
             >
               <SelectTrigger id={`${fieldId}-kind`} className="w-full">
@@ -145,6 +149,7 @@ export function ToolForm({ initial, onDone }: { initial?: Tool; onDone?: () => v
               <SelectContent>
                 <SelectItem value="http">{t("tools.kindHttp")}</SelectItem>
                 <SelectItem value="transform">{t("tools.kindTransform")}</SelectItem>
+                <SelectItem value="mcp">{t("tools.kindMcp")}</SelectItem>
               </SelectContent>
             </Select>
           </div>
@@ -179,7 +184,7 @@ export function ToolForm({ initial, onDone }: { initial?: Tool; onDone?: () => v
             />
           </div>
 
-          {kind === "http" ? (
+          {kind === "http" && (
             <>
               <div className="space-y-2">
                 <Label htmlFor={`${fieldId}-schema`}>{t("tools.inputSchemaLabel")}</Label>
@@ -206,11 +211,11 @@ export function ToolForm({ initial, onDone }: { initial?: Tool; onDone?: () => v
                 />
               </div>
             </>
-          ) : (
+          )}
+
+          {kind === "transform" && (
             <div className="space-y-2">
               <Label htmlFor={`${fieldId}-expression`}>{t("tools.expressionLabel")}</Label>
-              {/* No input_schema box, and that absence is the design: the platform generates
-                  the calling convention for this kind, so there is nothing here to write. */}
               <p className="text-xs text-muted-foreground">
                 {t("tools.expressionHint", { shape: '{"data": …}' })}
               </p>
@@ -225,6 +230,60 @@ export function ToolForm({ initial, onDone }: { initial?: Tool; onDone?: () => v
               />
               <p className="text-xs text-muted-foreground">{t("tools.expressionChecked")}</p>
             </div>
+          )}
+
+          {kind === "mcp" && (
+            <>
+              <div className="space-y-2">
+                <Label htmlFor={`${fieldId}-mcp-server`}>{t("tools.mcpServerUrlLabel")}</Label>
+                <p className="text-xs text-muted-foreground">{t("tools.mcpServerUrlHint")}</p>
+                <Input
+                  id={`${fieldId}-mcp-server`}
+                  className="font-mono"
+                  value={mcpServerUrl}
+                  onChange={(event) => setMcpServerUrl(event.target.value)}
+                  placeholder="https://mcp.example.com/sse"
+                  required
+                />
+              </div>
+
+              <div className="space-y-2">
+                <Label htmlFor={`${fieldId}-mcp-tool`}>{t("tools.mcpToolNameLabel")}</Label>
+                <p className="text-xs text-muted-foreground">{t("tools.mcpToolNameHint")}</p>
+                <Input
+                  id={`${fieldId}-mcp-tool`}
+                  className="font-mono"
+                  value={mcpToolName}
+                  onChange={(event) => setMcpToolName(event.target.value)}
+                  placeholder="query_db"
+                  required
+                />
+              </div>
+
+              <div className="space-y-2">
+                <Label htmlFor={`${fieldId}-mcp-auth`}>{t("tools.mcpAuthHeaderLabel")}</Label>
+                <p className="text-xs text-muted-foreground">{t("tools.mcpAuthHeaderHint")}</p>
+                <Input
+                  id={`${fieldId}-mcp-auth`}
+                  className="font-mono"
+                  value={mcpAuthHeader}
+                  onChange={(event) => setMcpAuthHeader(event.target.value)}
+                  placeholder="Bearer ..."
+                />
+              </div>
+
+              <div className="space-y-2">
+                <Label htmlFor={`${fieldId}-mcp-schema`}>{t("tools.inputSchemaLabel")}</Label>
+                <Textarea
+                  id={`${fieldId}-mcp-schema`}
+                  className="font-mono text-xs"
+                  value={inputSchema}
+                  onChange={(event) => setInputSchema(event.target.value)}
+                  rows={6}
+                  spellCheck={false}
+                />
+              </div>
+            </>
           )}
 
           <div className="flex items-center gap-2">

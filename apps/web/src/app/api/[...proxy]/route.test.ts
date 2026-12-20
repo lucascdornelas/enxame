@@ -179,6 +179,96 @@ describe("what comes back", () => {
 
     expect(response.status).toBe(204);
   });
+
+  test("content-disposition is passed through when present", async () => {
+    respondWith(
+      new Response("version: '3.0'", {
+        status: 200,
+        headers: {
+          "content-type": "application/x-yaml",
+          "content-disposition": 'attachment; filename="blueprint-default.yaml"',
+        },
+      }),
+    );
+
+    const response = await GET(
+      new Request("http://localhost:3000/api/workspaces/export-blueprint"),
+      context("workspaces", "export-blueprint"),
+    );
+
+    expect(response.status).toBe(200);
+    expect(response.headers.get("content-disposition")).toBe(
+      'attachment; filename="blueprint-default.yaml"',
+    );
+  });
+
+  test("injects X-Workspace-ID header from enxame_workspace_id cookie", async () => {
+    const spy = respondWith();
+
+    await GET(
+      new Request("http://localhost:3000/api/agents", {
+        headers: {
+          cookie: "theme=dark; enxame_workspace_id=ws-tenant-123; locale=pt-BR",
+        },
+      }),
+      context("agents"),
+    );
+
+    expect(headerOf(spy, "x-workspace-id")).toBe("ws-tenant-123");
+  });
+
+  test("passes explicit x-workspace-id header when supplied", async () => {
+    const spy = respondWith();
+
+    await GET(
+      new Request("http://localhost:3000/api/tools", {
+        headers: {
+          "x-workspace-id": "ws-explicit-999",
+        },
+      }),
+      context("tools"),
+    );
+
+    expect(headerOf(spy, "x-workspace-id")).toBe("ws-explicit-999");
+  });
+
+  test("passes explicit authorization header when supplied", async () => {
+    const spy = respondWith();
+
+    await GET(
+      new Request("http://localhost:3000/api/auth/me", {
+        headers: {
+          authorization: "Bearer my-jwt-token",
+        },
+      }),
+      context("auth", "me"),
+    );
+
+    expect(headerOf(spy, "authorization")).toBe("Bearer my-jwt-token");
+  });
+
+  test("forwards authorization from enxame_token cookie", async () => {
+    const spy = respondWith();
+
+    await GET(
+      new Request("http://localhost:3000/api/auth/me", {
+        headers: {
+          cookie: "enxame_token=cookie-token-123; other=val",
+        },
+      }),
+      context("auth", "me"),
+    );
+
+    expect(headerOf(spy, "authorization")).toBe("Bearer cookie-token-123");
+  });
+
+  test("omits X-Workspace-ID when no cookie or header is present", async () => {
+    const spy = respondWith();
+
+    await GET(new Request("http://localhost:3000/api/agents"), context("agents"));
+
+    expect(headerOf(spy, "x-workspace-id")).toBeNull();
+  });
 });
 
 function headerOf(spy: ReturnType<typeof respondWith>, name: string): string | null {
