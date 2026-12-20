@@ -61,6 +61,18 @@ Visualizes every trigger, agent, delegation, and chain currently active in the w
   </picture>
 </p>
 
+### Omnichannel Connectors & Sandbox Mode
+
+Connect WhatsApp, Telegram, Zendesk, and Intercom channels with AES-256-GCM encrypted credentials, one-click webhook URL copying, and per-channel **Pilot Mode** vs. **Autonomous** delivery. Toggle **Sandbox** mode on any channel to bypass external egress while testing end-to-end flows inside the built-in **Channel Simulator**.
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/channels-dark.png" />
+    <source media="(prefers-color-scheme: light)" srcset="docs/screenshots/channels-light.png" />
+    <img alt="enxame v3 channels page showing Zendesk, WhatsApp, Telegram, and Intercom connectors with Pilot Mode, Autonomous, and Sandbox toggles, webhook copy controls, and simulator shortcuts" src="docs/screenshots/channels-light.png" width="100%" />
+  </picture>
+</p>
+
 ### Omnichannel Conversations Inbox & Pilot Mode
 
 Real-time inbox spanning Zendesk, WhatsApp, Telegram, and Intercom with live SSE status, channel filtering, audio/image attachments, and bidirectional human handoff. In Pilot Mode, agents post private internal notes linked straight back to the underlying run (`View agent run`) for fast operator approval or takeover.

@@ -61,6 +61,18 @@ Exibe todos os gatilhos, agentes, delegações e encadeamentos ativos no Workspa
   </picture>
 </p>
 
+### Conectores Omnichannel & Modo Sandbox
+
+Conecte canais de WhatsApp, Telegram, Zendesk e Intercom com credenciais criptografadas em AES-256-GCM, cópia rápida da URL de webhook e escolha por canal entre **Modo Piloto** e **Autônomo**. Ative o modo **Sandbox** em qualquer canal para ignorar envios externos enquanto testa fluxos ponta a ponta no **Simulador de Canais** integrado.
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/channels-dark.png" />
+    <source media="(prefers-color-scheme: light)" srcset="docs/screenshots/channels-light.png" />
+    <img alt="Página de canais do enxame v3 mostrando conectores Zendesk, WhatsApp, Telegram e Intercom com Modo Piloto, Autônomo, toggles de Sandbox, cópia de webhook e atalho para o simulador" src="docs/screenshots/channels-light.png" width="100%" />
+  </picture>
+</p>
+
 ### Inbox Omnichannel de Conversas & Modo Piloto
 
 Caixa de entrada em tempo real integrando Zendesk, WhatsApp, Telegram e Intercom com status SSE `Live`, filtro por canal, anexos de áudio/imagem e handoff humano bidirecional. No Modo Piloto, os agentes gravam notas internas privadas ligadas diretamente à execução (`View agent run`) para aprovação rápida ou tomada de controle pelo operador.
