@@ -221,7 +221,7 @@ export function ChannelsManager({ initialChannels, agents }: ChannelsManagerProp
                 <CardContent className="p-5 space-y-4">
                   <div className="flex items-start justify-between gap-2">
                     <div className="space-y-1 min-w-0">
-                      <div className="flex items-center gap-2">
+                      <div className="flex flex-wrap items-center gap-1.5">
                         <Badge variant="outline" className={channelTypeColor(channel.type)}>
                           {channelTypeLabel(channel.type)}
                         </Badge>
